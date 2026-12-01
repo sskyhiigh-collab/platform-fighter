@@ -275,15 +275,20 @@ export function onlineFrame() {
   if (now > bannerT) bannerEl.hidden = true;
   if (NET.phase === 'countdown') {
     const s = 3 - Math.floor((now - NET.t0) / 1000);
-    // GO waits (up to 5 s more) for every fighter's model: the hitboxes ride on its bones, so all machines need it
-    const ready = FIGHTERS.every(C => C.glbs[C === ACTIVE ? S.charId : C.charId]?.ready || !CHARS[C === ACTIVE ? S.charId : C.charId].model);
+    // GO waits for every fighter's model and animations, however long they take: the hitboxes ride on the bones and
+    // the clips drive movement, so a machine without them would simulate a different match (a desync). The other
+    // machines don't run ahead meanwhile: the rollback session holds everyone until each one is sending inputs.
+    const ids = FIGHTERS.map(C => C === ACTIVE ? S.charId : C.charId);
+    const done = ids.filter((id, i) => FIGHTERS[i].glbs[id]?.ready || !CHARS[id].model).length, ready = done === ids.length;
     if (s > 0) banner(String(s));
-    else if (ready || now - NET.t0 > 8000) {
+    else if (!ready) banner(`Loading fighters… ${done} / ${ids.length}`);
+    else {
       NET.phase = 'match'; S.playing = true; banner('GO!', 700);
       rbStart(FIGHTERS.map(C => C.slot));
     }
   }
   if (NET.phase === 'match') {
+    if (RB.desync >= 0 && NET.desyncShown !== RB.desync) { NET.desyncShown = RB.desync; banner(`Out of sync with the other player (frame ${RB.desync})`, 4000); }   // the periodic state check disagreed
     const sec = Math.ceil(Math.max(0, MATCH_FRAMES - RB.frame) / 60);
     timerEl.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     timerEl.classList.toggle('low', sec <= 30);
