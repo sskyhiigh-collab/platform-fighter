@@ -115,6 +115,7 @@ export function loadFighterModel(id, path) {
       for (const m of [].concat(o.material)) { brighten(m); if (m.emissive && !G.mats.includes(m)) G.mats.push(m); }
     });
     model.traverse(o => { o.userData.glb = true; });
+    addOutline(G, model, s);
     G.byIdx = []; model.traverse(o => { const mm = /^joint_(\d+)$/.exec(o.name); if (mm && o.isBone) G.byIdx[+mm[1]] = o; });   // hitboxes name bones by index
     const done = () => {
       root.add(model);
@@ -127,6 +128,32 @@ export function loadFighterModel(id, path) {
   };
   // Served pages load models/fighter.glb; browsers block this for pages opened straight from disk, so Feebling's body is used then
   loadGlb(path, onModel, () => console.info(path + ' not loaded; using the stand-in body'));
+}
+// ---------- Player outline: a coloured halo drawn over all scenery, hidden wherever the fighter's own body shows ----------
+// Each skinned mesh gets a copy pushed out along its normals (OUTLINE metres) in the player's colour (fighter.js sets it
+// each frame from the slot). The body marks the pixels where it's visible in the stencil buffer; the copy is drawn
+// after the scenery, ignoring depth, everywhere but those pixels: a thin rim while the fighter is in view, the whole
+// silhouette when a platform is in the way.
+const OUTLINE = 0.035;
+function addOutline(G, model, s) {
+  const meshes = []; model.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false, skinning: true,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });
+  const k = { value: OUTLINE / s };   // in model units (the model is scaled by s)
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uOut = k;
+    // pushed out in the rest pose, before skinning (this material doesn't skin normals): the bones carry it along
+    sh.vertexShader = 'uniform float uOut;\n' + sh.vertexShader.replace('#include <skinning_vertex>', '\ttransformed += normalize(normal) * uOut;\n#include <skinning_vertex>');
+  };
+  for (const m of meshes) {
+    for (const bm of [].concat(m.material)) { bm.stencilWrite = true; bm.stencilRef = 1; bm.stencilFunc = THREE.AlwaysStencilFunc; bm.stencilZPass = THREE.ReplaceStencilOp; }
+    const h = new THREE.SkinnedMesh(m.geometry, mat);
+    h.bindMode = m.bindMode; h.bind(m.skeleton, m.bindMatrix);
+    h.position.copy(m.position); h.quaternion.copy(m.quaternion); h.scale.copy(m.scale);
+    h.renderOrder = 10; h.frustumCulled = false; h.castShadow = h.receiveShadow = false; h.userData.glb = true;
+    m.parent.add(h);
+  }
+  G.outline = mat;
 }
 // Show the active fighter's model, or Feebling's body in the fighter's colours until one loads
 export function showModel(id) {
