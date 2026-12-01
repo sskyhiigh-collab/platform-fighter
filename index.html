@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Platform Fighter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+<canvas id="game" aria-label="3D game view"></canvas>
+
+<div class="hud">
+  <div class="stat" id="fStat"><span>Fighter <b id="fname">Donny Domingo</b></span><span>Move <b id="fst">idle</b></span><span>Speed <b id="fspd">0.0</b> m/s</span><span>Dummy <b id="fpct">0%</b></span><span>Combo <b id="fcombo">0</b> best <b id="fbest">0</b></span><span>K.O.s <b id="fko">0</b></span></div>
+  <button id="gcBtn" type="button" hidden>GameCube adapter</button>
+  <button id="mute" type="button" aria-pressed="false">Sound on</button>
+</div>
+
+<div class="keys" id="keysFighter"><kbd>WASD</kbd>move &nbsp; <kbd>X</kbd>walk &nbsp; <kbd>Space</kbd>jump &nbsp; <kbd>Left click</kbd>attack &nbsp; <kbd>Right click</kbd>special &nbsp; <kbd>Q</kbd>smash (hold to charge); in the air: forward air &nbsp; <kbd>E</kbd>hold: up version &nbsp; <kbd>C</kbd>crouch (on a platform: drop through) / fast fall / hold: down version &nbsp; <kbd>Shift</kbd>shield; + move: roll, + C: spot dodge; in the air: air dodge / L-cancel; jump then Shift + move: wavedash &nbsp; <kbd>F</kbd>grab, then click pummel / W, S up, down throw / Q forward throw; in the air: back air &nbsp; <kbd>R</kbd> or <kbd>Middle click</kbd>lock on / next target &nbsp; <kbd>T</kbd>lock-on off &nbsp; <kbd>Mouse</kbd>camera (Esc frees the mouse) &nbsp; <kbd>V</kbd>switch fighter &nbsp; <kbd>B</kbd>sparring partner &nbsp; <kbd>H</kbd>hitboxes and blastzone &nbsp; <kbd>Enter</kbd>reset</div>
+<div id="dmg" class="dmg" hidden>0%</div>
+<div id="lockMark" class="lockmark" hidden aria-hidden="true"></div>
+
+<div id="prompt" class="prompt" hidden></div>
+<div id="tags" class="tags" aria-hidden="true"></div>
+<div id="timer" class="timer" hidden>8:00</div>
+<div id="banner" class="banner" hidden></div>
+<div id="cards" class="pcards" hidden></div>
+
+<div class="touch"><button id="jumpBtn" type="button">Jump</button><button id="atkBtn" type="button">Hit</button><div id="stick" hidden><i></i></div></div>
+
+<div id="overlay">
+  <div class="card">
+    <h1>Platform <em>Fighter</em></h1>
+    <p class="ver" id="ver">Alpha v0.0.0</p>
+    <p>A 3D platform fighter on a floating stage with soft platforms. Practise on the training dummy, or play online with up to 4 players: 3 stocks each, 8 minutes.</p>
+    <p>Pick a fighter: <b>Donny Domingo</b>, a fast, heavy hitter with a flying knee and a charged power punch, <b>Spark</b>, a light, lightning-quick fighter with energy shots and a jump-cancellable Static Field, <b>The Baron</b>, a stern commander whose sword hits hardest at the tip, <b>Great Ape Ganno</b>, a huge sun-powered ape who can carry you off, or <b>Dave</b>, a floaty, slippery jumper with a slow green fireball. Press <b>V</b> to swap fighters. Controllers work too: plug one in and press a button.</p>
+    <div id="menu">
+      <p id="padInfo">No controller detected.</p>
+      <div class="btns"><button id="startF" type="button">Training</button><button id="createBtn" type="button">Create room</button></div>
+      <div class="join"><input id="joinCode" type="text" placeholder="Room code" maxlength="5" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="joinBtn" type="button">Join room</button></div>
+      <p id="netMsg" class="netmsg" role="status"></p>
+    </div>
+    <div id="lobby" hidden>
+      <p>Room code <b id="roomCode" class="code"></b>. Share it with up to 3 friends. Pick your fighter below.</p>
+      <ol id="slots" class="slots"></ol>
+      <div class="btns"><button id="readyBtn" type="button">Ready</button><button id="leaveBtn" type="button">Leave</button></div>
+      <p id="lobbyMsg" class="netmsg" role="status"></p>
+    </div>
+    <div class="pick" role="group" aria-label="Fighter"><button type="button" data-char="donny" aria-pressed="true">Donny Domingo</button><button type="button" data-char="spark" aria-pressed="false">Spark</button><button type="button" data-char="baron" aria-pressed="false">The Baron</button><button type="button" data-char="ganno" aria-pressed="false">Ganno</button><button type="button" data-char="dave" aria-pressed="false">Dave</button></div>
+  </div>
+</div>
+
+<!-- ES modules: serve this folder (python -m http.server 8765 --bind 127.0.0.1); opening the file from disk will not run them -->
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js",
+  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

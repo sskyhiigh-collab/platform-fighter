@@ -1,0 +1,165 @@
+// Input: keyboard, mouse, touch, camera drag, and the fighter's press buffer (BUF) and stick
+import { S } from '../state.js';
+import { canvas } from './renderer.js';
+import { initAudio, setMuted } from './audio.js';
+import { toggleSparring, fighterRespawn } from '../fighter/fighter.js';
+import { FT, setLock } from '../fighter/state.js';
+import { CHAR_IDS, setCharacter } from '../fighter/registry.js';
+import { AIM, PAD } from './controllers.js';
+import { NET } from '../net/net.js';
+import { lockCycle, lockOff } from '../fighter/targets.js';
+
+// ---------- Input ----------
+export const keys = new Set();
+
+const clampPitch = p => Math.max(0.05, Math.min(1.3, p));
+addEventListener('keydown', e => {
+  if (!S.playing) return;
+  const k = e.key.toLowerCase();
+  keys.add(k);
+  if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+  if (k === 'm') setMuted(!S.muted);
+  if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
+  if (k === 'tab') e.preventDefault();
+  if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
+  if (k === 'r' && !e.repeat) { lockCycle(1); return; }    // lock on / next target
+  if (k === 't' && !e.repeat) { lockOff(); return; }
+  if (k === 'b' && !e.repeat && !NET.on && S.playing) { toggleSparring(); return; }
+  if (k === 'v' && !e.repeat && !NET.on) { setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]); return; }
+  if (!e.repeat && FT.state === 'hold' && (k === 'w' || k === 's')) fPress(k === 'w' ? 'up' : 'down');   // holding: W / S throw up / down
+  const a = KEYMAP[k];
+  if (a && !e.repeat) fPress(a);
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+// Mouse: left click attacks, right click specials, middle click toggles lock-on; the camera follows the mouse once it is captured
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  if (!S.playing) return;
+  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
+  keys.add('mouse' + e.button);
+  if (e.button === 0) fPress('atk');
+  else if (e.button === 2) fPress('spec');
+  else if (e.button === 1) { e.preventDefault(); lockCycle(1); }
+});
+addEventListener('mouseup', e => keys.delete('mouse' + e.button));
+addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== canvas) return;
+  if (!S.lockOn) S.camYaw -= e.movementX * 0.0025;
+  S.camPitch = clampPitch(S.camPitch + e.movementY * 0.002);
+});
+addEventListener('blur', () => keys.clear());
+
+let dragX = null;
+canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') dragX = e.clientX; });
+addEventListener('pointerup', () => dragX = null);
+let dragY = 0;
+canvas.addEventListener('pointerdown', e => { dragY = e.clientY; });
+addEventListener('pointermove', e => { if (dragX !== null) { if (!S.lockOn) S.camYaw -= (e.clientX - dragX) * 0.006; S.camPitch = clampPitch(S.camPitch + (e.clientY - dragY) * 0.005); dragX = e.clientX; dragY = e.clientY; } });
+canvas.addEventListener('wheel', e => { e.preventDefault(); S.camDist = Math.max(5, Math.min(20, S.camDist * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
+
+const stick = document.getElementById('stick'), stickKnob = stick.querySelector('i');
+export let stickId = null, stickO = { x: 0, y: 0 }, stickV = { x: 0, y: 0 }, camTouch = null;
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < innerWidth / 2 && stickId === null) {
+      stickId = t.identifier; stickO = { x: t.clientX, y: t.clientY };
+      stick.style.left = t.clientX + 'px'; stick.style.top = t.clientY + 'px'; stick.hidden = false;
+    } else if (camTouch === null) camTouch = { id: t.identifier, x: t.clientX, y: t.clientY };
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === stickId) {
+      let dx = t.clientX - stickO.x, dy = t.clientY - stickO.y;
+      const l = Math.hypot(dx, dy), mx = 45;
+      if (l > mx) { dx *= mx / l; dy *= mx / l; }
+      stickV = { x: dx / mx, y: dy / mx };
+      stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    } else if (camTouch && t.identifier === camTouch.id) {
+      S.camYaw -= (t.clientX - camTouch.x) * 0.008; S.camPitch = clampPitch(S.camPitch + (t.clientY - camTouch.y) * 0.006); camTouch.x = t.clientX; camTouch.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive: false });
+const endTouch = e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === stickId) { stickId = null; stickV = { x: 0, y: 0 }; stick.hidden = true; stickKnob.style.transform = ''; }
+    if (camTouch && t.identifier === camTouch.id) camTouch = null;
+  }
+};
+canvas.addEventListener('touchend', endTouch); canvas.addEventListener('touchcancel', endTouch);
+const jumpBtn = document.getElementById('jumpBtn');
+jumpBtn.addEventListener('touchstart', e => { e.preventDefault(); initAudio(); fPress('jump'); S.touchJump = true; }, { passive: false });
+const endJump = () => { S.touchJump = false; };
+jumpBtn.addEventListener('touchend', endJump); jumpBtn.addEventListener('touchcancel', endJump);
+document.getElementById('atkBtn').addEventListener('touchstart', e => { e.preventDefault(); initAudio(); fPress('atk'); }, { passive: false });
+
+// ---------- Per-frame input ----------
+// The simulation never reads the keyboard, mouse or pads directly. Once per tick the live devices are captured into an
+// input frame { x, z, held, press, aim, lock }: the stick in world space quantized to -127..127, buttons as bitmasks over
+// ACTS, a right-stick aim angle (milliradians, or -9999), and lock-on. applyInput() feeds a frame to the fighter.
+// Rollback netcode sends and replays these frames, so every machine simulates from exactly the same inputs.
+// pad: held while the attack button in play came from a controller (its aerial directions are on the C-stick)
+export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad'];
+const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
+export const NO_AIM = -9999;
+export let BUF = {};     // sim state: buffered presses (a press stays live for 6 frames)
+// Keyboard: WASD, Space, Shift, C, E, Q, F, X, R around the left hand; the older J/K/L/U/Y/I/O/P/G keys still work
+const KEYMAP = { ' ': 'jump', f: 'grab', g: 'grab', q: 'smash', j: 'atk', k: 'up', l: 'down', u: 'smash', y: 'usmash', i: 'spec', o: 'specUp', p: 'specDown', shift: 'shield', c: 'crouch' };
+const LC_WINDOW = 9;   // an L-cancel counts if the shield was pressed within this many frames before touching down
+let pending = 0, pendingAim = NaN;
+// A device press: recorded into the next captured frame
+export function fPress(a) { if (BIT[a]) pending |= BIT[a]; }
+export function pressAim(ang) { pendingAim = ang; }
+export const took = a => { if (BUF[a] > 0) { BUF[a] = 0; return true; } return false; };
+// Held buttons this frame. upMod / downMod: held to turn an attack, smash or special into its up or down version
+export const held = a => (IN.held & BIT[a]) !== 0;
+function liveHeld(a, mag) {
+  if (PAD.held[a]) return true;
+  switch (a) {
+    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'shield': return keys.has('shift');
+    case 'crouch': return keys.has('c');
+    case 'upMod': return keys.has('e');
+    case 'downMod': return keys.has('c');
+    case 'smash': return keys.has('u') || keys.has('q') && !keys.has('e');
+    case 'usmash': return keys.has('y') || keys.has('q') && keys.has('e');
+    case 'atk': return keys.has('j') || keys.has('mouse0');
+    case 'spec': return keys.has('i') || keys.has('mouse2');
+    case 'specDown': return keys.has('p') || keys.has('mouse2') && keys.has('c');
+    case 'walk': return keys.has('x') || mag < 0.75;
+  }
+  return false;
+}
+export let IN = { x: 0, z: 0, mag: 0, ang: 0, held: 0 };   // sim state: this frame's stick (world space) and held buttons
+export function bindInput(buf, inp) { BUF = buf; IN = inp; }   // fighter/context.js: switch fighters
+// Read the devices into a frame (the camera turns the stick into world space here, so the frame is camera-free)
+export function captureInput() {
+  let ix = 0, iz = 0;
+  if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+  if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+  if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+  if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  ix += stickV.x + PAD.lx; iz += stickV.y + PAD.ly;
+  let il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; il = 1; }
+  const s = Math.sin(S.camYaw), c = Math.cos(S.camYaw);
+  let h = 0; for (const a of ACTS) if (liveHeld(a, il)) h |= BIT[a];
+  // "| 0" turns -0 into 0: the network sends both as 0, and atan2(-0, z) and atan2(0, z) differ (-pi vs pi), which would desync
+  const F = { x: Math.round((ix * c + iz * s) * 127) | 0, z: Math.round((-ix * s + iz * c) * 127) | 0, held: h, press: pending,
+    aim: isNaN(pendingAim) ? NO_AIM : Math.round(pendingAim * 1000) | 0, lock: S.lockOn ? Math.max(1, S.lockT | 0) : 0 };   // lock: 0 off, else the target (targets.js lockCode)
+  pending = 0; pendingAim = NaN;
+  return F;
+}
+// Feed a frame to the fighter: stick, held buttons, new presses into the buffer, aim, lock-on
+export function applyInput(F) {
+  IN.x = F.x / 127; IN.z = F.z / 127; IN.mag = Math.min(1, Math.hypot(IN.x, IN.z));
+  if (IN.mag > 0.01) IN.ang = Math.atan2(IN.x, IN.z);
+  IN.held = F.held; FT.lock = !!F.lock; FT.lockT = F.lock | 0;
+  if (AIM.t > 0) AIM.t--;
+  if (F.aim !== NO_AIM) { AIM.ang = F.aim / 1000; AIM.t = 8; }
+  if (F.press) for (let i = 0; i < ACTS.length; i++) if (F.press & (1 << i)) {
+    BUF[ACTS[i]] = 6;
+    if (ACTS[i] === 'shield' && !FT.grounded) FT.lc = LC_WINDOW;
+  }
+}

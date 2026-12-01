@@ -1,0 +1,77 @@
+// Fighter physics: body collision, leaving the ground, landing (L-cancel), movement integration
+import * as THREE from 'three';
+import { S } from '../state.js';
+import { groundAt, sphereVsWorld } from '../world/collision.js';
+import { SOUNDS_COMMON, sfx, sfxLand } from '../core/audio.js';
+import { IN } from '../core/input.js';
+import { FT, hsp, say, setState } from './state.js';
+import { dustRing, startMove } from './actions.js';
+import { hitGround, wallTech } from './recovery.js';
+
+// --- Collision: ground probe under the feet, three body spheres for walls and ceilings ---
+const BODY = [[0.4, 0.3], [0.95, 0.3], [1.35, 0.24]];
+const bc = new THREE.Vector3();
+function resolveBody() {
+  for (let k = 0; k < BODY.length; k++) {
+    const h = BODY[k][0], r = BODY[k][1];
+    bc.set(FT.pos.x, FT.pos.y + h, FT.pos.z);
+    sphereVsWorld(bc, r, (nx, ny, nz, pen) => {
+      if (ny > 0.55) return;                                   // floors belong to the ground probe
+      if (ny < -0.55) { if (!FT.grounded) { bc.y -= pen; if (FT.vel.y > 0) FT.vel.y = 0; wallTech(true); } return; }
+      const hl = Math.hypot(nx, nz); if (hl < 1e-4) return;
+      if (!FT.grounded) wallTech(false);
+      const hx = nx / hl, hz = nz / hl, push = Math.min(r, pen / hl);
+      bc.x += hx * push; bc.z += hz * push;
+      const vn = FT.vel.x * hx + FT.vel.z * hz;
+      if (vn < 0) { FT.vel.x -= vn * hx; FT.vel.z -= vn * hz; }
+    });
+    FT.pos.set(bc.x, bc.y - h, bc.z);
+  }
+}
+function leaveGround() {
+  FT.grounded = false; FT.vel.y = 0; FT.jumps = S.FA.maxJumps - 1; FT.ff = false; FT.airAnim = 'fall'; FT.airF = 99;
+  if (FT.state === 'attack' && FT.move && FT.move.offEdge) startMove(FT.move.offEdge);   // e.g. sliding off the edge mid-move
+  else if (FT.state !== 'airdodge' && FT.state !== 'hitstun') setState('air');
+}
+function landNow() {
+  const vy = FT.vel.y, s = FT.state;
+  if (s === 'hitstun' || s === 'air' && FT.airAnim === 'tumble') {   // a tech, or knockdown (recovery.js)
+    if (hitGround(vy)) return;
+    if (s === 'hitstun') { FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; return; }   // reeling: stays stunned on its feet
+  }
+  FT.ledgeFresh = true;
+  FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; FT.kbN = 0;
+  let lag = S.FA.landLag, clip = 'land', fit = false;
+  FT.sideUsed = false;
+  if (s === 'aerial' && FT.move.onLand) { FT.move.onLand(vy); return; }   // vy: the speed it came down at   // the move turns into its landing move
+  if (s === 'aerial' && FT.move.special) lag = FT.move.acFrom && FT.f >= FT.move.acFrom ? S.FA.landLag : FT.move.landLag ?? 20;   // acFrom: landing in the end lag auto-cancels
+  else if (s === 'aerial') {
+    const m = FT.move;
+    if (FT.f >= m.ac[0] && FT.f <= m.ac[1]) {   // lcLag: the move's own L-cancelled lag (frame data); else a third
+      if (FT.lc > 0 || FT.hf) { lag = m.lcLag ?? Math.max(S.FA.landLag, Math.round(m.landLag / 3)); say(FT.lc > 0 ? 'L-cancel' : 'Hitfall'); FT.lcFlash = 8; } else lag = m.landLag;
+      if (m.landClip) { clip = m.landClip; fit = true; }
+    }
+  } else if (s === 'airdodge' || s === 'fallspecial') {
+    lag = 10;
+    if (s === 'airdodge' && hsp() > 0.1) { say('Wavedash'); FT.slideT = 44; FT.slideHold = IN.mag > 0.25; }
+  }
+  setState('land'); FT.lag = lag; FT.landClip = clip; FT.landFit = fit;
+  const st = Math.min(1, -vy / 0.3);
+  dustRing(Math.round(6 + 12 * st), 1 + 3 * st); if (!sfx(SOUNDS_COMMON.land, 0.3 + st * 0.4)) sfxLand(0.25 + st * 0.6);
+}
+export function fighterPhysics() {
+  if (FT.state === 'grabbed' || FT.state === 'ledge' || FT.state === 'ledgeClimb') return;   // placed by the holder / by the ledge
+  const p = FT.pos, v = FT.vel;
+  p.x += v.x; p.z += v.z;
+  if (FT.dropT > 0) FT.dropT--;
+  if (FT.grounded) {
+    resolveBody();
+    const g = groundAt(p.x, p.z, p.y + 0.4, p.y - 0.45, FT.dropT > 0);
+    if (g && g.soft && FT.state === 'crouch' && FT.f >= 3) { FT.dropT = 14; p.y -= 0.05; leaveGround(); }   // crouch on a soft platform: fall through it
+    else if (g) { p.y = g.y; v.y = 0; } else leaveGround();
+  } else {
+    const y0 = p.y; p.y += v.y;
+    resolveBody();
+    if (v.y <= 0) { const g = groundAt(p.x, p.z, Math.max(y0, p.y) + 0.3, p.y - 0.02, FT.dropT > 0); if (g) { p.y = g.y; landNow(); } }
+  }
+}

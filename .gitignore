@@ -1,0 +1,7 @@
+﻿# Not part of the website: raw source files, the generated Artifact copy, local Claude settings, the old backup
+work folder (temp files)/
+artifact-build/
+.claude/
+red-ball-roll.legacy.html
+__pycache__/
+*.pyc
