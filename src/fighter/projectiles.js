@@ -1,23 +1,31 @@
-// Projectiles: Spark's Pulse Shot bolts and Dave's fireballs
+// Projectiles: Spark's Pulse Shot bolts, Dave's fireballs and Boy From Pluto's gear (arrows, boomerang, bombs)
 import * as THREE from 'three';
 import { S } from '../state.js';
 import { scene } from '../core/renderer.js';
 import { rnd, v1, v2 } from '../core/util.js';
 import { groundAt } from '../world/collision.js';
 import { emit } from '../core/particles.js';
-import { SOUNDS_COMMON, ac, master, sfx, sfxHit } from '../core/audio.js';
+import { SOUNDS_COMMON, ac, master, sfx, sfxHit, sfxHop } from '../core/audio.js';
 import { matCyan } from '../core/materials.js';
 import { FT, fwdX, fwdZ, targetAng } from './state.js';
-import { jointWorld } from './rig.js';
+import { jointWorld, loadGlb } from './rig.js';
+import { CHARS } from './registry.js';
 import { CH_SND, charSfx } from './sounds.js';
 import { DM } from './dummy.js';
 import { lockTarget, targets, touches } from './targets.js';
 import { queueHit } from './takeHit.js';
+import { hitDummy } from './hitboxes.js';
+import { spawnRing, matSpark } from '../core/particles.js';
 
 // Pulse Shot bolts
 const boltGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.8, 5); boltGeo.rotateX(Math.PI / 2);
 const boltMat = new THREE.MeshBasicMaterial({ color: 0x9ff0ff });
 const BOLT_SPEED = 1.5, ZAX = new THREE.Vector3(0, 0, 1), v3 = new THREE.Vector3();
+// A shot's hitbox from the frame data (the firing move's projectileHitboxes, by state; framedata.js), its reach in
+// metres (size in model units, plus the 0.42 m body allowance the melee hitboxes get), and its Melee hit
+const shotBox = (n, st = 0) => { const l = S.MOVES[n] && S.MOVES[n].shotHb; return l ? l.find(b => b.st === st) || l[0] : null; };
+const reach = (b, def) => b ? b.size * (S.GLB.model ? S.GLB.model.scale.x : 0.11) + 0.42 : def;
+const shotHit = (b, dir, dmg) => ({ dmg: dmg ?? b.dmg, a: b.a, bkb: b.bkb, kbg: b.kbg, wdsk: b.wdsk, el: b.el, dir });
 // at: a target to shoot straight at (e.g. the one just thrown); otherwise the lock-on target, led, or straight ahead
 export function fireBolt(at) {
   const b = bolts.find(b => b.life <= 0); if (!b) return;
@@ -41,10 +49,10 @@ export function boltsTick() {
     const g = groundAt(b.pos.x, b.pos.z, b.pos.y + 0.5, b.pos.y - 0.05);
     if (g) { b.life = 0; b.m.visible = false; continue; }
     let hitT = null;
-    const ts = targets();
-    for (let k = 1; k <= 6 && !hitT; k++) { v3.lerpVectors(b.prev, b.pos, k / 6); hitT = ts.find(T => touches(T, v3, 0.5)); }
+    const ts = targets(), hb = shotBox('nspecialLoop'), r = reach(hb, 0.5), dmg = hb ? hb.dmg : 3;
+    for (let k = 1; k <= 6 && !hitT; k++) { v3.lerpVectors(b.prev, b.pos, k / 6); hitT = ts.find(T => touches(T, v3, r)); }
     if (hitT) {
-      if (hitT.ft) queueHit(hitT, { dmg: 3, ns: 1 }); else { DM.pct += 3; DM.flash = 4; }   // damage only: no knockback, no hitstun
+      if (hitT.ft) queueHit(hitT, { dmg, ns: 1 }); else { DM.pct += dmg; DM.flash = 4; }   // damage only: no knockback, no hitstun
       b.life = 0; b.m.visible = false;
       for (let i = 0; i < 6; i++) { v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).multiplyScalar(4); emit(b.pos, v2, matCyan, 0.25, 0.5, 0.3); }
       sfxHit(0.1);
@@ -64,11 +72,14 @@ function sfxPew() {
 const orbGeo = new THREE.IcosahedronGeometry(0.2, 1), orbMat = new THREE.MeshBasicMaterial({ color: 0x8dff6a, transparent: true, opacity: 0.88 });
 // Each fighter has its own pools of shots (fighter/context.js binds them)
 const shot = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.visible = false; scene.add(m); return { m, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0 }; };
-export function makeShots() { const s = { bolts: [], orbs: [] }; for (let i = 0; i < 8; i++) s.bolts.push(shot(boltGeo, boltMat)); for (let i = 0; i < 4; i++) s.orbs.push(shot(orbGeo, orbMat)); return s; }
-let bolts, orbs;
+export function makeShots() {
+  const s = { bolts: [], orbs: [], gear: [] }; for (let i = 0; i < 8; i++) s.bolts.push(shot(boltGeo, boltMat)); for (let i = 0; i < 4; i++) s.orbs.push(shot(orbGeo, orbMat));
+  for (const k of GEAR_KINDS) s.gear.push(gearShot(k));
+  return s;
+}
+let bolts, orbs, gear;
 export let SHOTS;
-export function bindShots(s) { SHOTS = s; bolts = s.bolts; orbs = s.orbs; }
-bindShots(makeShots());
+export function bindShots(s) { SHOTS = s; bolts = s.bolts; orbs = s.orbs; gear = s.gear; }
 export function fireOrb() {
   const o = orbs.find(o => o.life <= 0); if (!o) return;
   jointWorld('fistR', o.pos); o.prev.copy(o.pos);
@@ -82,10 +93,11 @@ export function orbsTick() {
     o.prev.copy(o.pos); o.pos.add(o.vel); o.m.rotation.y += 0.3; o.m.rotation.x += 0.2;
     if (--o.life <= 0 || groundAt(o.pos.x, o.pos.z, o.pos.y + 0.3, o.pos.y - 0.05)) { o.life = 0; o.m.visible = false; continue; }
     if (rnd() < 0.5) emit(o.pos, v2.set((rnd() - 0.5) * 0.6, 0.5, (rnd() - 0.5) * 0.6), matCyan, 0.18, 0.4, 0);
-    const hitT = targets().find(T => touches(T, o.pos, 0.6));
+    const hb = shotBox('nspecial'), hitT = targets().find(T => touches(T, o.pos, reach(hb, 0.6)));
     if (hitT) {
       const l = Math.hypot(o.vel.x, o.vel.z) || 1;
-      if (hitT.ft) queueHit(hitT, { dmg: 6, kb: 0.1, kg: 0, a: 60, hx: o.vel.x / l, hz: o.vel.z / l });
+      if (hb) gearHit(hitT, o, shotHit(hb, [o.vel.x / l, o.vel.z / l]));   // the frame data's fireball
+      else if (hitT.ft) queueHit(hitT, { dmg: 6, kb: 0.1, kg: 0, a: 60, hx: o.vel.x / l, hz: o.vel.z / l });
       else {
         DM.pct += 6; DM.flash = 6; DM.stun = 14; DM.grounded = false;
         DM.vel.set(o.vel.x / l * 0.05, 0.09, o.vel.z / l * 0.05);
@@ -97,8 +109,134 @@ export function orbsTick() {
   }
 }
 // Rollback: every shot's state, and putting it back
-export function shotState() { return [...bolts, ...orbs].map(b => ({ pos: b.pos.clone(), prev: b.prev.clone(), vel: b.vel.clone(), life: b.life, q: b.m.quaternion.clone() })); }
+export function shotState() { return [...bolts, ...orbs, ...gear].map(b => ({ pos: b.pos.clone(), prev: b.prev.clone(), vel: b.vel.clone(), life: b.life, q: b.m.quaternion.clone(), t: b.t, d: b.d, h: b.h })); }
 export function setShotState(st) {
-  [...bolts, ...orbs].forEach((b, i) => { const o = st[i]; b.pos.copy(o.pos); b.prev.copy(o.prev); b.vel.copy(o.vel); b.life = o.life; b.m.quaternion.copy(o.q); b.m.visible = o.life > 0; });
+  [...bolts, ...orbs, ...gear].forEach((b, i) => { const o = st[i]; b.pos.copy(o.pos); b.prev.copy(o.prev); b.vel.copy(o.vel); b.life = o.life; b.m.quaternion.copy(o.q); b.m.visible = o.life > 0; if (o.t != null) { b.t = o.t; b.d = o.d; b.h = o.h; } });
 }
 export function renderOrbs(alpha) { for (const o of orbs) if (o.life > 0) o.m.position.lerpVectors(o.prev, o.pos, alpha); }
+
+// ---------- Boy From Pluto's gear: bow arrows, the boomerang and bombs ----------
+// Each fighter has 3 arrows, 1 boomerang and 2 bombs. They hit with Melee knockback through hitDummy (hb.dir: pushed
+// the way the shot flies), without charging the thrower's hitlag on another fighter. t: frames alive; d: damage
+// (arrows) or 1 once the boomerang turns back; h: what it has already hit (boomerang: 1 out, 2 back).
+const arrowGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.75, 4); arrowGeo.rotateX(Math.PI / 2);
+const rangGeo = new THREE.TorusGeometry(0.2, 0.045, 4, 10, Math.PI * 1.2), bombGeo = new THREE.SphereGeometry(0.19, 10, 8);
+const GEAR_KINDS = ['arrow', 'arrow', 'arrow', 'rang', 'bomb', 'bomb'];
+const GEAR_GEO = { arrow: arrowGeo, rang: rangGeo, bomb: bombGeo };
+const GEAR_MAT = { arrow: new THREE.MeshBasicMaterial({ color: 0xd8c39a }), rang: new THREE.MeshLambertMaterial({ color: 0x9a6b3a }), bomb: new THREE.MeshLambertMaterial({ color: 0x23284a }) };
+// A gear shot is a group holding a stand-in shape (prim), or the character's own model of it (CHARS[id].gear: { arrow,
+// rang, bomb: model paths }; arrows point along +z, the boomerang lies in its model's y-z plane), sized like the fighter
+function gearShot(k) {
+  const m = new THREE.Group(), prim = new THREE.Mesh(GEAR_GEO[k], GEAR_MAT[k]);
+  if (k === 'rang') prim.rotation.x = Math.PI / 2;
+  m.add(prim); m.visible = false; scene.add(m);
+  return { m, prim, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, kind: k, t: 0, d: 0, h: 0, dress: null };
+}
+const TPL = {};
+function dress(g) {
+  const path = (CHARS[S.charId].gear || {})[g.kind] || null;
+  if (path && TPL[path] === undefined) { TPL[path] = null; loadGlb(path, gg => { TPL[path] = gg.scene; }, () => console.info(path + ' not loaded')); }
+  const want = path && TPL[path] ? path : null;
+  if (g.dress === want) return;
+  if (g.model) { g.m.remove(g.model); g.model = null; }
+  g.dress = want; g.prim.visible = !want;
+  if (!want) return;
+  g.model = TPL[want].clone(); g.model.scale.setScalar(S.GLB.model ? S.GLB.model.scale.x : 0.11);
+  if (g.kind === 'rang') g.model.rotation.z = Math.PI / 2;   // lies flat, spinning about the vertical
+  g.m.add(g.model);
+}
+const hand = () => CHARS[S.charId].shotHand || 'fistR';
+const itemHand = () => CHARS[S.charId].itemHand || hand();   // the boomerang and bombs (Pluto: the right hand; the bow is in the left)
+bindShots(makeShots());
+const aimAng = () => FT.lock ? targetAng() : FT.yaw;
+const freeGear = k => gear.find(g => g.kind === k && g.life <= 0);
+const hasGround = h => h != null;
+function gearHit(T, g, hb) {
+  const hs = S.hitstop, ch = FT.charge; FT.charge = 0;
+  hitDummy(Object.assign({ wdsk: 0, sd: 0, g: 90, snd: 'punch' }, hb), g.pos, T);
+  FT.charge = ch; if (T.ft) S.hitstop = hs;
+}
+// c: the bow's charge, 0 to 1 (faster, flatter and harder hitting when full): the data's damage plus 3 to 11
+export function fireArrow(c) {
+  const g = freeGear('arrow'); if (!g) return;
+  dress(g); jointWorld(hand(), g.pos); g.prev.copy(g.pos);
+  const a = aimAng(), sp = 0.5 + 0.6 * c;
+  g.vel.set(Math.sin(a) * sp, 0.02, Math.cos(a) * sp); g.life = 70; g.t = 0; g.d = Math.round(4 + 8 * c); g.h = 0; g.m.visible = true;
+  sfxPew();
+}
+export function throwRang() {
+  const g = freeGear('rang'); if (!g) return;
+  dress(g); jointWorld(itemHand(), g.pos); g.prev.copy(g.pos);
+  const a = aimAng(); g.vel.set(Math.sin(a), 0, Math.cos(a)); g.life = 160; g.t = 0; g.d = 0; g.h = 0; g.m.visible = true;
+}
+// Bombs: pulled out into the hand (FT.bomb: fuse frames left; the hand's prop shows it), held until thrown. The fuse burns
+// in the hand too: it goes off there if held too long, and he drops it if he's hit or grabbed.
+export const BOMB_FUSE = 240;
+export function pullBomb() { if (!(FT.bomb > 0) && freeGear('bomb')) FT.bomb = BOMB_FUSE; }
+// dir: 'fwd' (the way he faces), 'up' or 'down'; hard: a smash throw. Grounded down sets it at his feet.
+export function throwBomb(dir, hard) {
+  const g = freeGear('bomb'), fuse = FT.bomb; FT.bomb = 0; if (!g || !(fuse > 0)) return;
+  dress(g); jointWorld(itemHand(), g.pos); g.prev.copy(g.pos);
+  const a = FT.yaw, s = Math.sin(a), c = Math.cos(a), k = hard ? 1.3 : 1;
+  if (dir === 'up') g.vel.set(s * 0.02 + FT.vel.x * 0.5, 0.28 * k, c * 0.02 + FT.vel.z * 0.5);
+  else if (dir === 'down') g.vel.set(FT.vel.x * 0.5, FT.grounded ? 0 : -0.3 * k, FT.vel.z * 0.5);
+  else g.vel.set(s * 0.3 * k + FT.vel.x * 0.5, 0.1, c * 0.3 * k + FT.vel.z * 0.5);
+  g.life = fuse; g.t = 0; g.h = 0; g.m.visible = true; sfxHop(0.5);
+}
+function dropBomb() { const d = FT.vel.clone(); FT.vel.set(0, 0, 0); throwBomb('down', false); FT.vel.copy(d); }
+function heldBombTick() {
+  if (!(FT.bomb > 0)) return;
+  if (FT.state === 'hitstun' || FT.state === 'grabbed' || FT.dead) { dropBomb(); return; }
+  if (--FT.bomb <= 0) { const g = freeGear('bomb'); if (g) { dress(g); jointWorld(itemHand(), g.pos); boom(g); } }   // goes off in his hand
+}
+function boom(g) {
+  g.life = 0; g.m.visible = false; spawnRing(g.pos, 2.2);
+  for (let i = 0; i < 24; i++) { v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).normalize().multiplyScalar(5 + rnd() * 5); emit(g.pos, v2, matSpark, 0.4, 0.9, 0.2); }
+  const hb = shotBox('dspecial', 2);   // the blast (state 2)
+  for (const T of targets()) if (touches(T, g.pos, reach(hb, 1.4))) {
+    const dx = T.pos.x - g.pos.x, dz = T.pos.z - g.pos.z, l = Math.hypot(dx, dz) || 1;
+    gearHit(T, g, hb ? shotHit(hb, [dx / l, dz / l]) : { dmg: 8, a: 75, bkb: 40, kbg: 60, el: 'fire', dir: [dx / l, dz / l] });
+  }
+  sfxHit(0.9);
+}
+export function gearTick() {
+  heldBombTick();
+  for (const g of gear) {
+    if (g.life <= 0) continue;
+    g.prev.copy(g.pos); g.t++;
+    if (g.kind === 'arrow') {
+      g.vel.y -= 0.006; g.pos.add(g.vel);
+      g.m.quaternion.setFromUnitVectors(ZAX, v2.copy(g.vel).normalize());
+      if (--g.life <= 0 || hasGround(groundAt(g.pos.x, g.pos.z, g.pos.y + 0.4, g.pos.y - 0.05))) { g.life = 0; g.m.visible = false; continue; }
+      let T = null; const ts = targets(), hb = shotBox('nspecialEnd'), r = reach(hb, 0.4);
+      for (let k = 1; k <= 4 && !T; k++) { v3.lerpVectors(g.prev, g.pos, k / 4); T = ts.find(T => touches(T, v3, r)); }
+      if (T) { const l = Math.hypot(g.vel.x, g.vel.z) || 1, dir = [g.vel.x / l, g.vel.z / l]; gearHit(T, g, hb ? shotHit(hb, dir, hb.dmg + g.d - 1) : { dmg: g.d, a: 361, bkb: 10, kbg: 50, el: 'normal', dir }); g.life = 0; g.m.visible = false; }
+    } else if (g.kind === 'rang') {
+      // flies out, slowing, then homes back to the thrower's hand and is caught
+      if (!g.d) { const sp = Math.max(0, 0.42 - 0.012 * g.t), l = Math.hypot(g.vel.x, g.vel.z) || 1; g.vel.x *= sp / l; g.vel.z *= sp / l; if (sp <= 0.02) g.d = 1; }
+      else { jointWorld(itemHand(), v3); v3.sub(g.pos); const l = v3.length(); if (l < 0.7) { g.life = 0; g.m.visible = false; const c = CHARS[S.charId].onRangCatch; if (c) c(); continue; } g.vel.copy(v3).multiplyScalar(Math.min(0.36, 0.08 + g.t * 0.004) / l); }
+      g.pos.add(g.vel); g.m.rotation.y += 0.5;
+      if (--g.life <= 0) { g.life = 0; g.m.visible = false; continue; }
+      const bit = g.d ? 2 : 1; if (g.h & bit) continue;
+      // frame data states: 0 fresh (the first 18 frames out), 1 later on the way out, 2 coming back
+      const early = !g.d && g.t < 18, hb = shotBox('sspecialN', g.d ? 2 : early ? 0 : 1);
+      const T = targets().find(T => touches(T, g.pos, reach(hb, 0.45)));
+      if (T) {
+        const l = Math.hypot(g.vel.x, g.vel.z) || 1, dir = [g.vel.x / l, g.vel.z / l];
+        gearHit(T, g, hb ? shotHit(hb, dir) : { dmg: g.d ? 5 : early ? 10 : 7, a: 361, bkb: g.d ? 5 : 20, kbg: g.d ? 40 : 60, el: 'normal', dir });
+        g.h |= bit; g.d = 1;   // turns back once it hits
+      }
+    } else {   // bomb: arcs, bounces, rolls to a stop; goes off on a fighter or when the fuse runs out
+      g.vel.y -= 0.012; g.pos.add(g.vel);
+      const gy = groundAt(g.pos.x, g.pos.z, g.pos.y + 0.3, g.pos.y - 0.3);
+      if (hasGround(gy) && g.vel.y < 0 && g.pos.y < gy.y + 0.19) { g.pos.y = gy.y + 0.19; g.vel.y = g.vel.y < -0.06 ? -g.vel.y * 0.35 : 0; g.vel.x *= 0.85; g.vel.z *= 0.85; }
+      g.m.rotation.x += g.vel.z * 2; g.m.rotation.z -= g.vel.x * 2;
+      if (g.pos.y < -25) { g.life = 0; g.m.visible = false; continue; }
+      const hb = shotBox('dspecial', 1), T = g.t > 6 ? targets().find(T => touches(T, g.pos, reach(hb, 0.4))) : null;
+      if (T && hb) { const l = Math.hypot(g.vel.x, g.vel.z) || 1; gearHit(T, g, shotHit(hb, [g.vel.x / l, g.vel.z / l])); }   // the bomb itself (state 1), then the blast
+      if (--g.life <= 0 || T) boom(g);
+      else if (g.life < 50 && g.life % 6 === 0) emit(g.pos, v2.set(0, 1.5, 0), matSpark, 0.15, 0.3, 0);
+    }
+  }
+}
+export function renderGear(alpha) { for (const g of gear) if (g.life > 0) g.m.position.lerpVectors(g.prev, g.pos, alpha); }

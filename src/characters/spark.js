@@ -178,7 +178,11 @@ Object.assign(SPARK_MOVES, grabSet({
 M.fthrow.throw.f = 10; M.bthrow.throw.f = 8; M.uthrow.throw.f = 12; M.dthrow.throw.f = 16;
 for (const n of ['bthrow', 'uthrow', 'dthrow']) M[n].fire = () => fireBolt(FT.thrownT);
 // The frame data has no hitboxes on the Streak dash or the Ignition launch: these are added here (model units, hips)
-for (const n of ['sspecialDash', 'sspecialDashAir']) addHits(M[n], [{ start: 1, end: 3, hitboxes: [0, -9, -18, -27].map(z => hit(1, 0, 0, z, 7, 7, 40, 30, 60, 'normal', 33)) }]);   // trails back along the ~26 units it covers each frame
+// the afterimage (the data's projectile: state 0 on the ground, 1 in the air), trailing back along the ~26 units it covers each frame
+for (const [n, st] of [['sspecialDash', 0], ['sspecialDashAir', 1]]) {
+  const b = (M[n].shotHb || []).find(b => b.st === st);
+  addHits(M[n], [{ start: 1, end: 3, hitboxes: [0, -9, -18, -27].map(z => b ? hit(1, 0, 0, z, b.size, b.dmg, b.a, b.bkb, b.kbg, b.el, 33) : hit(1, 0, 0, z, 7, 7, 40, 30, 60, 'normal', 33)) }]);
+}
 addHits(M.uspecialLaunch, [{ start: 1, end: 6, hitboxes: [hit(1, 0, 0, 0, 6, 14, 361, 30, 70, 'fire', 72)] },   // clean, then weaker for the rest of the flight
   { start: 7, end: 24, hitboxes: [hit(1, 0, 0, 0, 5, 6, 50, 20, 50, 'fire', 40)] }]);
 nameMoves(SPARK_MOVES);

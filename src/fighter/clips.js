@@ -101,6 +101,16 @@ export function rootMotion(m, f) {
 }
 
 // ---------- Which clip plays ----------
+// A clip's floor travel from frame f - 1 to f, turned to the facing (metres), for states that follow their clip
+// (ledge climbs, get-up and tech rolls). Only clips whose travel is taken out of the hips (rh) move the fighter.
+export function clipStep(n, f, out = [0, 0]) {
+  const G = S.GLB, C = G.clips && G.clips[n]; out[0] = out[1] = 0;
+  if (!C || !C.rh || f < 1) return out;
+  hipAt(C, f - 1, _h); hipAt(C, f, _h2);
+  const s = G.model.scale.x, c = Math.cos(FT.yaw), sn = Math.sin(FT.yaw), x = (_h2[0] - _h[0]) * s, z = (_h2[2] - _h[2]) * s;
+  out[0] = x * c + z * sn; out[1] = -x * sn + z * c; return out;
+}
+export const clipLen = n => { const C = S.GLB.clips && S.GLB.clips[n]; return C ? C.len : 0; };
 const has = n => !!S.GLB.clips[n];
 const L = n => S.GLB.clips[n].len;
 const first = (...ns) => ns.find(has) || 'idle';
@@ -123,6 +133,8 @@ function fallClip(base) {
 function airClip() {
   if (FT.airAnim === 'tumble') return { c: 'tumble_fall', t: loopT('tumble_fall', FT.t), blend: 6 };
   if (FT.airAnim === 'escape' && FT.airF < L('grabbed_escape_jump')) return { c: 'grabbed_escape_jump', t: FT.airF };
+  const once = { ledgejump: 'ledge_jump_2', ledgejumpslow: 'ledge_jump_slow_2', techwall: 'tech_wall', techceil: 'tech_ceiling' }[FT.airAnim];   // recovery.js
+  if (once && has(once) && FT.airF < L(once)) return { c: once, t: FT.airF, blend: 2 };
   const dj = FT.airAnim === 'djump';
   if (FT.airF <= 1) FT.jb = drift() < -0.03;            // jumped backwards
   if (dj || FT.airAnim === 'jump') {
@@ -135,7 +147,7 @@ function moveClip() {
   const m = FT.move, c = m && (has(m.clip) ? m.clip : m.clipAlt && has(m.clipAlt) ? m.clipAlt : m.clip);   // clipAlt: a stand-in clip
   if (!c || !has(c)) return { c: 'idle', t: 0 };
   if (FT.hold && m.chargeClip && has(m.chargeClip)) return { c: m.chargeClip, t: 0, blend: 5 };
-  return { c, t: Math.max(0, FT.f - 1), blend: m.blendIn ?? 0 };   // attacks cut straight in: a blend would eat their first frames
+  return { c, t: Math.max(0, FT.f - 1 + (m.clipFrom || 0)), blend: m.blendIn ?? 0 };   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
 }
 function hitClip() {
   if (!FT.tumble) return { c: FT.hitClip || 'hitstun_mid1', t: FT.f, blend: 1 };
@@ -174,17 +186,27 @@ function pickClip() {
       return { c, t: Math.min(L(c) - 1, f * rate), blend: 2 };
     }
     case 'shield': return FT.sstun > 0 ? { c: 'shield_stun', t: (FT.sstunN - FT.sstun) * L('shield_stun') / Math.max(1, FT.sstunN), blend: 1 } : intoLoop('shield_start', 'shield');
-    case 'roll': { const c = FT.rollFlip < 0 ? 'roll_back' : 'roll_forward'; return { c, t: f * L(c) / 24, flip: FT.rollFlip > 0, blend: 2 }; }
+    case 'roll': { if (FT.rollClip && has(FT.rollClip)) return { c: FT.rollClip, t: f, blend: 2 };   // a get-up or tech roll
+      const c = FT.rollFlip < 0 ? 'roll_back' : 'roll_forward'; return { c, t: f * L(c) / 24, flip: FT.rollFlip > 0, blend: 2 }; }
     case 'spotdodge': return { c: 'spotdodge', t: f, blend: 2 };
     case 'airdodge': return { c: 'airdodge', t: f * L('airdodge') / 30, blend: 2 };
     case 'fallspecial': return fallClip(FT.helpClip && has(FT.helpClip) ? FT.helpClip : 'helpless_fall');   // helpClip: a move's own helpless fall
     case 'hitstun': return hitClip();
     // ledges and knockdown (recovery.js): their own clips when the character has them, else stand-ins
-    case 'ledge': { const c = first('ledge_hang', 'fall'); return { c, t: loopT(c, FT.f), blend: 3 }; }
-    case 'ledgeClimb': { const c = first('ledge_getup', 'land'); return { c, t: Math.min(L(c) - 1, f * L(c) / Math.max(1, FT.climbN) * 0.6), blend: 2 }; }
-    case 'down': { if (f < 26) { const c = first('down_bounce', 'hitstun_low3'); return { c, t: Math.min(L(c) - 1, f), blend: 2 }; } const c = first('down_wait', 'crouch'); return { c, t: loopT(c, f - 26), blend: 6 }; }
-    case 'getup': { const c = first('getup', 'crouch_end'); return { c, t: Math.min(L(c) - 1, f * L(c) / 30), blend: 4 }; }
-    case 'tech': { const c = first('tech', 'land'); return { c, t: Math.min(L(c) - 1, f), blend: 2 }; }
+    case 'ledge': { if (has('ledge_grab') && f < L('ledge_grab')) return { c: 'ledge_grab', t: f, blend: 1 }; const c = first('ledge_hang', 'fall'); return { c, t: loopT(c, FT.f), blend: 3 }; }
+    case 'ledgeClimb': {
+      if (FT.climbClip && has(FT.climbClip)) return { c: FT.climbClip, t: Math.min(L(FT.climbClip) - 1, f), blend: 1 };   // the character's own climb (recovery.js)
+      const c = first('ledge_getup', 'land'); return { c, t: Math.min(L(c) - 1, f * L(c) / Math.max(1, FT.climbN) * 0.6), blend: 2 };
+    }
+    // knockdown: lying face up (downU) or face down
+    case 'down': {
+      const u = FT.downU ? '_up' : '_down', b = first('knockdown_bounce' + u, 'down_bounce', 'hitstun_low3');
+      if (f < Math.min(26, L(b))) return { c: b, t: f, blend: 2 };
+      const c = first('knockdown_lying' + u, 'down_wait', 'crouch'); return { c, t: loopT(c, f - 26), blend: 6 };
+    }
+    case 'downHit': { const c = first('knockdown_hit' + (FT.downU ? '_up' : '_down'), 'hitstun_low1'); return { c, t: Math.min(L(c) - 1, f), blend: 1 }; }
+    case 'getup': { const c = first('getup' + (FT.downU ? '_up' : '_down'), 'getup', 'crouch_end'); return { c, t: Math.min(L(c) - 1, f * L(c) / 30), blend: 4 }; }
+    case 'tech': { const c = first('tech_inplace', 'tech', 'land'); return { c, t: Math.min(L(c) - 1, f), blend: 2 }; }
     case 'grabbed': return grabbedClip();
     case 'carry': if (has('carry_idle')) {   // cargo: walking with them overhead
       const s = hsp() / S.FA.walkMax;

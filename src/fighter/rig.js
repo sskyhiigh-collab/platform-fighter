@@ -92,6 +92,14 @@ export function loadFighterModel(id, path) {
       const tip = new THREE.Object3D(); tip.position.set(9.6, 0, 0); sw.add(tip);
       bone(RG.sword).add(sw); G.bones.tipR = tip;
     }, () => console.info(CHARS[id].swordModel + ' not loaded'));
+    // held props (CHARS[id].props: [{ model, bone, show(FT) }]): each model is authored in its bone's own space;
+    // fighter.js shows or hides them every frame
+    G.props = [];
+    for (const p of CHARS[id].props || []) if (bone(p.bone)) loadGlb(p.model, pg => {
+      const o = pg.scene;
+      o.traverse(m => { m.userData.glb = true; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; [].concat(m.material).forEach(brighten); } });
+      o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show });
+    }, () => console.info(p.model + ' not loaded'));
     G.hipScale = G.hipBone.getWorldPosition(new THREE.Vector3()).y / 0.62;   // Feebling's hip height is 0.62 m
     model.scale.setScalar(s); model.position.y = -box.min.y * s;
     model.updateMatrixWorld(true);
@@ -123,7 +131,12 @@ export function loadFighterModel(id, path) {
       if (owner) withFighter(owner, () => showModel(S.charId)); else showModel(S.charId);
     };
     // an animation set: the model only counts as loaded once its clips are in, since the hitboxes ride on them
-    if (CHARS[id].anims) loadGlb(CHARS[id].anims, ag => { G.clips = buildClips(G, ag.animations, model, CHARS[id].rootV); done(); }, () => { console.info(CHARS[id].anims + ' not loaded'); done(); });
+    if (CHARS[id].anims) loadGlb(CHARS[id].anims, ag => {
+      G.clips = buildClips(G, ag.animations, model, CHARS[id].rootV);
+      // placeholder clips: a clip the set doesn't have yet plays a stand-in (CHARS[id].clipAlias: { missing: stand-in })
+      for (const [k, v] of Object.entries(CHARS[id].clipAlias || {})) if (!G.clips[k] && G.clips[v]) G.clips[k] = G.clips[v];
+      done();
+    }, () => { console.info(CHARS[id].anims + ' not loaded'); done(); });
     else done();
   };
   // Served pages load models/fighter.glb; browsers block this for pages opened straight from disk, so Feebling's body is used then

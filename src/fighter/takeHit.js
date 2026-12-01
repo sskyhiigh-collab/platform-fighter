@@ -81,7 +81,7 @@ export function applyHit(m) {
   if (FT.state === 'grabbed') escapeHolder();
   if (GRIP.P) grabRelease();
   if (ACTIVE === LOCAL) DM.held = false;
-  const wasGrounded = FT.grounded; FT.ledgeFresh = true;
+  const wasGrounded = FT.grounded, wasDown = FT.state === 'down' || FT.state === 'downHit'; FT.ledgeFresh = true;
   FT.pct += m.dmg;
   let flinch;                       // knockback on a 0-1 scale of how hard it was, for the reaction
   FT.kbN = 0;
@@ -117,7 +117,9 @@ export function applyHit(m) {
   FT.topF = 0;
   FT.move = null; FT.charge = 0; FT.comboBy = m.from ?? -1;
   if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // face the attacker
-  setState('hitstun');
+  // lying down, a hit too weak to tumble only jolts them on the floor, and then they have to stand (Melee's jab reset)
+  if (wasDown && !FT.tumble && FT.vel.y < 0.12) { FT.vel.set(0, 0, 0); FT.kbN = 0; FT.grounded = true; FT.stun = 0; setState('downHit'); }
+  else setState('hitstun');
   voice(FT.tumble ? 'damageFly' : 'damage', 0.6);
   for (let i = 0; i < 10 + m.dmg; i++) { v2.set(rnd() - 0.5, rnd() - 0.3, rnd() - 0.5).normalize().multiplyScalar(4 + rnd() * 6); emit(v1, v2, matSpark, 0.3, 0.7, 0.3); }
   const tier = m.dmg < 6 ? 'light' : m.dmg < 13 ? 'medium' : 'strong';

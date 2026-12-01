@@ -69,4 +69,4 @@ const dave = win([
   [138, { spin: TAU, aRf: 1.45, aRe: 1.3, aRo: -0.15, aLf: 0.1, aLo: 1.0, aLe: 0.3, lean: -0.08, hP: 0.05, tY: 0.2, lLo: 0.1, lRo: 0.15 }],
 ], (o, t) => { o.tY += Math.sin(t * 0.09) * 0.08; });
 
-export const WINS = { donny, spark, baron, ganno, dave };
+export const WINS = { donny, spark, baron, ganno, dave };   // Boy From Pluto plays his own victory clips

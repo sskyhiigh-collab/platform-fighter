@@ -5,7 +5,8 @@
 // the same boxes again, starts a new hit (multi-hit moves). Within a window the boxes are in priority order.
 // Elements: 'grab' boxes catch instead of hitting; 'ground' buries a grounded target; 'slash' sounds like a blade;
 // 'fire' / 'electric' change the sparks (electric also hitlag, see melee.js).
-// projectiles: frames on which the move fires its shot (m.fire, set by the character).
+// projectiles: frames on which the move fires its shot (m.fire, set by the character). projectileHitboxes: the shot's
+// own hitboxes, by state (m.shotHb: { st, dmg, size, a, bkb, kbg, wdsk, el }, size in model units; projectiles.js).
 import { STAND } from './poses.js';
 import { MU } from './melee.js';
 
@@ -43,6 +44,7 @@ export function fromFD(FD, n, o = {}) {
     m.throw = { dmg: t.damage, a, bkb: t.baseKb, kbg: t.kbGrowth, wdsk: t.weightDepKb, snd: 'punch' };
   }
   if (d.projectiles && d.projectiles.length) m.shots = d.projectiles;
+  if (d.projectileHitboxes) m.shotHb = d.projectileHitboxes.hitboxes.map(b => ({ st: b.state, dmg: b.damage, size: b.size, a: b.angle, bkb: b.baseKb, kbg: b.kbGrowth, wdsk: b.weightDepKb, el: b.element }));
   return Object.assign(m, o);
 }
 // The pummel: its damage, length and hit frame (3 damage on frame 4 if the data has no hit window)
