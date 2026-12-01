@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model preview</title>
+<style>html, body { margin: 0; height: 100%; background: #20242c; overflow: hidden; } canvas { display: block; }</style>
+</head>
+<body>
+<!-- Renders a fighter model on its own: front and three-quarter views side by side.
+     Usage: serve the game folder, open tools/model-preview.html?model=../models/dave.glb&name=Dave -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search), path = q.get('model') || '../models/dave.glb';
+  const W = innerWidth, H = innerHeight;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1); renderer.setSize(W, H); renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setClearColor(0x20242c); renderer.setScissorTest(true);
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 0.9); key.position.set(3, 6, 5); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x9fc4ff, 0.45); rim.position.set(-4, 3, -4); scene.add(rim);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(1.6, 48), new THREE.ShadowMaterial({ opacity: 0.35 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+  new THREE.GLTFLoader().load(path, g => {
+    const model = g.scene;
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model), h = box.max.y - box.min.y, s = 1.8 / h;
+    model.scale.setScalar(s);
+    model.position.set(-(box.min.x + box.max.x) / 2 * s, -box.min.y * s, -(box.min.z + box.max.z) / 2 * s);
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    scene.add(model);
+    // two views: straight on, and from three-quarters
+    const views = [{ yaw: 0 }, { yaw: 0.7 }];
+    views.forEach((v, i) => {
+      const cam = new THREE.PerspectiveCamera(30, (W / 2) / H, 0.1, 50), d = 6.2;   // far enough that T-posed arms fit
+      cam.position.set(Math.sin(v.yaw) * d, 1.05, Math.cos(v.yaw) * d); cam.lookAt(0, 0.9, 0);
+      renderer.setViewport(i * W / 2, 0, W / 2, H); renderer.setScissor(i * W / 2, 0, W / 2, H);
+      renderer.render(scene, cam);
+    });
+    document.title = 'done';
+  }, undefined, e => { document.title = 'error'; document.body.insertAdjacentHTML('beforeend', '<p style="color:#fff;font:16px sans-serif;position:fixed;top:8px;left:8px">Could not load ' + path + '</p>'); });
+})();
+</script>
+</body>
+</html>

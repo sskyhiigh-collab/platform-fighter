@@ -1,0 +1,115 @@
+// Dave: frame data, rig bone map, moves, throws
+import { S } from '../state.js';
+import { rnd, srnd, v1, v2 } from '../core/util.js';
+import { emit, matDust, matSpark, spawnRing } from '../core/particles.js';
+import { sfxHop, sfxZap } from '../core/audio.js';
+import { IN, held, took } from '../core/input.js';
+import { FT, friction, fwdX, fwdZ, hsp, say } from '../fighter/state.js';
+import { CROUCH, STAND } from '../fighter/poses.js';
+import { chargeSparksAt } from './spark.js';
+import { RIGS } from '../fighter/rig.js';
+import { both } from './ganno.js';
+import { ARM, LEG, airCopy, finishMoves, liftOff } from '../fighter/moves.js';
+import { fireOrb } from '../fighter/projectiles.js';
+import { grabSet } from '../fighter/grabs.js';
+import { startMove } from '../fighter/actions.js';
+import { addHits, fromFD as buildMove, hit, nameMoves, pummelFD } from '../fighter/framedata.js';
+import { DAVE_FD as FD } from './dave-frames.js';
+
+// The finger rig (41 joints): the arms hang off the chest (joint_02); fingers 09-18 (left) and 23-32 (right), legs 33-40
+RIGS.dave = { hips: 'joint_01', spine: ['joint_02'], torso: 'joint_02', head: 'joint_04', shL: 'joint_06', elL: 'joint_07', fistL: 'joint_08', shR: 'joint_20', elR: 'joint_21', fistR: 'joint_22',
+  hipL: 'joint_33', knL: 'joint_34', footL: 'joint_35', toeL: 'joint_36', hipR: 'joint_37', knR: 'joint_38', footR: 'joint_39', toeR: 'joint_40' };
+
+// Dave: a lanky, floaty high-jumper with almost no traction (huge wavedash), slow air speed and odd, powerful specials
+export const DAVE_FA = {
+  walkMax: 0.12, walkAccel: 0.016, dashInit: 0.15, dashMax: 0.16, dashFrames: 13, runMax: 0.155, runAccel: 0.012, wdSpeed: 0.19,
+  friction: 0.0055, jumpSquat: 4, fullHop: 0.46, shortHop: 0.27, jumpH: 0.05, jumpHMax: 0.16, djump: 0.43, djumpH: 0.07,
+  gravity: 0.017, terminal: 0.27, fastFall: 0.38, airAccel: 0.005, airMax: 0.075, airFriction: 0.003, maxJumps: 2, landLag: 4,
+};
+// ---------- Moves from the frame data (dave-frames.js; see fighter/framedata.js) ----------
+const fromFD = (n, o) => buildMove(FD, n, o);
+const air = { air: true }, sp = { special: true }, asp = { air: true, special: true, landLag: 12 };
+export const DAVE_MOVES = {
+  jab1: fromFD('jab1', { next: ['jab2', 3, 16] }), jab2: fromFD('jab2', { next: ['jab3', 3, 18] }), jab3: fromFD('jab3'),
+  dashattack: fromFD('dashattack'),
+  ftilt: fromFD('ftilt_m', { angled: ['ftilt_h', 'ftilt_m', 'ftilt_l'] }), ftilt_h: fromFD('ftilt_h'), ftilt_m: fromFD('ftilt_m'), ftilt_l: fromFD('ftilt_l'),
+  utilt: fromFD('utilt'), dtilt: fromFD('dtilt'),
+  fsmash: fromFD('fsmash_m', { chargeKey: 'smash', angled: ['fsmash_h', 'fsmash_m', 'fsmash_l'] }),
+  fsmash_h: fromFD('fsmash_h', { chargeKey: 'smash' }), fsmash_m: fromFD('fsmash_m', { chargeKey: 'smash' }), fsmash_l: fromFD('fsmash_l', { chargeKey: 'smash' }),
+  usmash: fromFD('usmash', { chargeKey: 'usmash' }), dsmash: fromFD('dsmash', { chargeKey: 'smash' }),
+  nair: fromFD('nair', air), fair: fromFD('fair', air), bair: fromFD('bair', air), uair: fromFD('uair', air), dair: fromFD('dair', air),
+  // Neutral: a slow green fireball (fired on the frame the data gives)
+  nspecial: fromFD('nspecial', sp), nspecialAir: fromFD('nspecial_air', asp),
+  // Side: Rocket. Hold special to charge; let go to launch head-first, farther the longer it charged (sometimes it misfires)
+  sspecial: fromFD('sspecial_start', { ...sp, then: () => 'sspecialCharge' }), sspecialCharge: fromFD('sspecial_charge', sp),
+  sspecial1: fromFD('sspecial_1', sp), sspecial2: fromFD('sspecial_2', sp), sspecial3: fromFD('sspecial_3', sp), sspecialEnd: fromFD('sspecial_end', sp),
+  sspecialAir: fromFD('sspecial_start_air', { ...asp, then: () => 'sspecialChargeAir' }), sspecialChargeAir: fromFD('sspecial_charge_air', asp),
+  sspecial1Air: fromFD('sspecial_1_air', asp), sspecial2Air: fromFD('sspecial_2_air', asp), sspecialEndAir: fromFD('sspecial_end_air', asp),
+  // Up: Leap Punch, a rising uppercut (its clip carries him up); a clean hit on the first frame; helpless after
+  uspecial: fromFD('uspecial', { ...sp, helpless: true, landLag: 20 }), uspecialAir: fromFD('uspecial_air', { ...asp, helpless: true, landLag: 20 }),
+  // Down: Twister, an arms-out spin; mash special in the air to rise
+  dspecial: fromFD('dspecial', { ...sp, landLag: 16 }), dspecialAir: fromFD('dspecial_air', { ...asp, landLag: 16 }),
+};
+const M = DAVE_MOVES;
+M.nspecial.fire = M.nspecialAir.fire = () => fireOrb();
+// Rocket: wind-up, then charge while special is held (up to 50 frames), then the launch
+M.sspecial.tick = M.sspecialAir.tick = f => { if (f === 1) FT.rk = 0; friction(0.03); if (!FT.grounded) { FT.vel.multiplyScalar(0.7); FT.vel.y = 0; } return true; };
+for (const s of ['', 'Air']) {
+  M['sspecialCharge' + s].tick = () => {
+    FT.rk++;
+    if (FT.t % 3 === 0) chargeSparksAt(FT.pos.x, FT.pos.y + 0.8, FT.pos.z, 2);
+    if (!FT.grounded) FT.vel.y = Math.max(FT.vel.y - 0.003, -0.03); else friction(0.03);
+    if (!held('spec') || FT.rk >= 50) { startMove('sspecialFly' + s); return true; }
+    return !FT.grounded;
+  };
+  M['sspecialCharge' + s].then = () => 'sspecialCharge' + s;   // keeps charging
+}
+// the launch: a misfire (1 in 8, on the ground) flies much farther; otherwise a short or full charge
+const flight = s => () => {
+  const mis = !s && srnd() < 0.125;
+  if (mis) { say('Misfire!'); spawnRing(v1.copy(FT.pos).setY(FT.pos.y + 0.8), 1.6); sfxZap(); return 'sspecial3'; }
+  return 'sspecial' + (FT.rk >= 25 ? 2 : 1) + s;
+};
+M.sspecialFly = { pick: flight('') }; M.sspecialFlyAir = { pick: flight('Air') };
+function rocketTick(f) {
+  if (f === 1) {
+    const mis = FT.move === M.sspecial3, sp = mis ? 0.75 : 0.24 + 0.24 * Math.min(50, FT.rk) / 50;
+    FT.misfire = mis; liftOff(0.04, sp); FT.sideUsed = true;
+  }
+  if (f <= 24) {
+    FT.vel.y -= FT.misfire ? 0.002 : 0.005;
+    v1.copy(FT.pos).y += 0.8; v2.set(-fwdX() * 4, rnd(), -fwdZ() * 4); emit(v1, v2, FT.misfire ? matSpark : matDust, 0.3, 0.6, 0);
+    return true;
+  }
+  return false;
+}
+for (const n of ['sspecial1', 'sspecial2', 'sspecial3', 'sspecial1Air', 'sspecial2Air']) {
+  Object.assign(M[n], { air: true, tick: rocketTick, then: () => 'sspecialEndAir', onLand: () => startMove('sspecialEnd') });
+}
+// Twister: steer while spinning; mash special in the air to rise
+function twisterTick(f) {
+  const cap = 0.08;
+  FT.vel.x += IN.x * 0.006; FT.vel.z += IN.z * 0.006;
+  const h = hsp(); if (h > cap) { FT.vel.x *= cap / h; FT.vel.z *= cap / h; }
+  if (FT.grounded) { if (IN.mag < 0.25) friction(0.006); return true; }
+  FT.vel.y = Math.max(FT.vel.y - 0.008, -0.08);
+  if (f < 52 && took('spec')) FT.vel.y = Math.min(FT.vel.y + 0.1, 0.12);
+  return true;
+}
+M.dspecial.tick = M.dspecialAir.tick = twisterTick;
+// Throws: released on the frame the throwing hand whips through
+Object.assign(DAVE_MOVES, grabSet({
+  grab: fromFD('grab'), dashgrab: fromFD('dashgrab', { fric: 0.45 }),
+  pummel: pummelFD(FD),
+  fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
+  uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
+}));
+M.fthrow.throw.f = 12; M.bthrow.throw.f = 13; M.uthrow.throw.f = 19; M.dthrow.throw.f = 16;
+// The frame data has no hitboxes on the rocket flights (only sspecial_1_air has one): added here, head first plus the hips
+const flightHit = (dmg, bkb, kbg, el = 'normal') => [{ start: 1, end: 24, hitboxes: [hit(4, 0, 0, 0, 5, dmg, 40, bkb, kbg, el, 65), hit(1, 0, 0, 0, 5, dmg, 40, bkb, kbg, el, 65)] }];
+addHits(M.sspecial1, flightHit(8, 30, 60));
+for (const n of ['sspecial2', 'sspecial2Air']) addHits(M[n], flightHit(12, 40, 70));
+addHits(M.sspecial3, flightHit(25, 50, 85, 'fire'));   // the misfire
+nameMoves(DAVE_MOVES);
+export const DAVE_ROOTV = { uspecial: 'apply', uspecial_air: 'apply' };
+

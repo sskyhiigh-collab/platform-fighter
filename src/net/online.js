@@ -1,0 +1,297 @@
+// Online play: rooms by code over PeerJS (the host connects directly to up to 3 others), the lobby with
+// character select and ready-up, 3-stock / 8-minute matches, hits and K.O.s between players, the victory screen.
+// The host is the hub: every message goes through it, and it decides when a match starts and who won.
+import { S } from '../state.js';
+import { NET } from './net.js';
+import { COLORS } from '../fighter/targets.js';
+import { RB, DELAY, MAX_RB, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbStart, rbStop, rbTick } from './session.js';
+import { FT, setState } from '../fighter/state.js';
+import { CHARS, setCharacter } from '../fighter/registry.js';
+import { addTag, fighterSpawnAt, simTick } from '../fighter/fighter.js';
+import { ACTIVE, FIGHTERS, LOCAL, addFighter, fighterBySlot, removeFighter, removeOthers, resetFighter, setLocalSlot, withFighter } from '../fighter/context.js';
+import { DM, dRoot, dmgEl } from '../fighter/dummy.js';
+import { fRoot } from '../fighter/body.js';
+import { GRIP } from '../fighter/grabs.js';
+import { initAudio } from '../core/audio.js';
+import { setSeed } from '../core/util.js';
+import { NO_AIM } from '../core/input.js';
+import { SPAWNS } from '../world/stage.js';
+
+const STOCKS = 3, MATCH_MS = 8 * 60 * 1000;
+const $ = id => document.getElementById(id);
+const overlay = $('overlay'), menuEl = $('menu'), lobbyEl = $('lobby'), netMsgEl = $('netMsg'), lobbyMsgEl = $('lobbyMsg');
+const codeEl = $('roomCode'), slotsEl = $('slots'), readyBtn = $('readyBtn'), joinInput = $('joinCode');
+const timerEl = $('timer'), cardsEl = $('cards'), bannerEl = $('banner'), fStat = $('fStat');
+
+let peer = null, conns = {}, peerSlot = {}, bannerT = 0, camSave = null, cardsT = 0;
+const ID = code => 'pfgt-' + code.toLowerCase();
+const netMsg = t => { netMsgEl.textContent = t; };
+function banner(t, ms) { bannerEl.textContent = t; bannerEl.hidden = false; bannerT = ms ? performance.now() + ms : Infinity; }
+
+// ---------- Connections ----------
+function sendTo(slot, m, unreliable) {
+  const c = conns[slot]; if (!c) return;
+  const ch = unreliable && c.u && c.u.open ? c.u : c.r;
+  if (ch && ch.open) ch.send(m);
+}
+// Host: deliver to one slot (m.to) or to everyone but the sender; the host's own copy is handled locally
+function route(m) {
+  const un = m.t === 'in';
+  if (m.to != null) { if (m.to === 0) handle(m); else sendTo(m.to, m, un); return; }
+  for (let s = 1; s < 4; s++) if (s !== m.from) sendTo(s, m, un);
+  handle(m);
+}
+NET.send = (m, unreliable) => {
+  m.from = NET.me;
+  if (NET.host) route(m);
+  else { const c = unreliable && conns.u && conns.u.open ? conns.u : conns.r; if (c && c.open) c.send(m); }
+};
+function needPeer() { if (window.Peer) return true; netMsg('Online play could not load (the PeerJS script was blocked).'); return false; }
+function mkCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
+
+function createRoom() {
+  if (NET.on || !needPeer()) return;
+  removeOthers();
+  initAudio(); netMsg('Creating a room…');
+  const code = mkCode();
+  peer = new window.Peer(ID(code), { debug: 0 });
+  peer.on('open', () => {
+    Object.assign(NET, { on: true, host: true, me: 0, code, phase: 'lobby', players: [{ char: S.charId, ready: false }, null, null, null] });
+    showLobby(); pushLobby();
+  });
+  peer.on('connection', hostConn);
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id' && !NET.on) { peer.destroy(); peer = null; createRoom(); }
+    else if (!NET.on) fail('Could not create a room (' + e.type + ').');
+  });
+}
+function hostConn(c) {
+  c.on('open', () => {
+    let slot = peerSlot[c.peer];
+    if (slot == null) {
+      slot = NET.players.findIndex(p => !p);
+      if (slot < 0 || NET.phase !== 'lobby') { c.send({ t: 'full' }); setTimeout(() => c.close(), 400); return; }
+      NET.players[slot] = { char: 'donny', ready: false }; peerSlot[c.peer] = slot;
+    }
+    (conns[slot] = conns[slot] || {})[c.label === 'u' ? 'u' : 'r'] = c;
+    c.on('data', d => { if (d && typeof d === 'object') { d.from = slot; route(d); } });
+    c.on('close', () => dropSlot(slot, c.peer));
+    if (c.label !== 'u') { c.send({ t: 'welcome', slot, from: 0 }); pushLobby(); }
+  });
+}
+function dropSlot(slot, pid) {
+  if (peerSlot[pid] !== slot) return;
+  delete peerSlot[pid]; delete conns[slot];
+  NET.players[slot] = null;
+  if (NET.phase === 'countdown' || NET.phase === 'match') NET.send({ t: 'gone', ...rbGoneInfo(slot) });
+  pushLobby();
+}
+function joinRoom() {
+  if (NET.on || !needPeer()) return;
+  removeOthers();
+  const code = joinInput.value.trim().toUpperCase();
+  if (code.length < 4) { netMsg('Type the room code first.'); return; }
+  initAudio(); netMsg('Joining ' + code + '…');
+  peer = new window.Peer({ debug: 0 });
+  peer.on('open', () => {
+    const r = peer.connect(ID(code), { label: 'r', reliable: true, serialization: 'binary' });
+    const u = peer.connect(ID(code), { label: 'u', reliable: false, serialization: 'binary' });
+    conns = { r, u };
+    r.on('open', () => { Object.assign(NET, { on: true, host: false, me: -1, code, phase: 'lobby' }); NET.send({ t: 'pick', char: S.charId }); });
+    for (const c of [r, u]) c.on('data', d => { if (d && typeof d === 'object') handle(d); });
+    r.on('close', () => leave('You left the room, or the host closed it.'));
+  });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable') fail('No room with that code.');
+    else if (!NET.on) fail('Could not connect (' + e.type + ').');
+  });
+}
+function fail(t) { leave(t); }
+function leave(t) {
+  try { if (peer) peer.destroy(); } catch (e) {}
+  peer = null; conns = {}; peerSlot = {};
+  Object.assign(NET, { on: false, host: false, me: 0, phase: 'off' });
+  endOnline(); setLocalSlot(0);
+  restoreCam();
+  fStat.hidden = false; dRoot.visible = true;
+  S.playing = false; overlay.hidden = false; menuEl.hidden = false; lobbyEl.hidden = true;
+  netMsg(t || '');
+}
+
+// ---------- Lobby ----------
+function pushLobby() { if (NET.host) NET.send({ t: 'lobby', players: NET.players.map(p => p && { char: p.char, ready: p.ready, sk: p.sk }) }); }
+function showLobby() { overlay.hidden = false; menuEl.hidden = true; lobbyEl.hidden = false; renderLobby(); }
+function renderLobby() {
+  codeEl.textContent = NET.code;
+  slotsEl.textContent = '';
+  for (let i = 0; i < 4; i++) {
+    const p = NET.players[i], li = document.createElement('li');
+    li.style.setProperty('--c', COLORS[i]);
+    const name = document.createElement('b'); name.textContent = 'P' + (i + 1); li.append(name);
+    const who = document.createElement('span');
+    who.textContent = p ? (CHARS[p.char] ? CHARS[p.char].name : '?') + (i === NET.me ? ' (you)' : '') + (i === 0 ? ' · host' : '') : 'Open';
+    if (!p) li.className = 'open';
+    const st = document.createElement('i'); st.textContent = p ? (p.ready ? 'Ready' : 'Picking') : '';
+    if (p && p.ready) st.className = 'ok';
+    li.append(who, st); slotsEl.append(li);
+  }
+  const mine = NET.players[NET.me], n = NET.players.filter(Boolean).length;
+  readyBtn.textContent = mine && mine.ready ? 'Not ready' : 'Ready';
+  lobbyMsgEl.textContent = n < 2 ? 'Waiting for at least one more player.' : 'The match starts when everyone is ready.';
+}
+function maybeStart() {
+  const ps = NET.players.filter(Boolean);
+  if (NET.phase === 'lobby' && ps.length >= 2 && ps.every(p => p.ready)) {
+    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char) });
+  }
+}
+
+// ---------- Messages ----------
+function handle(m) {
+  switch (m.t) {
+    case 'welcome': NET.me = m.slot; renderLobby(); showLobby(); break;
+    case 'full': leave('That room is full or already in a match.'); break;
+    case 'lobby': NET.players = m.players; if (NET.phase === 'lobby') renderLobby(); break;
+    case 'pick': if (NET.host && NET.players[m.from] && CHARS[m.char]) { NET.players[m.from].char = m.char; pushLobby(); } break;
+    case 'ready': if (NET.host && NET.players[m.from] && NET.phase === 'lobby') { NET.players[m.from].ready = !!m.v; pushLobby(); maybeStart(); } break;
+    case 'in': rbOnInput(m); break;
+    case 'hash': rbOnHash(m); break;
+    case 'gone': if (NET.phase === 'countdown') { const C = fighterBySlot(m.s); if (C && C !== LOCAL) removeFighter(C); } else rbGone(m); break;
+    case 'start': startCountdown(m); break;
+    case 'end': endMatch(m); break;
+    case 'back': backToLobby(); break;
+  }
+}
+
+// ---------- Match flow ----------
+// The host sends 'start' with everyone's fighter. Each machine builds the same set of fighters in slot order, resets
+// them, and on GO starts the rollback session (net/session.js). K.O.s, stocks and respawns happen inside the
+// simulation; the host watches it and calls the result once it can no longer be rolled back.
+const MATCH_FRAMES = MATCH_MS / 1000 * 60;
+let endSeen = -1;
+function startCountdown(m) {
+  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.winner = -1; endSeen = -1;
+  const chars = m.chars || NET.players.map(p => p && p.char);
+  removeOthers(); setLocalSlot(NET.me);
+  if (chars[NET.me] && chars[NET.me] !== S.charId) setCharacter(chars[NET.me]);
+  for (let s = 0; s < 4; s++) if (chars[s] && s !== NET.me) addTag(addFighter(s, chars[s]), 'P' + (s + 1));
+  for (const C of FIGHTERS) withFighter(C, () => {
+    resetFighter();
+    const [x, z] = SPAWNS[C.slot];
+    fighterSpawnAt(x, 0, z, Math.atan2(-x, -z)); fRoot.visible = true;
+  });
+  setSeed(12345);
+  const [x, z] = SPAWNS[NET.me] || SPAWNS[0];
+  S.camYaw = Math.atan2(-x, -z) - Math.PI;    // camera behind me, facing the middle
+  S.lockOn = false; S.playing = false; overlay.hidden = true;
+  dRoot.visible = false; dmgEl.hidden = true; DM.held = false; DM.pos.set(0, -100, 0); DM.prev.copy(DM.pos); DM.vel.set(0, 0, 0);
+  fStat.hidden = true; timerEl.hidden = false; cardsEl.hidden = false; timerEl.textContent = '8:00';
+}
+// Host: most stocks wins, then lowest damage
+function decide(why) {
+  if (NET.phase !== 'match') return;
+  let w = -1, best = -Infinity;
+  for (const C of FIGHTERS) {
+    if (C.ft.dead || !NET.players[C.slot]) continue;
+    const score = C.ft.stocks * 1000 - C.ft.pct;
+    if (score > best) { best = score; w = C.slot; }
+  }
+  NET.send({ t: 'end', w, why });
+}
+function endMatch(m) {
+  if (NET.phase === 'end') return;
+  rbStop();
+  NET.phase = 'end'; NET.winner = m.w; NET.backAt = performance.now() + 11000; S.playing = false;
+  timerEl.hidden = true;
+  const p = NET.players[m.w], name = p && CHARS[p.char] ? CHARS[p.char].name : 'Nobody';
+  banner(m.why, 1400); NET.winText = m.w >= 0 ? `P${m.w + 1} ${name} wins!` : 'No contest';
+  camSave = camSave || { p: S.camPitch, d: S.camDist };
+  S.camPitch = 0.16; S.camDist = 6; S.lockOn = false;
+  // the winner walks to centre stage and plays the win animation, facing my camera; everyone else steps off
+  for (const C of FIGHTERS) withFighter(C, () => {
+    if (C.slot !== m.w) { FT.dead = true; return; }
+    FT.dead = false; FT.inv = 0; GRIP.P = null; fighterSpawnAt(0, 0, 0, S.camYaw); setState('victory');
+  });
+}
+function restoreCam() { if (camSave) { S.camPitch = camSave.p; S.camDist = camSave.d; camSave = null; } }
+function backToLobby() {
+  if (NET.phase !== 'end') return;
+  NET.phase = 'lobby'; restoreCam();
+  for (const p of NET.players) if (p) p.ready = false;
+  endOnline(); showLobby();
+}
+// Back to just my own fighter, alive
+function endOnline() {
+  rbStop(); removeOthers();
+  FT.dead = false; FT.stocks = STOCKS; FT.inv = 0; fRoot.visible = true;
+  bannerEl.hidden = true; cardsEl.hidden = true; timerEl.hidden = true;
+}
+
+// ---------- Every frame: countdown, timer, HUD ----------
+export function tickOK() {
+  if (!NET.on) return S.playing;
+  return NET.phase === 'match' || NET.phase === 'end';
+}
+// One 60 Hz step online: the rollback session during the match; the victory pose afterwards (local only)
+const STILL = { x: 0, z: 0, held: 0, press: 0, aim: NO_AIM, lock: 0 };
+export function onlineTick() {
+  if (NET.phase === 'end') { simTick(FIGHTERS.map(() => STILL)); return; }
+  rbTick();
+  if (!NET.host || NET.phase !== 'match') return;
+  // the result stands once it's older than any rollback could reach
+  const alive = FIGHTERS.filter(C => !C.ft.dead).length;
+  if (alive <= 1) { if (endSeen < 0) endSeen = RB.frame; else if (RB.frame - endSeen > MAX_RB + DELAY + 2) decide('Game!'); }
+  else endSeen = -1;
+  if (RB.frame >= MATCH_FRAMES) decide('Time!');
+}
+export function camFocus() {
+  if (!NET.on || NET.phase === 'lobby') return null;
+  if (NET.phase === 'end') { const W = fighterBySlot(NET.winner); return W && W !== LOCAL ? W.rpos : null; }
+  if (FT.dead) { const C = FIGHTERS.find(C => C !== LOCAL && !C.ft.dead); return C ? C.rpos : null; }
+  return null;
+}
+export function onlineFrame() {
+  if (!NET.on) return;
+  const now = performance.now();
+  if (now > bannerT) bannerEl.hidden = true;
+  if (NET.phase === 'countdown') {
+    const s = 3 - Math.floor((now - NET.t0) / 1000);
+    // GO waits (up to 5 s more) for every fighter's model: the hitboxes ride on its bones, so all machines need it
+    const ready = FIGHTERS.every(C => C.glbs[C === ACTIVE ? S.charId : C.charId]?.ready || !CHARS[C === ACTIVE ? S.charId : C.charId].model);
+    if (s > 0) banner(String(s));
+    else if (ready || now - NET.t0 > 8000) {
+      NET.phase = 'match'; S.playing = true; banner('GO!', 700);
+      rbStart(FIGHTERS.map(C => C.slot));
+    }
+  }
+  if (NET.phase === 'match') {
+    const sec = Math.ceil(Math.max(0, MATCH_FRAMES - RB.frame) / 60);
+    timerEl.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    timerEl.classList.toggle('low', sec <= 30);
+  }
+  if (NET.phase === 'end') {
+    if (now > bannerT - 0 && bannerEl.hidden) banner(NET.winText);
+    if (NET.host && now > NET.backAt) NET.send({ t: 'back' });
+  }
+  if (now > cardsT && NET.phase !== 'lobby') { cardsT = now + 100; renderCards(); }
+}
+function renderCards() {
+  cardsEl.textContent = '';
+  for (let s = 0; s < 4; s++) {
+    const p = NET.players[s], C = fighterBySlot(s); if (!p || !C) continue;
+    const pct = C.ft.pct, sk = Math.max(0, C.ft.stocks);
+    const d = document.createElement('div'); d.className = 'pcard' + (sk <= 0 ? ' out' : ''); d.style.setProperty('--c', COLORS[s]);
+    const n = document.createElement('span'); n.textContent = `P${s + 1} ${CHARS[p.char] ? CHARS[p.char].name : ''}`;
+    const b = document.createElement('b'); b.textContent = Math.round(pct) + '%';
+    const k = document.createElement('i'); k.textContent = '●'.repeat(sk) + '○'.repeat(Math.max(0, STOCKS - sk));
+    d.append(n, b, k); cardsEl.append(d);
+  }
+}
+
+// ---------- Buttons ----------
+$('createBtn').addEventListener('click', createRoom);
+$('joinBtn').addEventListener('click', joinRoom);
+joinInput.addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
+readyBtn.addEventListener('click', () => { const p = NET.players[NET.me]; if (p) NET.send({ t: 'ready', v: !p.ready }); });
+$('leaveBtn').addEventListener('click', () => leave(''));
+for (const b of document.querySelectorAll('[data-char]')) b.addEventListener('click', () => { if (NET.on && NET.phase === 'lobby') NET.send({ t: 'pick', char: b.dataset.char }); });

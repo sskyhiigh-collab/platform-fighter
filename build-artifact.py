@@ -1,0 +1,82 @@
+"""Builds the Artifact copy of the game into ./artifact-build.
+
+Artifacts serve .js but not .glb or .wav, so each model in models/ is packed into models/<name>.js (sets
+window.PACKED_MODELS[path] to the model's base64 bytes) and each sound folder into sounds/<folder>.js
+(window.PACKED_SOUNDS); the game reads those instead of fetching the files.
+The page is index.html with its <!doctype>/<html>/<head>/<body> wrappers dropped (the Artifact adds its own) and the
+packed-data <script> tags inserted before the import map. Classic scripts run before the deferred module script,
+so the packed data is there when src/main.js starts. src/**/*.js and css/*.css are copied alongside as-is.
+Usage: python build-artifact.py   (prints the files to publish)
+"""
+import base64, os, shutil
+
+here = os.path.dirname(os.path.abspath(__file__))
+out = os.path.join(here, 'artifact-build')
+os.makedirs(os.path.join(out, 'models'), exist_ok=True)
+
+s = open(os.path.join(here, 'index.html'), encoding='utf-8').read()
+for t in ['<!doctype html>\n', '<html lang="en">\n', '<head>\n', '<meta charset="utf-8">\n',
+          '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n',
+          '</head>\n', '<body>\n', '</body>\n', '</html>\n']:
+    assert s.count(t) == 1, t
+    s = s.replace(t, '')
+
+published = []   # paths relative to artifact-build, besides the page itself
+
+# Pack every model as a script
+tags = []
+for name in sorted(os.listdir(os.path.join(here, 'models'))):
+    if not name.endswith('.glb'):
+        continue
+    data = base64.b64encode(open(os.path.join(here, 'models', name), 'rb').read()).decode()
+    js = 'models/' + name[:-4] + '.js'
+    open(os.path.join(out, js), 'w', encoding='utf-8').write(
+        "(window.PACKED_MODELS = window.PACKED_MODELS || {})['models/%s'] = '%s';\n" % (name, data))
+    tags.append('<script src="%s"></script>' % js)
+    published.append(js)
+# Pack the sounds too: one script per folder (common, then each fighter's), keyed by path under sounds/ without .wav
+snd_root = os.path.join(here, 'sounds')
+if os.path.isdir(snd_root):
+    os.makedirs(os.path.join(out, 'sounds'), exist_ok=True)
+    groups = {}
+    for dp, _, fs in os.walk(snd_root):
+        for f in sorted(fs):
+            if f.lower().endswith('.wav'):
+                rel = os.path.relpath(os.path.join(dp, f), snd_root).replace(os.sep, '/')[:-4]
+                top = rel.split('/')[0] if '/' in rel else 'common'
+                groups.setdefault(top, []).append(rel)
+    for g, rels in sorted(groups.items()):
+        lines = ['window.PACKED_SOUNDS = window.PACKED_SOUNDS || {};']
+        for rel in rels:
+            data = base64.b64encode(open(os.path.join(snd_root, rel + '.wav'), 'rb').read()).decode()
+            lines.append('window.PACKED_SOUNDS[%r] = %r;' % (rel, data))
+        js = 'sounds/' + g + '.js'
+        open(os.path.join(out, js), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+        tags.append('<script src="%s"></script>' % js)
+        published.append(js)
+anchor = '<script type="importmap">\n'
+assert s.count(anchor) == 1
+s = s.replace(anchor, ''.join(t + '\n' for t in tags) + anchor)
+
+# Copy the game's modules and stylesheet
+for sub, ext in (('src', '.js'), ('css', '.css')):
+    shutil.rmtree(os.path.join(out, sub), ignore_errors=True)
+    for dp, _, fs in os.walk(os.path.join(here, sub)):
+        for f in sorted(fs):
+            if f.endswith(ext):
+                rel = os.path.relpath(os.path.join(dp, f), here).replace(os.sep, '/')
+                os.makedirs(os.path.dirname(os.path.join(out, rel)), exist_ok=True)
+                shutil.copyfile(os.path.join(here, rel), os.path.join(out, rel))
+                published.append(rel)
+
+# The model loader already reads window.PACKED_MODELS (and the sound loader PACKED_SOUNDS) when they exist
+assert 'window.PACKED_MODELS' in open(os.path.join(here, 'src', 'fighter', 'rig.js'), encoding='utf-8').read()
+assert 'window.PACKED_SOUNDS' in open(os.path.join(here, 'src', 'core', 'audio.js'), encoding='utf-8').read()
+
+stale = os.path.join(out, 'red-ball-roll.html')   # the page's name before the module split
+if os.path.exists(stale):
+    os.remove(stale)
+open(os.path.join(out, 'index.html'), 'w', encoding='utf-8', newline='\n').write(s)
+print('built', os.path.join(out, 'index.html'), '+', len(published), 'files:')
+for p in published:
+    print(' ', p)

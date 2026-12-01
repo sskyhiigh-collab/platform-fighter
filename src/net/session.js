@@ -1,0 +1,140 @@
+// Rollback session (online matches). Every machine simulates every player from the same input frames.
+// - My input for frame f is captured DELAY frames early and sent to everyone (unreliable, repeated until acknowledged).
+// - A remote input that hasn't arrived yet is predicted: the last one received, held (sticks and buttons), no new presses.
+// - The state before every frame is saved. When a remote input arrives that differs from what was predicted,
+//   the game loads the state from that frame and re-simulates up to now, silently (rollback).
+// - Nobody runs more than MAX_RB frames past the inputs they have; a machine that's ahead also waits a frame now and
+//   then so both sides stay level.
+// - Every HASH_EVERY frames each machine sends a checksum of a state every input is known for; a mismatch is a desync.
+import { NET } from './net.js';
+import { FIGHTERS } from '../fighter/context.js';
+import { NO_AIM, captureInput } from '../core/input.js';
+import { pollPads } from '../core/controllers.js';
+import { simTick } from '../fighter/fighter.js';
+import { hashParts, loadState, saveState, stateHash } from './rollback.js';
+import { resimMute } from '../core/audio.js';
+import { setQuiet } from '../core/particles.js';
+
+export const DELAY = 2, MAX_RB = 8, RING = 32, SEND_MAX = 24, HASH_EVERY = 120;
+export const RB = { on: false, frame: 0, stalls: 0, rollbacks: 0, resimmed: 0, maxRb: 0, desync: -1, adv: 0 };
+// Input frames travel as [x, z, held, press, aim, lock, quit]
+const NEUTRAL = [0, 0, 0, 0, NO_AIM, 0, 0], QUIT = [0, 0, 0, 0, NO_AIM, 0, 1];
+const toA = F => [F.x, F.z, F.held, F.press, F.aim, F.lock, 0];
+const toF = a => ({ x: a[0], z: a[1], held: a[2], press: a[3], aim: a[4], lock: a[5], quit: a[6] });
+const same = (a, b) => { for (let i = 0; i < 7; i++) if (a[i] !== b[i]) return false; return true; };
+
+let slots = [], IN = [], conf = [], gone = [], used = [], ack = [], lastFr = [], theirAdv = [], states = [];
+let rbTo = Infinity;
+const pendH = new Map(), myH = new Map(), theirH = new Map();
+
+export function rbStart(active) {
+  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1;
+  rbTo = Infinity; states = []; pendH.clear(); myH.clear(); theirH.clear();
+  for (let s = 0; s < 4; s++) { IN[s] = []; used[s] = []; conf[s] = -1; gone[s] = Infinity; ack[s] = -1; lastFr[s] = 0; theirAdv[s] = 0; }
+  for (const s of slots) { for (let f = 0; f < DELAY; f++) IN[s][f] = NEUTRAL; conf[s] = DELAY - 1; }   // everyone starts with DELAY empty frames
+}
+export function rbStop() { RB.on = false; }
+
+const remotes = () => slots.filter(s => s !== NET.me && gone[s] === Infinity);
+function minConf() { let m = Infinity; for (const s of remotes()) m = Math.min(m, conf[s]); return m === Infinity ? RB.frame + DELAY : m; }
+function predict(s) { const a = IN[s][conf[s]] || NEUTRAL; return [a[0], a[1], a[2], 0, NO_AIM, a[5], 0]; }
+// Inputs for frame f, one per fighter (FIGHTERS is in slot order on every machine)
+function inputsFor(f) {
+  return FIGHTERS.map(C => {
+    const s = C.slot, a = f >= gone[s] ? QUIT : f <= conf[s] ? IN[s][f] : predict(s);
+    used[s][f % RING] = a;
+    return toF(a);
+  });
+}
+function save(f) { states[f % RING] = saveState(); if (f > 0 && f % HASH_EVERY === 0) { pendH.set(f, stateHash()); if (RB.debug) RB.debug.set(f, hashParts()); } }   // not frame 0: the models are posed on the first tick
+
+// A remote input for frame f, in order. If that frame was already simulated with a different guess, roll back to it.
+function accept(s, f, a) {
+  if (f !== conf[s] + 1) return false;
+  IN[s][f] = a; conf[s] = f;
+  if (f < RB.frame) { const u = used[s][f % RING]; if (!u || !same(u, a)) rbTo = Math.min(rbTo, f); }
+  return true;
+}
+export function rbOnInput(m) {
+  const s = m.from;
+  if (!RB.on || s === NET.me || gone[s] !== Infinity || !slots.includes(s)) return;
+  if (m.ak) ack[s] = m.ak[NET.me];
+  if (m.fr != null) { lastFr[s] = m.fr; theirAdv[s] = m.adv || 0; }
+  for (let k = 0, f = m.f; k + 6 < m.i.length; k += 7, f++) {
+    if (f <= conf[s]) continue;
+    if (!accept(s, f, Array.from(m.i.slice(k, k + 7)))) break;
+  }
+}
+function sendInputs() {
+  const me = NET.me; let from = conf[me] + 1;
+  for (const s of remotes()) from = Math.min(from, ack[s] + 1);
+  from = Math.max(0, from);
+  const to = Math.min(conf[me], from + SEND_MAX - 1), flat = [];
+  for (let f = from; f <= to; f++) flat.push(...IN[me][f]);
+  const ak = [0, 1, 2, 3].map(s => gone[s] === Infinity ? conf[s] : -1);
+  NET.send({ t: 'in', f: from, i: flat, ak, fr: RB.frame, adv: RB.adv }, true);
+}
+// Frame advantage: how far ahead of the others I run. Both sides see each other's frame late by the same latency,
+// so half the difference between my view and theirs is the real lead; a lead of 2+ frames waits one frame in four.
+function ahead() {
+  let lead = 0;
+  for (const s of remotes()) lead = Math.max(lead, ((RB.frame - lastFr[s]) - theirAdv[s]) / 2);
+  RB.adv = remotes().reduce((m, s) => Math.max(m, RB.frame - lastFr[s]), 0);
+  return lead >= 2 && RB.frame % 4 === 0;
+}
+
+// One 60 Hz step of the session
+export function rbTick() {
+  if (!RB.on) return;
+  pollPads();
+  if (RB.frame - minConf() > MAX_RB || ahead()) { RB.stalls++; sendInputs(); return; }
+  const me = NET.me, f = RB.frame + DELAY;
+  IN[me][f] = toA(captureInput()); conf[me] = f;
+  sendInputs();
+  if (rbTo < RB.frame) rollback();
+  save(RB.frame); simTick(inputsFor(RB.frame)); RB.frame++;
+  checkHashes();
+}
+function rollback() {
+  const from = Math.max(rbTo, RB.frame - RING + 1); rbTo = Infinity;
+  RB.rollbacks++; RB.resimmed += RB.frame - from; RB.maxRb = Math.max(RB.maxRb, RB.frame - from);
+  loadState(states[from % RING]);
+  resimMute(true); setQuiet(true);
+  try { for (let f = from; f < RB.frame; f++) { save(f); simTick(inputsFor(f)); } }
+  finally { resimMute(false); setQuiet(false); }
+}
+
+// ---------- Desync check ----------
+function checkHashes() {
+  const mc = Math.min(minConf(), conf[NET.me]);
+  for (const [g, h] of pendH) {
+    if (g > RB.frame || g - 1 > mc) continue;     // not final until every input before frame g is known
+    pendH.delete(g); myH.set(g, h);
+    NET.send({ t: 'hash', g, h });
+    compare(g);
+  }
+}
+export function rbOnHash(m) { if (RB.on && m.from !== NET.me) { theirH.set(m.g + ':' + m.from, m.h); compare(m.g); } }
+function compare(g) {
+  const h = myH.get(g); if (h == null) return;
+  for (const s of remotes()) {
+    const t = theirH.get(g + ':' + s);
+    if (t != null && t !== h && RB.desync < 0) { RB.desync = g; console.warn(`Rollback: desync with P${s + 1} at frame ${g}`); }
+  }
+}
+
+// ---------- A player left mid-match ----------
+// The host (who relays everything, so it has the most of their inputs) sends what it has and the frame they quit at;
+// from that frame on everyone simulates them with a 'quit' input, which takes them out of the match.
+export function rbGoneInfo(s) {
+  const f = conf[s] + 1, i0 = Math.max(0, f - 30), i = [];
+  for (let g = i0; g < f; g++) i.push(...(IN[s][g] || NEUTRAL));
+  return { s, f, i0, i };
+}
+export function rbGone(m) {
+  const s = m.s; if (!RB.on || gone[s] !== Infinity) return;
+  for (let k = 0, f = m.i0; k + 6 < m.i.length; k += 7, f++) if (f > conf[s]) accept(s, f, Array.from(m.i.slice(k, k + 7)));
+  while (conf[s] + 1 < m.f) accept(s, conf[s] + 1, predict(s));   // anything still missing (shouldn't happen)
+  gone[s] = m.f;
+  if (m.f < RB.frame) for (let f = m.f; f < RB.frame; f++) { const u = used[s][f % RING]; if (!u || !u[6]) { rbTo = Math.min(rbTo, f); break; } }
+}
