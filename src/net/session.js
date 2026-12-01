@@ -11,7 +11,7 @@ import { FIGHTERS } from '../fighter/context.js';
 import { NO_AIM, captureInput } from '../core/input.js';
 import { pollPads } from '../core/controllers.js';
 import { simTick } from '../fighter/fighter.js';
-import { hashParts, loadState, saveState, stateHash } from './rollback.js';
+import { decodeState, encodeState, hashParts, loadState, saveState, stateHash } from './rollback.js';
 import { resimMute } from '../core/audio.js';
 import { setQuiet } from '../core/particles.js';
 
@@ -28,8 +28,8 @@ let rbTo = Infinity;
 const pendH = new Map(), myH = new Map(), theirH = new Map();
 
 export function rbStart(active) {
-  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1;
-  rbTo = Infinity; states = []; pendH.clear(); myH.clear(); theirH.clear();
+  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1; RB.syncs = 0;
+  rbTo = Infinity; states = []; pendH.clear(); myH.clear(); theirH.clear(); pendSync.clear(); lastSyncG = -1;
   for (let s = 0; s < 4; s++) { IN[s] = []; used[s] = []; conf[s] = -1; gone[s] = Infinity; ack[s] = -1; lastFr[s] = 0; theirAdv[s] = 0; }
   for (const s of slots) { for (let f = 0; f < DELAY; f++) IN[s][f] = NEUTRAL; conf[s] = DELAY - 1; }   // everyone starts with DELAY empty frames
 }
@@ -46,7 +46,30 @@ function inputsFor(f) {
     return toF(a);
   });
 }
-function save(f) { states[f % RING] = saveState(); if (f > 0 && f % HASH_EVERY === 0) { pendH.set(f, stateHash()); if (RB.debug) RB.debug.set(f, hashParts()); } }   // not frame 0: the models are posed on the first tick
+// ---------- Corrections from the host ----------
+// Machines can drift apart by a hair (different browsers round some maths differently), and a hair grows. So every
+// SYNC_EVERY frames the host sends its saved state for the newest frame every input is known for; the others put it
+// in place of their own copy of that frame and re-simulate from there (a rollback). A correction for a frame not
+// reached yet waits in pendSync and is loaded when that frame comes.
+const SYNC_EVERY = 60, pendSync = new Map();
+let lastSyncG = -1;
+function sendSync() {
+  const g = Math.min(minConf(), conf[NET.me]) + 1;           // every input before frame g is known: the state at g is final
+  if (g <= lastSyncG || g > RB.frame || g <= RB.frame - RING + 1 || !states[g % RING]) return;
+  lastSyncG = g;
+  NET.send({ t: 'sync', g, st: encodeState(states[g % RING]) });
+}
+export function rbOnSync(m) {
+  if (!RB.on || NET.host || m.from !== 0) return;
+  RB.syncs++;
+  if (m.g > RB.frame) { pendSync.set(m.g, m.st); return; }    // not there yet
+  if (m.g <= RB.frame - RING + 1) return;                    // too old to roll back to
+  states[m.g % RING] = decodeState(m.st);
+  rbTo = Math.min(rbTo, m.g);
+}
+function save(f) {
+  if (pendSync.has(f)) { const st = decodeState(pendSync.get(f)); pendSync.delete(f); loadState(st); }   // a correction for this frame
+  states[f % RING] = saveState(); if (f > 0 && f % HASH_EVERY === 0) { pendH.set(f, stateHash()); if (RB.debug) RB.debug.set(f, hashParts()); } }   // not frame 0: the models are posed on the first tick
 
 // A remote input for frame f, in order. If that frame was already simulated with a different guess, roll back to it.
 function accept(s, f, a) {
@@ -93,6 +116,7 @@ export function rbTick() {
   sendInputs();
   if (rbTo < RB.frame) rollback();
   save(RB.frame); simTick(inputsFor(RB.frame)); RB.frame++;
+  if (NET.host && RB.frame % SYNC_EVERY === 0) sendSync();
   checkHashes();
 }
 function rollback() {
