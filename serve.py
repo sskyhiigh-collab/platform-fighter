@@ -115,6 +115,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.endswith('/relay') and self.headers.get('Upgrade', '').lower() == 'websocket':
             key = self.headers.get('Sec-WebSocket-Key', '')
             accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            self.protocol_version = 'HTTP/1.1'               # browsers (Firefox strictly) need "HTTP/1.1 101", not the 1.0 default
             self.send_response(101, 'Switching Protocols')
             self.send_header('Upgrade', 'websocket'); self.send_header('Connection', 'Upgrade')
             self.send_header('Sec-WebSocket-Accept', accept); self.end_headers()
