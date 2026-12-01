@@ -16,6 +16,7 @@ import { initAudio } from '../core/audio.js';
 import { setSeed } from '../core/util.js';
 import { NO_AIM } from '../core/input.js';
 import { SPAWNS } from '../world/stage.js';
+import { RELAY, RelayPeer } from './relay.js';
 
 const STOCKS = 3, MATCH_MS = 8 * 60 * 1000;
 const $ = id => document.getElementById(id);
@@ -46,7 +47,9 @@ NET.send = (m, unreliable) => {
   if (NET.host) route(m);
   else { const c = unreliable && conns.u && conns.u.open ? conns.u : conns.r; if (c && c.open) c.send(m); }
 };
-function needPeer() { if (window.Peer) return true; netMsg('Online play could not load (the PeerJS script was blocked).'); return false; }
+// Through serve.py's relay when the page came from it, else peer-to-peer over PeerJS
+const newPeer = id => RELAY ? new RelayPeer(id) : id ? new window.Peer(id, PEER_OPTS) : new window.Peer(PEER_OPTS);
+function needPeer() { if (RELAY || window.Peer) return true; netMsg('Online play could not load (the PeerJS script was blocked).'); return false; }
 // How two players' browsers find a path to each other: STUN servers (most home networks), then PeerJS's public TURN
 // relays for networks that block direct connections (strict routers, mobile data, some ISPs)
 const PEER_OPTS = { debug: 0, config: { iceServers: [
@@ -60,7 +63,7 @@ function createRoom() {
   removeOthers();
   initAudio(); netMsg('Creating a room…');
   const code = mkCode();
-  peer = new window.Peer(ID(code), PEER_OPTS);
+  peer = newPeer(ID(code));
   peer.on('open', () => {
     Object.assign(NET, { on: true, host: true, me: 0, code, phase: 'lobby', players: [{ char: S.charId, ready: false }, null, null, null] });
     showLobby(); pushLobby();
@@ -98,7 +101,7 @@ function joinRoom() {
   const code = joinInput.value.trim().toUpperCase();
   if (code.length < 4) { netMsg('Type the room code first.'); return; }
   initAudio(); netMsg('Joining ' + code + ': reaching the matchmaking server…');
-  peer = new window.Peer(PEER_OPTS);
+  peer = newPeer(null);
   const me = peer;
   let stage = 'server';
   // Give up after 20 s with the reason, instead of hanging on "Joining"
@@ -299,7 +302,7 @@ function renderCards() {
     const d = document.createElement('div'); d.className = 'pcard' + (sk <= 0 ? ' out' : ''); d.style.setProperty('--c', COLORS[s]);
     const n = document.createElement('span'); n.textContent = `P${s + 1} ${CHARS[p.char] ? CHARS[p.char].name : ''}`;
     const b = document.createElement('b'); b.textContent = Math.round(pct) + '%';
-    const k = document.createElement('i'); k.textContent = '●'.repeat(sk) + '○'.repeat(Math.max(0, STOCKS - sk));
+    const k = document.createElement('i'); k.textContent = 'â—'.repeat(sk) + '○'.repeat(Math.max(0, STOCKS - sk));
     d.append(n, b, k); cardsEl.append(d);
   }
 }
