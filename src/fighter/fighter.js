@@ -91,6 +91,7 @@ function renderOne(alpha, dt) {
   const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
+  if (S.GLB.outline) S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff');   // the see-through outline in the player's colour
   shieldMesh.visible = FT.state === 'shield';
   fieldMesh.visible = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && FT.move.tick === fieldMesh.userData.tick && FT.f < 20;
   if (fieldMesh.visible) fieldMesh.rotation.y += dt * 6;
