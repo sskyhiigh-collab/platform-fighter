@@ -4,7 +4,7 @@
 import { S } from '../state.js';
 import { NET } from './net.js';
 import { COLORS } from '../fighter/targets.js';
-import { RB, DELAY, MAX_RB, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbStart, rbStop, rbTick } from './session.js';
+import { RB, DELAY, MAX_RB, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbOnSync, rbStart, rbStop, rbTick } from './session.js';
 import { FT, setState } from '../fighter/state.js';
 import { CHARS, setCharacter } from '../fighter/registry.js';
 import { addTag, fighterSpawnAt, simTick } from '../fighter/fighter.js';
@@ -175,6 +175,7 @@ function handle(m) {
     case 'ready': if (NET.host && NET.players[m.from] && NET.phase === 'lobby') { NET.players[m.from].ready = !!m.v; pushLobby(); maybeStart(); } break;
     case 'in': rbOnInput(m); break;
     case 'hash': rbOnHash(m); break;
+    case 'sync': rbOnSync(m); break;
     case 'gone': if (NET.phase === 'countdown') { const C = fighterBySlot(m.s); if (C && C !== LOCAL) removeFighter(C); } else rbGone(m); break;
     case 'start': startCountdown(m); break;
     case 'end': endMatch(m); break;
@@ -288,7 +289,7 @@ export function onlineFrame() {
     }
   }
   if (NET.phase === 'match') {
-    if (RB.desync >= 0 && NET.desyncShown !== RB.desync) { NET.desyncShown = RB.desync; banner(`Out of sync with the other player (frame ${RB.desync})`, 4000); }   // the periodic state check disagreed
+    if (RB.desync >= 0 && NET.desyncShown !== RB.desync) { NET.desyncShown = RB.desync; banner(`Drifted out of sync at frame ${RB.desync}: correcting from the host`, 3000); }   // the periodic state check disagreed (session.js corrects it)
     const sec = Math.ceil(Math.max(0, MATCH_FRAMES - RB.frame) / 60);
     timerEl.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     timerEl.classList.toggle('low', sec <= 30);

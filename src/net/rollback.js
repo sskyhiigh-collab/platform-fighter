@@ -3,6 +3,7 @@
 // it loads the state from that frame and re-runs the frames since with the corrected inputs (see resimulate()).
 // What counts as simulation state: the fighter (FT), its pose (CUR / TGT), the input buffers (BUF, IN, AIM),
 // the model's blend weights, the dummy, the shots, the grab, hitstop and the simulation RNG.
+import * as THREE from 'three';
 import { S } from '../state.js';
 import { NET } from './net.js';
 import { FT, CUR, TGT } from '../fighter/state.js';
@@ -54,6 +55,39 @@ export function saveState() {
 export function loadState(st) {
   st.fs.forEach((f, i) => withFighter(FIGHTERS[i], () => loadOne(f)));
   restore(DM, st.dm); setSeed(st.seed);
+}
+// ---------- A saved state as plain JSON, for sending over the network (the host's corrections, net/session.js) ----------
+// Vectors, quaternions and sets are tagged; references become names: a fighter by its slot, the dummy, a move by its
+// name in that fighter's move table (resolved on arrival, with that fighter bound). Functions and other objects drop out.
+function enc(v) {
+  if (v == null || typeof v === 'boolean' || typeof v === 'string') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : { $n: String(v) };
+  if (typeof v === 'function') return undefined;
+  if (v.isVector3) return { $v: [v.x, v.y, v.z] };
+  if (v.isQuaternion) return { $q: [v.x, v.y, v.z, v.w] };
+  if (v instanceof Set) return { $s: [...v].map(enc) };
+  if (Array.isArray(v)) return v.map(enc);
+  if (v === DM) return { $d: 1 };
+  if (v.ft && v.slot != null) return { $c: v.slot };
+  if (v.total != null && Array.isArray(v.hb)) return { $m: v.name || '' };
+  if (Object.getPrototypeOf(v) !== Object.prototype) return undefined;   // anything else (DOM, three.js objects): not state
+  const o = {}; for (const k in v) { const e = enc(v[k]); if (e !== undefined) o[k] = e; } return o;
+}
+function dec(v) {
+  if (v == null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(dec);
+  if (v.$n) return Number(v.$n);
+  if (v.$v) return new THREE.Vector3(...v.$v);
+  if (v.$q) return new THREE.Quaternion(...v.$q);
+  if (v.$s) return new Set(v.$s.map(dec));
+  if (v.$d) return DM;
+  if (v.$c != null) return FIGHTERS.find(C => C.slot === v.$c) || null;
+  if (v.$m != null) return S.MOVES[v.$m] || null;              // S.MOVES is the bound fighter's
+  const o = {}; for (const k in v) o[k] = dec(v[k]); return o;
+}
+export const encodeState = st => enc(st);
+export function decodeState(o) {
+  return { fs: o.fs.map((f, i) => withFighter(FIGHTERS[i], () => dec(f))), dm: dec(o.dm), seed: o.seed };
 }
 // A checksum of the state: equal on two machines (or two runs) means they agree.
 export function stateHash() {
