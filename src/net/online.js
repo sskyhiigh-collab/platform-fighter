@@ -47,6 +47,12 @@ NET.send = (m, unreliable) => {
   else { const c = unreliable && conns.u && conns.u.open ? conns.u : conns.r; if (c && c.open) c.send(m); }
 };
 function needPeer() { if (window.Peer) return true; netMsg('Online play could not load (the PeerJS script was blocked).'); return false; }
+// How two players' browsers find a path to each other: STUN servers (most home networks), then PeerJS's public TURN
+// relays for networks that block direct connections (strict routers, mobile data, some ISPs)
+const PEER_OPTS = { debug: 0, config: { iceServers: [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+] } };
 function mkCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += A[Math.floor(Math.random() * A.length)]; return s; }
 
 function createRoom() {
@@ -54,7 +60,7 @@ function createRoom() {
   removeOthers();
   initAudio(); netMsg('Creating a room…');
   const code = mkCode();
-  peer = new window.Peer(ID(code), { debug: 0 });
+  peer = new window.Peer(ID(code), PEER_OPTS);
   peer.on('open', () => {
     Object.assign(NET, { on: true, host: true, me: 0, code, phase: 'lobby', players: [{ char: S.charId, ready: false }, null, null, null] });
     showLobby(); pushLobby();
@@ -91,13 +97,23 @@ function joinRoom() {
   removeOthers();
   const code = joinInput.value.trim().toUpperCase();
   if (code.length < 4) { netMsg('Type the room code first.'); return; }
-  initAudio(); netMsg('Joining ' + code + '…');
-  peer = new window.Peer({ debug: 0 });
+  initAudio(); netMsg('Joining ' + code + ': reaching the matchmaking server…');
+  peer = new window.Peer(PEER_OPTS);
+  const me = peer;
+  let stage = 'server';
+  // Give up after 20 s with the reason, instead of hanging on "Joining"
+  const timer = setTimeout(() => {
+    if (peer !== me || NET.on) return;
+    const pc = conns.r && conns.r.peerConnection, ice = pc ? pc.iceConnectionState : 'none';
+    fail(stage === 'server' ? "Couldn't reach the matchmaking server (check the internet connection, or a firewall / ad blocker blocking 0.peerjs.com)."
+      : `Found the room but couldn't connect to the host (connection: ${ice}). One of your networks is blocking direct connections and the relay didn't get through: try again, or another network (e.g. a phone hotspot).`);
+  }, 20000);
   peer.on('open', () => {
+    stage = 'host'; netMsg('Joining ' + code + ': found the server, connecting to the host…');
     const r = peer.connect(ID(code), { label: 'r', reliable: true, serialization: 'binary' });
     const u = peer.connect(ID(code), { label: 'u', reliable: false, serialization: 'binary' });
     conns = { r, u };
-    r.on('open', () => { Object.assign(NET, { on: true, host: false, me: -1, code, phase: 'lobby' }); NET.send({ t: 'pick', char: S.charId }); });
+    r.on('open', () => { clearTimeout(timer); Object.assign(NET, { on: true, host: false, me: -1, code, phase: 'lobby' }); NET.send({ t: 'pick', char: S.charId }); });
     for (const c of [r, u]) c.on('data', d => { if (d && typeof d === 'object') handle(d); });
     r.on('close', () => leave('You left the room, or the host closed it.'));
   });
