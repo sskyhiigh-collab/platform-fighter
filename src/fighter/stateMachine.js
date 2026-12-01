@@ -13,7 +13,7 @@ import { ACTIVE, FIGHTERS } from './context.js';
 import { AIM } from '../core/controllers.js';
 import { airActions, airDrift, dashStart, dustRing, gravity, kickDust, startMove, startRoll, tryGroundAttack, tryJump, tryShield, wavedash } from './actions.js';
 import { DM } from './dummy.js';
-import { rootMotion } from './clips.js';
+import { clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
 
@@ -168,6 +168,11 @@ export function stateLogic() {
       break;
     }
     case 'roll': {                          // 24 frames, intangible 3-15, about 3.4 m (double the old roll) in a quick burst
+      if (FT.rollClip && clipLen(FT.rollClip)) {   // a get-up or tech roll: goes where its clip goes, as long as the clip
+        const d = clipStep(FT.rollClip, f); FT.vel.x = d[0]; FT.vel.z = d[1];
+        if (f >= clipLen(FT.rollClip)) { FT.rollClip = null; setState('idle'); }
+        break;
+      }
       const sp = f < 2 ? 0.06 : f <= 15 ? 0.04 + 0.285 * Math.sin((f - 1) / 15 * Math.PI) : 0;
       if (sp > 0) { FT.vel.x = Math.sin(FT.rollDir) * sp; FT.vel.z = Math.cos(FT.rollDir) * sp; } else friction(S.FA.friction * 3);
       if (f === 16) { const L = lockTarget().pos, end = FT.lock ? Math.atan2(L.x - FT.pos.x, L.z - FT.pos.z) : FT.rollEnd; CUR.spin += wrap(FT.yaw - end); FT.yaw = end; }
@@ -223,6 +228,7 @@ export function stateLogic() {
     case 'down': downTick(f); break;
     case 'tech': friction(S.FA.friction * 2); if (f >= 26) setState('idle'); break;
     case 'getup': friction(S.FA.friction * 2); if (f >= 30) setState('idle'); break;
+    case 'downHit': friction(S.FA.friction * 2); if (f >= Math.max(14, clipLen('knockdown_hit' + (FT.downU ? '_up' : '_down')))) setState('getup'); break;   // jolted on the floor, then made to stand
     case 'hitstun': {   // knocked back by another player: no control until the stun runs out
       if (took('shield')) FT.techAt = FT.t;   // a tech, if a surface comes within 20 frames
       if (FT.grounded) friction(S.FA.friction * 2);

@@ -11,7 +11,7 @@ import { CUR, FT, fwdX, fwdZ, lockEl, say, setState } from './state.js';
 import { M_SKIN, fEyes, fRoot, fieldMesh, shieldMesh } from './body.js';
 import { STAND, applyPose, computePose } from './poses.js';
 import { plantFeet, plantHands } from './rig.js';
-import { boltsTick, orbsTick, renderBolts, renderOrbs } from './projectiles.js';
+import { boltsTick, orbsTick, gearTick, renderBolts, renderOrbs, renderGear } from './projectiles.js';
 import { grabTick } from './grabs.js';
 import { fighterSounds, voice } from './sounds.js';
 import { pollPads } from '../core/controllers.js';
@@ -73,29 +73,32 @@ export function fighterTick(F) {
   fighterSounds();
   fighterPhysics();
   for (const k in BUF) if (BUF[k] > 0) BUF[k]--;
-  fRoot.position.copy(FT.pos); fRoot.rotation.y = FT.yaw;
+  fRoot.position.copy(FT.pos); fRoot.rotation.y = FT.yaw; onLedgeTop();
   computePose(); applyPose(CUR); animTick();
   fRoot.updateMatrixWorld(true);
   plantFeet();
   plantHands();
   grabTick();
   if (!NET.on && main) dummyTick();
-  boltsTick(); orbsTick();
+  boltsTick(); orbsTick(); gearTick();
   processHitboxes();
   if (outsideBlast(FT.pos)) { koBurst(FT.pos); voice('die', 0.7); if (NET.on) matchKO(); else if (!main) sparringKO(); else fighterRespawn(); }
 }
 // Draw the bound fighter between its last two ticks
+// Hanging on its own clip, the model is drawn from the ledge top: the clip hangs below its origin (recovery.js)
+function onLedgeTop() { if (FT.state === 'ledge' && S.GLB.clips && S.GLB.clips.ledge_hang) fRoot.position.y = 0; }
 function renderOne(alpha, dt) {
   if (NET.on) fRoot.visible = !FT.dead;
-  fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw;
+  fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw; onLedgeTop();
   const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
   if (S.GLB.outline) S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff');   // the see-through outline in the player's colour
+  if (S.GLB.props) for (const p of S.GLB.props) p.o.visible = p.show(FT);   // held props (sword, shield, bow...)
   shieldMesh.visible = FT.state === 'shield';
   fieldMesh.visible = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && FT.move.tick === fieldMesh.userData.tick && FT.f < 20;
   if (fieldMesh.visible) fieldMesh.rotation.y += dt * 6;
-  renderBolts(alpha); renderOrbs(alpha);
+  renderBolts(alpha); renderOrbs(alpha); renderGear(alpha);
   if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / 60);
   FT.blinkT -= dt;
   const blink = FT.blinkT < 0.12 && FT.blinkT > 0 ? 0.15 : 1;
@@ -135,12 +138,12 @@ export function fighterRender(alpha, dt) {
 
 // Dodges (and the respawn grace period online) can't be hit
 export function isIntangible() {
-  return FT.inv > 0 || recoveryIntangible() || FT.state === 'airdodge' && FT.f >= 4 && FT.f <= 19 || FT.state === 'roll' && FT.f >= 3 && FT.f <= 15 || FT.state === 'spotdodge' && FT.f >= 2 && FT.f <= 15;
+  return FT.inv > 0 || recoveryIntangible() || FT.state === 'airdodge' && FT.f >= 4 && FT.f <= 19 || FT.state === 'roll' && FT.f >= (FT.rollClip ? 1 : 3) && FT.f <= (FT.rollClip ? 20 : 15) || FT.state === 'spotdodge' && FT.f >= 2 && FT.f <= 15;
 }
 export function fighterSpawnAt(x, y, z, yaw = S.camYaw + Math.PI) {
   const g = groundAt(x, z, y + 2, y - 60);
   FT.pos.set(x, g ? g.y : y, z); FT.prev.copy(FT.pos); FT.vel.set(0, 0, 0);
-  FT.grounded = !!g; FT.jumps = S.FA.maxJumps; FT.ff = false; FT.move = null; FT.sideUsed = false; FT.airAnim = 'fall'; FT.airF = 99;
+  FT.grounded = !!g; FT.jumps = S.FA.maxJumps; FT.ff = false; FT.move = null; FT.sideUsed = false; FT.bomb = 0; FT.airAnim = 'fall'; FT.airF = 99;
   setState(g ? 'idle' : 'air');
   FT.yaw = yaw;       // default: face away from the camera
   Object.assign(CUR, STAND);

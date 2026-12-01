@@ -3,7 +3,7 @@
 Read this first. It tells a new Claude session what the project is, how it's built, what the user cares about,
 and what has already been decided, so you don't re-derive or re-litigate it.
 
-Last updated: 2026-11-29.
+Last updated: 2026-12-01.
 
 ## What this is
 
@@ -22,6 +22,7 @@ All five are original characters. Each is loosely inspired by a familiar archety
 | `baron` | The Baron | Marth | A stern English commander and fencer: graceful, big swooping sword arcs, and a low lunging run. Model: `models/baron.glb`. The sword is a separate model, `models/baron-sword.glb`, held in `joint_15`, with its tip as the `tipR` joint. Tipper hitboxes. Has a cape. |
 | `ganno` | Great Ape Ganno | Donkey Kong | A mythical, yellow, sun-powered ape. Gorilla-sized (height 2.75) and top-heavy. Knuckle-walks on all four limbs and runs by slamming his fists down (`plantHands`). Model: `models/ganno.glb`. |
 | `dave` | Dave | Luigi | A Black take on the plumber-brothers archetype, with a goatee. Floaty and slippery, with a huge wavedash and odd, powerful specials. Model: `models/dave.glb`. |
+| `pluto` | Boy From Pluto | Link | A blue alien swordsman, left-handed, with a bow, boomerang, bombs and a hookshot grab. Model: `models/pluto.glb`, props `models/pluto-<prop>.glb`. |
 
 The movesets were written from SSBWiki descriptions and frame data of each archetype's moves.
 
@@ -157,7 +158,7 @@ The game is ES modules: `index.html` (markup, import map, `<script type="module"
    - Rigs: Spark/Ganno = Donny's layout (Spark tail 42-44); Baron 49 joints (sword joint_24 in the mesh, cape 43-48, legs 35-42); Dave 41 joints (arms off joint_02, legs 33-40). Cape/tail are keyframed.
    - Gaps in the data, flagged to the user: Spark's side special and up-special launch have no hitboxes; Dave's rocket flights have none except `sspecial_1_air`; Ganno has no cargo-throw or pummel data (cargo throws borrow his b/u/dthrow launches) and no air down special; several Baron air side-special entries carry extra windows copied from other moves.
    - The Artifact build is ~70 MB: publish it in two parts (the page, src and half the models, then the rest).
-19. Character index and attribute files (2026-11-30). **Character index** (the skin numbers in every data file name): 1 Donny, 2 Spark, 3 The Baron, 4 Dave, 5 Ganno.
+19. Character index and attribute files (2026-11-30). **Character index** (the skin numbers in every data file name): 1 Donny, 2 Spark, 3 The Baron, 4 Dave, 5 Ganno, 6 Boy From Pluto.
    - `attributes_skinN_1.json` (Melee-unit movement) and `throws_skinN.json` (grab frames, pummel damage, throw launches, Ganno's `carry_*` cargo throws) are generated into `characters/<id>-attrs.js` and applied in `characters/index.js` via `faFromAttr` / `applyThrows` (framedata.js). The attribute files replace the hand-tuned `*_FA` numbers they cover (gravity, speeds, jumps, traction, weight...); accelerations, wavedash and jump drift stay. Throw release frames still come from the animations (the throw files' active frames are bystander/laser windows).
    - Hitboxes added in code where the data had none (`addHits` / `hit` in framedata.js): Spark's Streak dash (trails back along its path) and Ignition launch; Dave's rocket flights. Spark's dash moves by its clip's full root distance over 3 frames (the clip jumps on its last key).
    - Not implemented: `canWallJump` (no wall jumps in the engine). Dave's traction was 0.0025 in his file; the user confirmed 0.025 (Melee Luigi's) and the JSON was corrected.
@@ -187,6 +188,47 @@ The game is ES modules: `index.html` (markup, import map, `<script type="module"
      - Checked numerically: DI gives exactly 18 degrees, crouch cancel a 0.666 ratio, a spike reaches 0.53 m/frame against a 0.33 cap, and `determinismTest()` passes.
      - `HITSTUN_MUL` (1.5) and `THROW_HITSTUN_MUL` (2) stay above Melee's 1.0. The user chose to keep them (2026-11-30), so don't suggest changing them again.
    - **Version label:** the main menu shows the build version (`#ver` in `index.html`, styled `.ver` in `game.css`). This build is **Alpha v0.0.0**. Ask the user how to bump it with later published builds.
+
+22. Boy From Pluto, character index 6 (2026-12-01): a blue alien swordsman, inspired by Link, with Link's Melee kit. He replaced a placeholder called Rowan (Donny's model with approximate data). His id is `pluto`, confirmed by the user; the `rowan` files are gone. Note that a browser that had Rowan saved as its fighter falls back to the default.
+   - **Sources:** `work folder (temp files)/boy from pluto/` holds `model_skin6*.glb`, `framedata_skin6.json`, `attributes_skin6.json` and `throws_skin6.json`. They were copied to `models/pluto.glb`, `pluto-anims.glb` (121 clips, victory1-3 included) and `pluto-<prop>.glb`. `py tools/gen-data.py 6 pluto PLUTO "boy from pluto"` regenerates `pluto-frames.js` / `pluto-attrs.js`, and works for any skin.
+   - **Rig:** 48 joints (`RIGS.pluto` in `pluto.js`). He's left-handed: the sword bone is joint_13 (left), the item bone joint_28 (right), and the sheath is on his back at joint_39.
+   - **Held props** (`CHARS[id].props: [{ model, bone, show(FT) }]`): rig.js loads each one onto its bone and fighter.js shows or hides them every frame. The sword is out except during the bow, when it's sheathed and the bow is in hand. The shield is held unless the hookshot (grab) or a bomb (dspecial, first 16 frames) takes that hand. Thrown gear uses `CHARS.pluto.gear` models. `shotHand: 'fistL'` is where shots leave from and the boomerang returns to, and `onRangCatch` plays the catch clip.
+   - **Specials:** the bow charges while special is held (start, loop, end). The boomerang is side special; with smash held it's the faster `_alt` throw. The ground spin is one hit; the air spin rises and leaves him helpless. Bombs bounce and go off on contact or after 3 s. The projectiles are `fireArrow`, `throwRang` and `tossBomb` in projectiles.js, and they're in rollback state.
+   - **Checked in the browser:** no console errors, and every normal, aerial and special hits the dummy. The grab holds.
+   - **Gaps in the data:**
+     - `fsmash_m_2` (the second fsmash slash) has a clip but no frame data. It reuses the first slash's boxes, moved to frame 22, with +2 damage.
+     - `rapidjabs_start` and `rapidjabs_end` have no hitboxes; the loop does.
+     - The ftilt and fsmash angled variants (`_h`, `_mh`, `_ml`, `_l`) are empty, so only the middle versions are used.
+     - The `zair` / `zair_hit` clips are unused, since the engine has no tether air.
+     - (The projectile hitboxes and the ledge, down, tech and getup clips arrived in entry 23.)
+
+23. New clips and frame data for all six fighters (2026-12-01), from `work folder (temp files)/new files 12-01/`.
+   - **Files:** each fighter's `models/<id>-anims.glb` was replaced (34-36 new clips each). `py tools/gen-data.py <n> <id> <CONST> "new files 12-01"` regenerated every `<id>-frames.js`; skin 1's file is `framedata1_1.json`. gen-data.py now finds `framedata_skinN[_1].json` or `framedataN_1.json`, keeps `projectileHitboxes`, and only writes `-attrs.js` when the folder has attribute files (it doesn't, so the attrs are unchanged).
+   - **Projectile hitboxes** (`projectileHitboxes` → `m.shotHb` in framedata.js: `{ st (state), dmg, size, a, bkb, kbg, wdsk, el }`). projectiles.js `shotBox(move, state)` / `reach()` / `shotHit()`: shots now hit with the data's Melee knockback, and their reach is size × model scale + 0.42 m, like melee boxes. The old code values stay as fallbacks.
+     - Boy From Pluto: the arrow (data damage plus 3 to 11 for the bow's charge: 4-12), the boomerang (state 0 for its first 18 frames out, 1 later out, 2 coming back), and the bomb (state 1 the bomb itself on contact, state 2 the blast).
+     - Spark: the laser's damage and size (state 0; no knockback, as before). The side-B afterimage boxes come from the data: state 0 on the ground, 1 in the air.
+     - Dave: the fireball now hits with Melee knockback from the data.
+     - Checked: arrow 4% uncharged and 12% full, boomerang 8% early and 3% on the way back, bomb 1+4, laser 3, fireball 6.
+   - **Recovery clips** (recovery.js, clips.js; every fighter has them, but the stand-ins remain for any that doesn't):
+     - **Ledge:** `ledge_grab` then `ledge_hang`. A hanging fighter's model is drawn from the ledge top, since the clip hangs below its origin (`onLedgeTop` in fighter.js); the fighter itself (its hurtbox) hangs below.
+     - **Getting up from the ledge:** `ledge_getup`, `ledge_roll` and `ledge_jump_1` play as `ledgeClimb` from the ledge top, following their clip's floor travel (`clipStep`). The jump then launches with `ledge_jump_2` as the air clip (`FT.airAnim` `ledgejump`).
+     - **Ledge attack:** a move from the ledge top (`ledgeAttack` / `ledgeAttackSlow`, with frame-data hitboxes, intangible until the first hit). It starts far enough in that the clip's lean back never steps off the edge.
+     - **Slow versions:** at 100% or more, the `_slow` version of each ledge option plays (Melee).
+     - **Knockdown:** `FT.downU` means lying on the back (knocked backwards). It picks `knockdown_bounce` / `knockdown_lying` / `getup` / `getup_attack` / `getup_roll_forward|back` with the `_up` or `_down` suffix. The getup attacks are `getupAttackUp` / `getupAttackDown`, with frame-data hitboxes; `recoveryMoves(FD)` takes each fighter's frame data in characters/index.js.
+     - **Jab reset:** a hit too weak to tumble a fighter who's lying down plays `knockdown_hit` (state `downHit`), and then they have to get up.
+     - **Tech:** `tech_inplace`, and `tech_roll_forward|back`. Getup and tech rolls run on their clip (`FT.rollClip`: as long as the clip, following its travel, intangible on frames 1-20). Wall and ceiling techs play `tech_wall` / `tech_ceiling`.
+     - **Checked on all six fighters:** every ledge option ends standing in the right place (or in the air, for the jump), the ledge and getup attacks hit, the getup and tech rolls travel 3-4.8 m, the jab reset works, `determinismTest()` passes, and the console is clean.
+   - **Build:** model packs over 12 MB are split into `models/<name>.js` + `<name>.2.js` (the Artifact limit is 16 MB a file). Publish the page, src and three fighters' clips first, then the other three.
+   - **Not used yet:** `knockdown_spot_up/down` (standing straight to lying, 20 frames; the engine has no trip), `tech_walljump` (no wall jumps), Donny's `ledge_hang_2` and `uspecial_throw_alt`.
+   - **Gaps in the new data:**
+     - Null or empty entries: angled ftilt/fsmash for everyone except Donny's ftilt; `jab3` for Spark, Baron and Ganno; rapid jabs for Baron, Dave and Ganno; Donny's `uspecial_throw_alt`.
+     - Pluto's `fsmash_m_2` still has no entry, so it still borrows the first slash's boxes.
+     - Spark's laser has a second state (electric, 2%, large) that nothing uses yet.
+24. Boy From Pluto's boomerang and bombs (2026-12-01).
+   - **Boomerang:** it leaves on frame 24 (`RANG_AT` in pluto.js, where the clip's right-hand throwing swing ends), not on the data's frame 5, which comes before the wind-up. Until then the boomerang model shows on his right-hand item bone (joint_28). It's thrown from and caught by the right hand (`itemHand: 'fistR'` in characters/index.js; `shotHand` stays `fistL` for the bow).
+   - **Bomb:** down special pulls a bomb out on the data's frame 16 and he holds it (`FT.bomb`: fuse frames left, 240 = 4 s; it shows in his right hand). While he's holding it, any attack, special or grab throws it (`tryItemThrow` in actions.js, using the move `itemThrow` / `itemThrowAir`, which plays the boomerang clip from frame 16 and lets go on frame 8). The aim follows the stick, the lock-on target or his facing. Up (E or up smash) throws it about 3.3 m up; down (C) sets it at his feet, or throws it down in the air. A smash throw goes 1.3× harder. A forward throw goes about 8 m, then bounces and rolls. When the fuse runs out in his hand, it goes off there (it hits others, not him). He drops it if he's hit or grabbed, and loses it on respawn.
+   - Moves can now start partway into a clip: `m.clipFrom` in clips.js `moveClip`.
+   - **Checked by script:** the boomerang fires on frame 24; the bomb is held, the forward, up and smash throws work, a hit drops it, `determinismTest()` passes and the console is clean. I didn't look at the throw's animation.
 
 ## How the user works (important)
 

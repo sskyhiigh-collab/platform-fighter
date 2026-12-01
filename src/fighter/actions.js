@@ -97,13 +97,27 @@ function trySpecial(ground) {
 }
 export function startRoll() {
   const d = Math.abs(wrap(IN.ang - FT.yaw)), back = d > 1.95;
-  FT.rollDir = IN.ang; FT.rollFlip = back ? -1 : 1;
+  FT.rollDir = IN.ang; FT.rollFlip = back ? -1 : 1; FT.rollClip = null;
   FT.rollEnd = d < 1.2 ? IN.ang + Math.PI : FT.yaw;      // a forward roll ends facing back where you came from
   const face = back ? FT.yaw : IN.ang;
   CUR.spin += wrap(FT.yaw - face); FT.yaw = face;        // turn the body smoothly into the roll
   setState('roll'); sfxScuff();
 }
+// Holding an item (Boy From Pluto's bomb, FT.bomb > 0): any attack, special or grab throws it instead, toward the stick,
+// the lock-on target or straight ahead; up (E) throws it up, down (C) throws it down (on the ground: sets it at his feet)
+const THROW_KEYS = ['atk', 'smash', 'spec', 'specUp', 'specDown', 'grab', 'up', 'down', 'usmash', 'dsmash'];
+function tryItemThrow(ground) {
+  if (!(FT.bomb > 0) || !S.MOVES.itemThrow) return false;
+  const k = THROW_KEYS.find(k => took(k)); if (!k) return false;
+  FT.throwDir = held('upMod') || k === 'up' || k === 'usmash' || k === 'specUp' ? 'up' : held('downMod') || k === 'down' || k === 'dsmash' || k === 'specDown' ? 'down' : 'fwd';
+  FT.throwHard = k === 'smash' || k === 'usmash' || k === 'dsmash';
+  if (FT.lock) faceTarget(); else if (AIM.t > 0) FT.yaw = AIM.ang; else if (IN.mag > 0.3) FT.yaw = IN.ang;
+  AIM.t = 0;
+  startMove(!ground && S.MOVES.itemThrowAir ? 'itemThrowAir' : 'itemThrow');
+  return true;
+}
 export function tryGroundAttack(ctx) {
+  if (tryItemThrow(true)) return true;
   if (trySpecial(true)) return true;
   if (tryGrab(ctx)) return true;
   let n = null;
@@ -126,6 +140,7 @@ export function tryGroundAttack(ctx) {
   startMove(n); return true;
 }
 function tryAerial() {
+  if (tryItemThrow(false)) return true;
   if (trySpecial(false)) return true;
   let n = null;
   const aim = AIM.t > 0, ang = aim ? AIM.ang : IN.ang, mag = aim ? 1 : IN.mag;

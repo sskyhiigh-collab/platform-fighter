@@ -29,11 +29,16 @@ for name in sorted(os.listdir(os.path.join(here, 'models'))):
     if not name.endswith('.glb'):
         continue
     data = base64.b64encode(open(os.path.join(here, 'models', name), 'rb').read()).decode()
-    js = 'models/' + name[:-4] + '.js'
-    open(os.path.join(out, js), 'w', encoding='utf-8').write(
-        "(window.PACKED_MODELS = window.PACKED_MODELS || {})['models/%s'] = '%s';\n" % (name, data))
-    tags.append('<script src="%s"></script>' % js)
-    published.append(js)
+    # Artifacts take files up to 16 MB: a bigger model goes in parts (models/<name>.js, <name>.2.js...), each later
+    # part adding its stretch of the base64 to the first
+    CH = 12 * 1024 * 1024
+    for k in range(0, len(data), CH):
+        js = 'models/' + name[:-4] + ('.js' if k == 0 else '.%d.js' % (k // CH + 1))
+        op = '(window.PACKED_MODELS = window.PACKED_MODELS || {})' if k == 0 else 'window.PACKED_MODELS'
+        open(os.path.join(out, js), 'w', encoding='utf-8').write(
+            "%s['models/%s'] %s '%s';\n" % (op, name, '=' if k == 0 else '+=', data[k:k + CH]))
+        tags.append('<script src="%s"></script>' % js)
+        published.append(js)
 # Pack the sounds too: one script per folder (common, then each fighter's), keyed by path under sounds/ without .wav
 snd_root = os.path.join(here, 'sounds')
 if os.path.isdir(snd_root):
