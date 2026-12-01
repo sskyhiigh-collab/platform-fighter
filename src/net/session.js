@@ -28,8 +28,8 @@ let rbTo = Infinity;
 const pendH = new Map(), myH = new Map(), theirH = new Map();
 
 export function rbStart(active) {
-  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1; RB.syncs = 0;
-  rbTo = Infinity; states = []; pendH.clear(); myH.clear(); theirH.clear(); pendSync.clear(); lastSyncG = -1;
+  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1; RB.syncs = 0; RB.corr = 0;
+  rbTo = Infinity; states = []; stateF.length = 0; pendH.clear(); myH.clear(); theirH.clear(); pendSync.clear(); lastSyncG = -1;
   for (let s = 0; s < 4; s++) { IN[s] = []; used[s] = []; conf[s] = -1; gone[s] = Infinity; ack[s] = -1; lastFr[s] = 0; theirAdv[s] = 0; }
   for (const s of slots) { for (let f = 0; f < DELAY; f++) IN[s][f] = NEUTRAL; conf[s] = DELAY - 1; }   // everyone starts with DELAY empty frames
 }
@@ -53,23 +53,34 @@ function inputsFor(f) {
 // reached yet waits in pendSync and is loaded when that frame comes.
 const SYNC_EVERY = 60, pendSync = new Map();
 let lastSyncG = -1;
+// stateF[i]: which frame states[i] holds (the ring reuses its slots every RING frames)
+const stateF = [];
 function sendSync() {
-  const g = Math.min(minConf(), conf[NET.me]) + 1;           // every input before frame g is known: the state at g is final
-  if (g <= lastSyncG || g > RB.frame || g <= RB.frame - RING + 1 || !states[g % RING]) return;
+  // every input before frame g is known, so the state at g is final; the newest saved one is RB.frame - 1
+  const g = Math.min(minConf() + 1, conf[NET.me] + 1, RB.frame - 1);
+  if (g <= lastSyncG || g <= RB.frame - RING + 1 || stateF[g % RING] !== g) return;
   lastSyncG = g;
   NET.send({ t: 'sync', g, st: encodeState(states[g % RING]) });
 }
 export function rbOnSync(m) {
   if (!RB.on || NET.host || m.from !== 0) return;
   RB.syncs++;
-  if (m.g > RB.frame) { pendSync.set(m.g, m.st); return; }    // not there yet
-  if (m.g <= RB.frame - RING + 1) return;                    // too old to roll back to
-  states[m.g % RING] = decodeState(m.st);
+  if (m.g >= RB.frame) { pendSync.set(m.g, m.st); return; }   // not simulated yet: loaded as that frame starts (save)
+  if (m.g <= RB.frame - RING + 1 || stateF[m.g % RING] !== m.g) return;   // too old to roll back to
+  const st = decodeState(m.st), old = states[m.g % RING];
+  // RB.corr: the biggest distance a correction has moved any fighter (0 while the machines agree)
+  st.fs.forEach((f, i) => { const o = old.fs[i]; if (o) RB.corr = Math.max(RB.corr || 0, f.ft.pos.distanceTo(o.ft.pos)); });
+  states[m.g % RING] = st;
   rbTo = Math.min(rbTo, m.g);
 }
 function save(f) {
-  if (pendSync.has(f)) { const st = decodeState(pendSync.get(f)); pendSync.delete(f); loadState(st); }   // a correction for this frame
-  states[f % RING] = saveState(); if (f > 0 && f % HASH_EVERY === 0) { pendH.set(f, stateHash()); if (RB.debug) RB.debug.set(f, hashParts()); } }   // not frame 0: the models are posed on the first tick
+  if (pendSync.has(f)) {                                     // a correction for this frame
+    const st = decodeState(pendSync.get(f)); pendSync.delete(f);
+    st.fs.forEach((s, i) => { const C = FIGHTERS[i]; if (C) RB.corr = Math.max(RB.corr || 0, s.ft.pos.distanceTo(C.ft.pos)); });
+    loadState(st);
+  }
+  for (const g of pendSync.keys()) if (g < f) pendSync.delete(g);                                     // ones that were passed by
+  states[f % RING] = saveState(); stateF[f % RING] = f; if (f > 0 && f % HASH_EVERY === 0) { pendH.set(f, stateHash()); if (RB.debug) RB.debug.set(f, hashParts()); } }   // not frame 0: the models are posed on the first tick
 
 // A remote input for frame f, in order. If that frame was already simulated with a different guess, roll back to it.
 function accept(s, f, a) {
