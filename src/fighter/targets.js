@@ -11,7 +11,7 @@ import { say } from './state.js';
 export const COLORS = ['#ff5a4a', '#4aa3ff', '#ffd23f', '#5fdc7a'];   // player colours by slot (tags, lobby, cards)
 // The other fighters count unless they're intangible (dodging, respawning) or out; the dummy only offline
 export function targets() {
-  const out = NET.on ? [] : [DM];
+  const out = NET.on || S.arena ? [] : [DM];
   if (NET.on && NET.phase !== 'match') return out;
   for (const C of FIGHTERS) if (C !== ACTIVE && !C.ft.dead && !withFighter(C, isIntangible)) out.push(C);
   return out;

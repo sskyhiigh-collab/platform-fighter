@@ -1,0 +1,1 @@
+py serve.py 25565 --public

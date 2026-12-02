@@ -26,8 +26,10 @@ export function bindState(ft, cur, tgt) { FT = ft; CUR = cur; TGT = tgt; }
 
 export const fwdX = () => Math.sin(FT.yaw), fwdZ = () => Math.cos(FT.yaw);
 export const hsp = () => Math.hypot(FT.vel.x, FT.vel.z);
+// 2D (Melee): on the ground, faster than the fighter's walking speed, traction works twice as hard
 export function friction(a) {
   const s = hsp();
+  if (S.d2 && FT.grounded && s > S.FA.walkMax) a *= 2;
   if (s <= a) { FT.vel.x = 0; FT.vel.z = 0; } else { const k = (s - a) / s; FT.vel.x *= k; FT.vel.z *= k; }
 }
 // Ground speed along facing approaches target; sideways slide is gripped away
@@ -39,7 +41,9 @@ export function groundDrive(target, accel) {
   FT.vel.x = fx * along + px; FT.vel.z = fz * along + pz;
 }
 export function rotateVel(d) { const c = Math.cos(d), s = Math.sin(d), x = FT.vel.x, z = FT.vel.z; FT.vel.x = x * c + z * s; FT.vel.z = -x * s + z * c; }
-export function turnToward(a, rate) { const d = Math.max(-rate, Math.min(rate, wrap(a - FT.yaw))); FT.yaw += d; return d; }
+export function turnToward(a, rate) {
+  if (S.d2) { const d = wrap(a - FT.yaw); if (Math.abs(d) > 0.01) turnFace(a); return d; }   // 2D: facing flips at once (the body swings round)
+  const d = Math.max(-rate, Math.min(rate, wrap(a - FT.yaw))); FT.yaw += d; return d; }
 export function setState(s) { FT.state = s; FT.f = 0; FT.hold = false; }
 export function say(m) { FT.msg = m; FT.msgT = 50; }
 // Lock-on: the camera holds both fighters in view; neutral attacks and grabs turn to face the target

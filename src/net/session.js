@@ -14,14 +14,23 @@ import { simTick } from '../fighter/fighter.js';
 import { decodeState, encodeState, hashParts, loadState, saveState, stateHash } from './rollback.js';
 import { resimMute } from '../core/audio.js';
 import { setQuiet } from '../core/particles.js';
+import { S } from '../state.js';
 
 export const DELAY = 2, MAX_RB = 8, RING = 32, SEND_MAX = 24, HASH_EVERY = 120;
 export const RB = { on: false, frame: 0, stalls: 0, rollbacks: 0, resimmed: 0, maxRb: 0, desync: -1, adv: 0 };
-// Input frames travel as [x, z, held, press, aim, lock, quit]
-const NEUTRAL = [0, 0, 0, 0, NO_AIM, 0, 0], QUIT = [0, 0, 0, 0, NO_AIM, 0, 1];
-const toA = F => [F.x, F.z, F.held, F.press, F.aim, F.lock, 0];
-const toF = a => ({ x: a[0], z: a[1], held: a[2], press: a[3], aim: a[4], lock: a[5], quit: a[6] });
-const same = (a, b) => { for (let i = 0; i < 7; i++) if (a[i] !== b[i]) return false; return true; };
+// Input frames travel as [x, z, held, press, aim, lock, quit, ay, ap, tpx, tpy, tpz]: the last five are arena mode's
+// crosshair (yaw and pitch in milliradians, the world point under it in centimetres), whole numbers so every machine
+// reads exactly the same values
+const N = 12;
+const NEUTRAL = [0, 0, 0, 0, NO_AIM, 0, 0, 0, 0, 0, 0, 0], QUIT = [0, 0, 0, 0, NO_AIM, 0, 1, 0, 0, 0, 0, 0];
+const q = (v, k) => v == null || !Number.isFinite(v) ? 0 : Math.round(v * k) | 0;
+const toA = F => [F.x, F.z, F.held, F.press, F.aim, F.lock, 0, q(F.ay, 1000), q(F.ap, 1000), ...(F.tp ? F.tp.map(v => q(v, 100)) : [0, 0, 0])];
+const toF = a => {
+  const F = { x: a[0], z: a[1], held: a[2], press: a[3], aim: a[4], lock: a[5], quit: a[6] };
+  if (S.arena) { F.ay = a[7] / 1000; F.ap = a[8] / 1000; F.tp = [a[9] / 100, a[10] / 100, a[11] / 100]; }
+  return F;
+};
+const same = (a, b) => { for (let i = 0; i < N; i++) if (a[i] !== b[i]) return false; return true; };
 
 let slots = [], IN = [], conf = [], gone = [], used = [], ack = [], lastFr = [], theirAdv = [], states = [];
 let rbTo = Infinity;
@@ -37,7 +46,7 @@ export function rbStop() { RB.on = false; }
 
 const remotes = () => slots.filter(s => s !== NET.me && gone[s] === Infinity);
 function minConf() { let m = Infinity; for (const s of remotes()) m = Math.min(m, conf[s]); return m === Infinity ? RB.frame + DELAY : m; }
-function predict(s) { const a = IN[s][conf[s]] || NEUTRAL; return [a[0], a[1], a[2], 0, NO_AIM, a[5], 0]; }
+function predict(s) { const a = IN[s][conf[s]] || NEUTRAL; return [a[0], a[1], a[2], 0, NO_AIM, a[5], 0, a[7], a[8], a[9], a[10], a[11]]; }   // held, no new presses, same aim
 // Inputs for frame f, one per fighter (FIGHTERS is in slot order on every machine)
 function inputsFor(f) {
   return FIGHTERS.map(C => {
@@ -94,9 +103,9 @@ export function rbOnInput(m) {
   if (!RB.on || s === NET.me || gone[s] !== Infinity || !slots.includes(s)) return;
   if (m.ak) ack[s] = m.ak[NET.me];
   if (m.fr != null) { lastFr[s] = m.fr; theirAdv[s] = m.adv || 0; }
-  for (let k = 0, f = m.f; k + 6 < m.i.length; k += 7, f++) {
+  for (let k = 0, f = m.f; k + N - 1 < m.i.length; k += N, f++) {
     if (f <= conf[s]) continue;
-    if (!accept(s, f, Array.from(m.i.slice(k, k + 7)))) break;
+    if (!accept(s, f, Array.from(m.i.slice(k, k + N)))) break;
   }
 }
 function sendInputs() {
@@ -168,7 +177,7 @@ export function rbGoneInfo(s) {
 }
 export function rbGone(m) {
   const s = m.s; if (!RB.on || gone[s] !== Infinity) return;
-  for (let k = 0, f = m.i0; k + 6 < m.i.length; k += 7, f++) if (f > conf[s]) accept(s, f, Array.from(m.i.slice(k, k + 7)));
+  for (let k = 0, f = m.i0; k + N - 1 < m.i.length; k += N, f++) if (f > conf[s]) accept(s, f, Array.from(m.i.slice(k, k + N)));
   while (conf[s] + 1 < m.f) accept(s, conf[s] + 1, predict(s));   // anything still missing (shouldn't happen)
   gone[s] = m.f;
   if (m.f < RB.frame) for (let f = m.f; f < RB.frame; f++) { const u = used[s][f % RING]; if (!u || !u[6]) { rbTo = Math.min(rbTo, f); break; } }

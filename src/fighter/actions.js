@@ -4,11 +4,11 @@ import { rnd, v1, v2, wrap } from '../core/util.js';
 import { emit, matDust, matSpark } from '../core/particles.js';
 import { SOUNDS_COMMON, sfx, sfxHop, sfxScuff } from '../core/audio.js';
 import { BUF, IN, held, took } from '../core/input.js';
-import { CUR, FT, faceTarget, friction, fwdX, fwdZ, hsp, say, setState, targetAng, turnFace } from './state.js';
+import { CUR, FT, faceTarget, friction, fwdX, fwdZ, hsp, rotateVel, say, setState, targetAng, turnFace } from './state.js';
 import { GRIP, tryGrab } from './grabs.js';
 import { DM } from './dummy.js';
 import { lockTarget, targets } from './targets.js';
-import { moveSoundStart } from './sounds.js';
+import { moveSoundStart, voice } from './sounds.js';
 import { AIM } from '../core/controllers.js';
 import { fallWithLaunch, launchVY } from './melee.js';
 
@@ -37,7 +37,8 @@ export function dashStart() {
 // Angled moves (angled: names from highest to lowest): aim at the locked-on target's height, else straight ahead
 function pickAngle(list) {
   let e = 0;
-  if (FT.lock) { const T = lockTarget().pos; e = Math.atan2(T.y - FT.pos.y, Math.hypot(T.x - FT.pos.x, T.z - FT.pos.z)); }
+  if (S.d2) e = (IN.y || 0) * 0.6;   // 2D: tilt the stick up / down to angle it, as in Melee
+  else if (FT.lock) { const T = lockTarget().pos; e = Math.atan2(T.y - FT.pos.y, Math.hypot(T.x - FT.pos.x, T.z - FT.pos.z)); }
   const k = list.length, step = k > 3 ? [0.45, 0.15] : [0.25, 0.25];
   const i = e > step[0] ? 0 : e > step[1] ? 1 : e < -step[0] ? k - 1 : e < -step[1] ? k - 2 : (k - 1) / 2;
   return list[Math.round(i)];
@@ -46,7 +47,7 @@ export function startMove(n) {
   let m = S.MOVES[n];
   if (m.angled) { n = pickAngle(m.angled); m = S.MOVES[n]; }
   if (m.pick) { n = m.pick(); m = S.MOVES[n]; }   // a move that picks its variant as it starts (a held direction, a charge level)
-  FT.move = m; FT.moveName = n; FT.hf = false; FT.hit.clear(); FT.charge = 0; FT.swish = false; FT.rmF = -1;
+  FT.move = m; FT.moveName = n; FT.hf = false; FT.ubRev = false; FT.hit.clear(); FT.charge = 0; FT.swish = false; FT.rmF = -1;
   if (m.throw) { const T = GRIP.P || (DM.held ? DM : null); if (T) for (let g = 0; g < 16; g++) FT.hit.add(g + (T.k || 0) * 100); }   // a throw's hitboxes are for bystanders
   if (m.storable && FT.stored > 0) { FT.charge = FT.stored; FT.stored = 0; }
   moveSoundStart(n, m);
@@ -61,7 +62,7 @@ export function startMove(n) {
 // centre: about two feet between the bodies) and roughly in front (or, for a back air, behind) turns to face them
 const AUTO_R = 1.7;
 function autoFace(back) {
-  if (FT.lock) return;
+  if (FT.lock || S.d2) return;   // 2D: you face where you point, as in Smash
   let best = null, bd = AUTO_R * AUTO_R;
   for (const T of targets()) {
     const dx = T.pos.x - FT.pos.x, dz = T.pos.z - FT.pos.z, d = dx * dx + dz * dz;
@@ -71,15 +72,31 @@ function autoFace(back) {
   const a = Math.atan2(best.pos.x - FT.pos.x, best.pos.z - FT.pos.z) + (back ? Math.PI : 0);
   if (Math.abs(wrap(a - FT.yaw)) < 1.6) turnFace(a);
 }
+// Up special reversal: in its first 12 frames (before most launches), pushing the stick away from the facing turns the
+// up special round, momentum included, once (2D: back toward the stage; 3D: any direction well off the facing)
+export function upbReverse() {
+  if (FT.ubRev || FT.f > 12 || FT.lock || !/^uspecial/.test(FT.moveName) || IN.mag < 0.5) return;
+  const d = wrap(IN.ang - FT.yaw);
+  if (Math.abs(d) < (S.d2 ? 1.95 : 0.6)) return;
+  FT.ubRev = true; rotateVel(d); turnFace(IN.ang);
+}
 export function tryJump() { if (took('jump')) { setState('jumpsquat'); return true; } return false; }
 // Shift alone shields; a fresh Shift press with a direction rolls, with C spot dodges. Holding Shift after a wavedash doesn't shield.
+// 2D: shielding out of a dash or run stops on the spot (shield stop) instead of rolling or sliding
+function shieldStop() {
+  if (!S.d2 || (FT.state !== 'dash' && FT.state !== 'run')) return false;
+  FT.vel.x *= 0.15; FT.vel.z = 0; setState('shield'); FT.shieldStick = true; return true;
+}
 export function tryShield() {
   if (took('shield')) {
     if (held('crouch')) { setState('spotdodge'); sfxScuff(); return true; }
+    if (shieldStop()) return true;
     if (IN.mag > 0.5) { if (FT.lock) FT.yaw = targetAng(); startRoll(); return true; }
     setState('shield'); FT.shieldStick = IN.mag > 0.5; return true;
   }
-  if (held('shield') && !(FT.slideT > 0)) { setState('shield'); FT.shieldStick = IN.mag > 0.5; return true; }
+  if (held('shield') && !(FT.slideT > 0)) {
+    if (shieldStop()) return true;
+    setState('shield'); FT.shieldStick = IN.mag > 0.5; return true; }
   return false;
 }
 function trySpecial(ground) {
@@ -146,9 +163,9 @@ function tryAerial() {
   const aim = AIM.t > 0, ang = aim ? AIM.ang : IN.ang, mag = aim ? 1 : IN.mag;
   if (took('up') || took('usmash')) n = 'uair';
   else if (took('down') || took('dsmash')) n = 'dair';
-  else if (took('smash')) n = 'fair';                 // quick aerials: smash (Q) is always a forward air, grab (F) a back air
-  else if (took('grab')) n = 'bair';
-  else if (took('atk')) {
+  else if (!S.d2 && took('smash')) n = 'fair';       // quick aerials: smash (Q) is always a forward air, grab (F) a back air
+  else if (!S.d2 && took('grab')) n = 'bair';
+  else if (took('atk') || S.d2 && (took('smash') || took('grab'))) {   // 2D: smash and grab (Z) in the air are aerials by the stick
     if (held('pad')) n = held('upMod') ? 'uair' : held('downMod') ? 'dair' : 'nair';   // a controller's A: neutral air, Z / L for up / down (forward / back are on the C-stick)
     else if (held('upMod')) n = 'uair';
     else if (held('downMod')) n = 'dair';
@@ -166,7 +183,7 @@ function tryAerial() {
 export function doubleJump() {
   FT.vel.y = S.FA.djump; FT.vel.x = IN.x * S.FA.djumpH; FT.vel.z = IN.z * S.FA.djumpH;
   FT.jumps--; FT.ff = false; setState('air'); FT.airAnim = 'djump'; FT.airF = 0;
-  dustRing(10, 2); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.12)) sfxHop(1.35);
+  dustRing(10, 2); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.12)) sfxHop(1.35); voice('djump', 0.5);
 }
 // Wavedash: the fighter simply lands (normal landing lag, landing pose, then idle) while sliding in the held direction
 export function wavedash() {
@@ -180,6 +197,11 @@ export function wavedash() {
 }
 function startAirdodge() {
   setState('airdodge');
+  if (S.d2) {   // 2D: straight along the stick, up included (Melee's air dodge)
+    const x = IN.x, y = IN.y || 0, m = Math.hypot(x, y);
+    if (m > 0.25) FT.vel.set(x / m * 0.31, y / m * 0.31, 0); else FT.vel.set(0, 0, 0);
+    FT.ff = false; return;
+  }
   const dn = held('crouch');
   let hx = 0, hz = 0;
   if (IN.mag > 0.25) { hx = IN.x / IN.mag; hz = IN.z / IN.mag; }
@@ -195,7 +217,7 @@ export function airActions() {
 }
 const ASSIST_R = 3, ASSIST_GAP = 0.9;
 function driftAssist(mul) {
-  if (IN.mag < 0.5 || FT.vel.y > 0.25) return;
+  if (S.d2 || IN.mag < 0.5 || FT.vel.y > 0.25) return;
   let best = null, bd = 64;
   for (const T of targets()) { const d = (T.pos.x - FT.pos.x) ** 2 + (T.pos.z - FT.pos.z) ** 2; if (d < bd) { bd = d; best = T; } }
   if (!best) return;

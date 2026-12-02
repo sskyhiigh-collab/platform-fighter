@@ -19,6 +19,27 @@ addEventListener('keydown', e => {
   keys.add(k);
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
   if (k === 'm') setMuted(!S.muted);
+  if (S.arena) {   // arena mode (arena/arena.js): its own keys; no lock-on
+    if (k === 'tab') e.preventDefault();
+    if (k === 'enter' && !e.repeat && arenaHooks.reset) arenaHooks.reset();
+    if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
+    if (k === 'b' && !e.repeat && arenaHooks.bot) arenaHooks.bot();
+    if (k === 'tab' && !e.repeat && arenaHooks.swap) arenaHooks.swap();
+    if (k === 'k' && !e.repeat && arenaHooks.keys) arenaHooks.keys();   // show / hide the controls
+    const a = ARENA_KEYMAP[k];
+    if (a && !e.repeat) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
+    return;
+  }
+  if (S.d2) {   // 2D mode: Smash / Rivals-style keys; no lock-on or camera
+    if (k === 'tab') e.preventDefault();
+    if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
+    if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
+    if (k === 'b' && !e.repeat && !NET.on) { toggleSparring(); return; }
+    if (k === 'v' && !e.repeat && !NET.on) { setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]); return; }
+    const a = KEYMAP_2D[k];
+    if (a && !e.repeat) fPress(a);
+    return;
+  }
   if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
   if (k === 'tab') e.preventDefault();
   if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
@@ -35,15 +56,17 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!S.playing) return;
-  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
+  if (!S.d2 && document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
   keys.add('mouse' + e.button);
+  if (S.arena) { if (e.button === 0) fPress('atk'); else if (e.button === 2) fPress('block'); return; }
   if (e.button === 0) fPress('atk');
   else if (e.button === 2) fPress('spec');
-  else if (e.button === 1) { e.preventDefault(); lockCycle(1); }
+  else if (e.button === 1 && !S.d2) { e.preventDefault(); lockCycle(1); }
 });
 addEventListener('mouseup', e => keys.delete('mouse' + e.button));
 addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== canvas) return;
+  if (document.pointerLockElement !== canvas || S.d2) return;
+  if (S.arena) { S.camYaw -= e.movementX * 0.0022; S.camPitch = Math.max(-1.25, Math.min(1.3, S.camPitch + e.movementY * 0.0022)); return; }
   if (!S.lockOn) S.camYaw -= e.movementX * 0.0025;
   S.camPitch = clampPitch(S.camPitch + e.movementY * 0.002);
 });
@@ -54,8 +77,8 @@ canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') dra
 addEventListener('pointerup', () => dragX = null);
 let dragY = 0;
 canvas.addEventListener('pointerdown', e => { dragY = e.clientY; });
-addEventListener('pointermove', e => { if (dragX !== null) { if (!S.lockOn) S.camYaw -= (e.clientX - dragX) * 0.006; S.camPitch = clampPitch(S.camPitch + (e.clientY - dragY) * 0.005); dragX = e.clientX; dragY = e.clientY; } });
-canvas.addEventListener('wheel', e => { e.preventDefault(); S.camDist = Math.max(5, Math.min(20, S.camDist * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
+addEventListener('pointermove', e => { if (dragX !== null && !S.arena && !S.d2 && document.pointerLockElement !== canvas) {   /* (holding a button with the mouse captured used to pin the camera's pitch) */ if (!S.lockOn) S.camYaw -= (e.clientX - dragX) * 0.006; S.camPitch = clampPitch(S.camPitch + (e.clientY - dragY) * 0.005); dragX = e.clientX; dragY = e.clientY; } });
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (S.d2) return; if (S.arena) { fPress(e.deltaY > 0 ? 'wpn1' : 'wpn0'); return; } S.camDist = Math.max(5, Math.min(20, S.camDist * (1 + Math.sign(e.deltaY) * 0.1))); }, { passive: false });
 
 const stick = document.getElementById('stick'), stickKnob = stick.querySelector('i');
 export let stickId = null, stickO = { x: 0, y: 0 }, stickV = { x: 0, y: 0 }, camTouch = null;
@@ -76,7 +99,7 @@ canvas.addEventListener('touchmove', e => {
       if (l > mx) { dx *= mx / l; dy *= mx / l; }
       stickV = { x: dx / mx, y: dy / mx };
       stickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    } else if (camTouch && t.identifier === camTouch.id) {
+    } else if (camTouch && t.identifier === camTouch.id && !S.d2) {
       S.camYaw -= (t.clientX - camTouch.x) * 0.008; S.camPitch = clampPitch(S.camPitch + (t.clientY - camTouch.y) * 0.006); camTouch.x = t.clientX; camTouch.y = t.clientY;
     }
   }
@@ -101,12 +124,21 @@ document.getElementById('atkBtn').addEventListener('touchstart', e => { e.preven
 // ACTS, a right-stick aim angle (milliradians, or -9999), and lock-on. applyInput() feeds a frame to the fighter.
 // Rollback netcode sends and replays these frames, so every machine simulates from exactly the same inputs.
 // pad: held while the attack button in play came from a controller (its aerial directions are on the C-stick)
-export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad'];
+export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad',
+  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2'];   // the last eleven: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon)
+// Arena mode keys: Shift dodge, E / R / X / V the four abilities (neutral, side, up, down special), C crouch (fast fall,
+// hitfall), 1 / 2 (or the wheel) melee / weapon
+const ARENA_KEYMAP = { ' ': 'jump', f: 'grab', q: 'smash', shift: 'dodge', e: 'ab1', r: 'ab2', x: 'ab3', v: 'ab4', c: 'crouch', '1': 'wpn0', '2': 'wpn1', '3': 'wpn2', t: 'reload', g: 'use' };
+export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)
 const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
 export const NO_AIM = -9999;
 export let BUF = {};     // sim state: buffered presses (a press stays live for 6 frames)
 // Keyboard: WASD, Space, Shift, C, E, Q, F, X, R around the left hand; the older J/K/L/U/Y/I/O/P/G keys still work
 const KEYMAP = { ' ': 'jump', f: 'grab', g: 'grab', q: 'smash', j: 'atk', k: 'up', l: 'down', u: 'smash', y: 'usmash', i: 'spec', o: 'specUp', p: 'specDown', shift: 'shield', c: 'crouch' };
+// 2D keys (Smash / Rivals style): WASD or arrows are the stick (W / S are up / down: up tilt, up special, crouch,
+// fast fall, drop through), Space jump, J or left click attack, K or right click special, L or Shift shield, F or ;
+// grab, Q or U smash (aimed with the stick; in the air an aerial by the stick)
+const KEYMAP_2D = { ' ': 'jump', j: 'atk', k: 'spec', l: 'shield', shift: 'shield', f: 'grab', ';': 'grab', q: 'smash', u: 'smash' };
 const LC_WINDOW = 9;   // an L-cancel counts if the shield was pressed within this many frames before touching down
 let pending = 0, pendingAim = NaN;
 // A device press: recorded into the next captured frame
@@ -116,7 +148,29 @@ export const took = a => { if (BUF[a] > 0) { BUF[a] = 0; return true; } return f
 // Held buttons this frame. upMod / downMod: held to turn an attack, smash or special into its up or down version
 export const held = a => (IN.held & BIT[a]) !== 0;
 function liveHeld(a, mag) {
+  if (S.arena) switch (a) {
+    case 'jump': return keys.has(' ');
+    case 'atk': return keys.has('mouse0');
+    case 'smash': case 'usmash': return keys.has('q');
+    case 'block': return keys.has('mouse2');
+    case 'spec': return keys.has('e') || keys.has('r') || keys.has('x') || keys.has('v');
+    case 'specUp': return keys.has('x');
+    case 'specDown': return keys.has('v');
+    case 'crouch': return keys.has('c');
+    case 'dodge': return keys.has('shift');
+    case 'grab': return keys.has('f');
+    default: return false;
+  }
   if (PAD.held[a]) return true;
+  if (S.d2) switch (a) {
+    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'shield': return keys.has('shift') || keys.has('l');
+    case 'atk': return keys.has('j') || keys.has('mouse0');
+    case 'spec': return keys.has('k') || keys.has('mouse2');
+    case 'smash': case 'usmash': return keys.has('q') || keys.has('u');
+    case 'walk': return keys.has('x') || mag < 0.75;
+    default: return false;   // up / down / crouch come from the stick (captureInput)
+  }
   switch (a) {
     case 'jump': return keys.has(' ') || S.touchJump;
     case 'shield': return keys.has('shift');
@@ -132,10 +186,39 @@ function liveHeld(a, mag) {
   }
   return false;
 }
-export let IN = { x: 0, z: 0, mag: 0, ang: 0, held: 0 };   // sim state: this frame's stick (world space) and held buttons
+export let IN = { x: 0, y: 0, z: 0, mag: 0, ang: 0, held: 0 };   // sim state: this frame's stick (world space) and held buttons
 export function bindInput(buf, inp) { BUF = buf; IN = inp; }   // fighter/context.js: switch fighters
 // Read the devices into a frame (the camera turns the stick into world space here, so the frame is camera-free)
+// 2D: the stick's up / down hold the up / down / crouch bits (by its sector, as in Melee); holding a grab, a fresh push
+// throws (up / down, or toward / away: an aimed smash press); a fresh push down also presses crouch (drops from a ledge,
+// spot dodges from shield, down throws). The frame keeps its shape: z carries the stick's up / down (down positive).
+let lastH2 = 0, lastSide = false;
+function capture2D() {
+  let x = 0, y = 0;
+  if (keys.has('a') || keys.has('arrowleft')) x -= 1;
+  if (keys.has('d') || keys.has('arrowright')) x += 1;
+  if (keys.has('w') || keys.has('arrowup')) y += 1;
+  if (keys.has('s') || keys.has('arrowdown')) y -= 1;
+  x = Math.max(-1, Math.min(1, x + stickV.x + PAD.lx)); y = Math.max(-1, Math.min(1, y - stickV.y - PAD.ly));
+  const ax = Math.abs(x), vert = Math.abs(y) >= ax * 0.8;
+  let h = 0; for (const a of ACTS) if (liveHeld(a, ax)) h |= BIT[a];
+  if (vert && y > 0.45) h |= BIT.upMod;
+  if (vert && y < -0.45) h |= BIT.downMod;
+  if (vert && y < -0.6) h |= BIT.crouch;
+  const st = FT.state, hold = st === 'hold' || st === 'carry', side = ax > 0.7 && !vert;
+  if ((h & BIT.crouch) && !(lastH2 & BIT.crouch) && (hold || st === 'ledge' || st === 'shield')) pending |= BIT.crouch;
+  if (hold) {
+    if ((h & BIT.upMod) && !(lastH2 & BIT.upMod)) pending |= BIT.up;
+    if ((h & BIT.downMod) && !(lastH2 & BIT.downMod)) pending |= BIT.down;
+    if (side && !lastSide) { pendingAim = x > 0 ? Math.PI / 2 : -Math.PI / 2; pending |= BIT.smash; }
+  }
+  lastH2 = h; lastSide = side;
+  const F = { x: Math.round(x * 127) | 0, z: Math.round(-y * 127) | 0, held: h, press: pending, aim: isNaN(pendingAim) ? NO_AIM : Math.round(pendingAim * 1000) | 0, lock: 0 };
+  pending = 0; pendingAim = NaN;
+  return F;
+}
 export function captureInput() {
+  if (S.d2) return capture2D();
   let ix = 0, iz = 0;
   if (keys.has('w') || keys.has('arrowup')) iz -= 1;
   if (keys.has('s') || keys.has('arrowdown')) iz += 1;
@@ -148,14 +231,18 @@ export function captureInput() {
   // "| 0" turns -0 into 0: the network sends both as 0, and atan2(-0, z) and atan2(0, z) differ (-pi vs pi), which would desync
   const F = { x: Math.round((ix * c + iz * s) * 127) | 0, z: Math.round((-ix * s + iz * c) * 127) | 0, held: h, press: pending,
     aim: isNaN(pendingAim) ? NO_AIM : Math.round(pendingAim * 1000) | 0, lock: S.lockOn ? Math.max(1, S.lockT | 0) : 0 };   // lock: 0 off, else the target (targets.js lockCode)
+  if (S.arena) { F.lock = 0; F.ay = S.aimYaw; F.ap = S.aimPitch; F.tp = S.aimPt; F.sx = Math.round(ix * 127) | 0; F.sz = Math.round(iz * 127) | 0; }   // arena: where the crosshair points (yaw, pitch, the world point); sx / sz: the stick itself, not turned by the camera (vehicles)
   pending = 0; pendingAim = NaN;
   return F;
 }
 // Feed a frame to the fighter: stick, held buttons, new presses into the buffer, aim, lock-on
 export function applyInput(F) {
-  IN.x = F.x / 127; IN.z = F.z / 127; IN.mag = Math.min(1, Math.hypot(IN.x, IN.z));
+  if (S.d2) { IN.x = F.x / 127; IN.y = -F.z / 127; IN.z = 0; } else { IN.x = F.x / 127; IN.z = F.z / 127; IN.y = 0; }   // 2D: z carries the stick's up / down
+  IN.mag = Math.min(1, Math.hypot(IN.x, IN.z));
   if (IN.mag > 0.01) IN.ang = Math.atan2(IN.x, IN.z);
   IN.held = F.held; FT.lock = !!F.lock; FT.lockT = F.lock | 0;
+  if (F.ay !== undefined) { IN.ay = F.ay; IN.ap = F.ap; IN.tp = F.tp; }
+  IN.sx = (F.sx || 0) / 127; IN.sz = (F.sz || 0) / 127;
   if (AIM.t > 0) AIM.t--;
   if (F.aim !== NO_AIM) { AIM.ang = F.aim / 1000; AIM.t = 8; }
   if (F.press) for (let i = 0; i < ACTS.length; i++) if (F.press & (1 << i)) {

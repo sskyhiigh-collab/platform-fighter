@@ -8,9 +8,11 @@ import { CHARS, setCharacter } from './fighter/registry.js';
 import { fighterRender, simTick } from './fighter/fighter.js';
 import { primaryFighter } from './fighter/context.js';
 import { startMatch, updateFighterHud } from './hud.js';
-import { updateCamera } from './camera.js';
+import { updateCamera, updateCamera2D } from './camera.js';
+import { set2D } from './mode2d.js';
 import { NET } from './net/net.js';
 import { camFocus, onlineFrame, onlineTick, tickOK } from './net/online.js';
+import { arenaExit, arenaFrame, startArena, updateArenaCamera, updateArenaHud } from './arena/arena.js';
 import './core/util.js';
 import './world/collision.js';
 import './world/stage.js';
@@ -51,11 +53,12 @@ function frame(now) {
   fighterRender(S.facc / SIM, dt);
   onlineFrame();
   const cf = camFocus();
-  updateCamera(dt, cf || FT.rp, cf ? ZERO : FT.rv);
+  if (S.arena) arenaFrame(now);
+  if (S.arena && NET.phase !== 'end') updateArenaCamera(dt); else if (S.d2) updateCamera2D(dt); else updateCamera(dt, cf || FT.rp, cf ? ZERO : FT.rv);   // the win screen uses the orbit camera
   promptEl.hidden = !(FT.msgT > 0);
   if (FT.msgT > 0) promptEl.textContent = FT.msg;
   hudT -= dt;
-  if (hudT <= 0) { hudT = 0.1; updateFighterHud(); }
+  if (hudT <= 0) { hudT = 0.1; if (S.arena) updateArenaHud(); else updateFighterHud(); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -66,7 +69,17 @@ for (const b of document.querySelectorAll('[data-char]')) b.addEventListener('cl
 document.getElementById('startF').addEventListener('click', () => {
   if (NET.on) return;
   initAudio(); S.playing = true; overlay.hidden = true; S.camYaw = 0;
-  startMatch();
+  arenaExit(); set2D(false); startMatch();
+});
+document.getElementById('startD').addEventListener('click', () => {
+  if (NET.on) return;
+  initAudio(); S.playing = true; overlay.hidden = true; S.camYaw = 0;
+  arenaExit(); set2D(true); startMatch();
+});
+for (const [id, map] of [['startA', 'foundry'], ['startM', 'mesa']]) document.getElementById(id).addEventListener('click', () => {
+  if (NET.on) return;
+  initAudio(); S.playing = true; overlay.hidden = true;
+  set2D(false); startArena(map);
 });
 startMatch();
 

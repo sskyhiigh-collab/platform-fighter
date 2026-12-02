@@ -57,7 +57,7 @@ export function seize(T = DM) {
 export function startHold(T = DM) {
   setState('hold');
   seize(T);
-  FT.holdT = 90 + Math.round(T.pct); FT.pf = 0; FT.pmN = 0; FT.stickReset = IN.mag < 0.3; FT.move = null;
+  FT.reel = 0; FT.holdT = 90 + Math.round(T.pct); FT.pf = 0; FT.pmN = 0; FT.stickReset = IN.mag < 0.3; FT.move = null;
   sfxScuff(); sfxHit(0.1); S.hitstop = 3;
 }
 export function grabRelease() {
@@ -81,7 +81,9 @@ export function grabTick() {
   if (FT.state !== 'hold' && !throwing) { freeHeld(0, 0); return; }
   if (!throwing) {
     const sh = FT.pf > 8 ? (srnd() - 0.5) * 0.06 : 0;
-    GP.set(FT.pos.x + fwdX() * 0.75 + sh, FT.pos.y, FT.pos.z + fwdZ() * 0.75 + sh); put();
+    const r = FT.reel > 0 ? FT.reel : 0;   // caught by a tether claw: reeled in from where it caught them
+    if (r) FT.reel = Math.max(0, r - 0.18);
+    GP.set(FT.pos.x + fwdX() * (0.75 + r) + sh, FT.pos.y, FT.pos.z + fwdZ() * (0.75 + r) + sh); put();
     return;
   }
   jointWorld(m.grip || 'fistR', GP); GP.y = FT.grounded ? Math.max(FT.pos.y, GP.y - 0.75) : GP.y - 0.75; put();   // the target's middle sits at the hand

@@ -11,11 +11,12 @@ import { NET } from '../net/net.js';
 import { lockTarget } from './targets.js';
 import { ACTIVE, FIGHTERS } from './context.js';
 import { AIM } from '../core/controllers.js';
-import { airActions, airDrift, dashStart, dustRing, gravity, kickDust, startMove, startRoll, tryGroundAttack, tryJump, tryShield, wavedash } from './actions.js';
+import { upbReverse, airActions, airDrift, dashStart, dustRing, gravity, kickDust, startMove, startRoll, tryGroundAttack, tryJump, tryShield, wavedash } from './actions.js';
 import { DM } from './dummy.js';
 import { clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
+import { arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
 
 function pummel() {
   pummelHit(S.MOVES.pummel.dmg); S.hitstop = 4; sfxHit(0.25);
@@ -23,6 +24,7 @@ function pummel() {
 }
 export function stateLogic() {
   const f = FT.f;
+  if (S.arena && arenaLogic()) return;   // arena mode's own movement, dodges, throws (arena/arena.js)
   switch (FT.state) {
     case 'idle': {
       const sliding = FT.slideT > 0 && hsp() > 0.02;
@@ -99,6 +101,7 @@ export function stateLogic() {
       friction(S.FA.friction * 0.5);
       if (took('shield') || held('shield')) { wavedash(); break; }   // Shift (+ direction) during the jumpsquat: wavedash
       if (tryGrab('idle')) break;                                  // jump-cancelled grab
+      if (S.d2 && (BUF.usmash > 0 || BUF.spec > 0 && held('upMod')) && tryGroundAttack('idle')) break;   // 2D: up smash / up special out of a tap jump
       if (f >= S.FA.jumpSquat) {
         FT.vel.y = held('jump') ? S.FA.fullHop : S.FA.shortHop;
         FT.vel.x = FT.vel.x * 0.85 + IN.x * S.FA.jumpH; FT.vel.z = FT.vel.z * 0.85 + IN.z * S.FA.jumpH;
@@ -118,15 +121,17 @@ export function stateLogic() {
     }
     case 'aerial': {
       const m = FT.move;
+      upbReverse();
       if (m.charge && f === m.charge && held(m.chargeKey) && FT.charge < (m.chargeMax || 60)) { FT.charge++; FT.hold = true; }
-      if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { startMove(m.nextSpec[0]); break; }
+      if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { BUF.ab1 = BUF.ab2 = BUF.ab3 = BUF.ab4 = 0; startMove(m.nextSpec[0]); break; }
       if (m.helpless && tryLedge()) break;  // a recovery move snaps to the ledge on the way down
-      if (f >= m.iasa && airActions()) break;
+      if (f >= (S.arena && m.arenaIasa || m.iasa) && (S.arena ? arenaAirCancel() : airActions())) break;
       if (took('crouch') && FT.ff) FT.hf = true;   // a fresh fast-fall press during the aerial: a hitfall
       BUF.shield = 0;                       // a press during the aerial is an L-cancel, not a buffered air dodge
       if (m.shots && m.fire && !FT.hold && m.shots.includes(f)) m.fire(f);   // frame-data projectiles
       const rm = rootMotion(m, f);          // a clip that travels moves the fighter itself
-      if (!(m.tick && m.tick(f, rm))) { if (!(rm & 1)) airDrift(1); if (!(rm & 2)) gravity(); }
+      if (!(m.tick && m.tick(f, rm))) { if (!(rm & 1)) { if (S.arena) arenaAirMove(); else airDrift(1); } if (!(rm & 2)) gravity(); }
+      if (S.arena) arenaLunge(f);
       if (FT.state === 'aerial' && FT.move === m && f >= m.total) {
         const n = m.then && m.then();
         if (n) startMove(n); else { setState(m.helpless ? 'fallspecial' : 'air'); FT.helpClip = m.helpClip || null; FT.airAnim = 'fall'; FT.airF = 99; }
@@ -139,6 +144,7 @@ export function stateLogic() {
       break;
     }
     case 'fallspecial': {
+      if (FT.grounded) { setState('land'); FT.lag = 10; FT.landClip = 'land'; FT.landFit = false; break; }   // a helpless move that ended on the ground
       if (tryLedge()) break;
       airDrift(0.6); gravity();
       break;
@@ -173,7 +179,7 @@ export function stateLogic() {
         if (f >= clipLen(FT.rollClip)) { FT.rollClip = null; setState('idle'); }
         break;
       }
-      const sp = f < 2 ? 0.06 : f <= 15 ? 0.04 + 0.285 * Math.sin((f - 1) / 15 * Math.PI) : 0;
+      const sp = (f < 2 ? 0.06 : f <= 15 ? 0.04 + 0.285 * Math.sin((f - 1) / 15 * Math.PI) : 0) * (S.arena ? 1.6 : 1);   // arena dodges go further
       if (sp > 0) { FT.vel.x = Math.sin(FT.rollDir) * sp; FT.vel.z = Math.cos(FT.rollDir) * sp; } else friction(S.FA.friction * 3);
       if (f === 16) { const L = lockTarget().pos, end = FT.lock ? Math.atan2(L.x - FT.pos.x, L.z - FT.pos.z) : FT.rollEnd; CUR.spin += wrap(FT.yaw - end); FT.yaw = end; }
       if (f >= 24) setState('idle');
@@ -251,18 +257,22 @@ export function stateLogic() {
     }
     case 'attack': {
       const m = FT.move;
+      upbReverse();
       if (m.charge && f === m.charge && held(m.chargeKey) && FT.charge < (m.chargeMax || 60)) { FT.charge++; FT.hold = true; }
       if (m.storable && FT.hold && took('shield')) { FT.stored = FT.charge; setState('idle'); say('Charge stored'); break; }   // shield keeps the charge for later
-      if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { startMove(m.nextSpec[0]); break; }
+      if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { BUF.ab1 = BUF.ab2 = BUF.ab3 = BUF.ab4 = 0; startMove(m.nextSpec[0]); break; }
       if (m.shots && m.fire && !FT.hold && m.shots.includes(f)) m.fire(f);   // frame-data projectiles
-      const rm = rootMotion(m, f);          // a clip that travels moves the fighter itself
-      if (!(m.tick && m.tick(f, rm)) && !(rm & 1)) friction(S.FA.friction * (m.fric ?? 1));
+      const mob = arenaMobile(), rm = mob ? 0 : rootMotion(m, f);   // arena: jabs and tilts keep running instead
+      if (!(m.tick && m.tick(f, rm)) && !(rm & 1)) { if (mob) arenaDrive(0.9, true); else friction(S.FA.friction * (m.fric ?? 1)); }
+      if (S.arena) arenaLunge(f);
       if (FT.state !== 'attack' || FT.move !== m) break;     // e.g. the up special just left the ground
+      if (S.arena && arenaAttack(m, f)) break;
       if (m.next && f >= m.next[1] && f <= m.next[2] && took('atk')) { startMove(m.next[0]); break; }
-      if (m.rapid && f >= m.rapid && held('atk')) { startMove('rapidA'); break; }   // hold attack after the second jab
+      if (!S.arena && m.rapid && f >= m.rapid && held('atk')) { startMove('rapidA'); break; }   // hold attack after the second jab (not in arena: jab strings end)
       if (m.loop && f >= m.total) { if (held(m.loopKey || 'atk')) startMove(m.loop); else if (m.loopEnd) startMove(m.loopEnd); else setState('idle'); break; }
       if (m.then && f >= m.total) { const n = m.then(); if (n) { startMove(n); break; } }
-      if (f >= m.iasa) {
+      if (S.arena && f >= (m.arenaIasa || m.iasa)) { if (arenaCancel(m)) break; }
+      else if (f >= m.iasa) {
         if (tryJump() || tryShield() || tryGroundAttack('idle')) break;
         if (IN.mag > 0.25 || held('crouch')) { setState('idle'); break; }
       }

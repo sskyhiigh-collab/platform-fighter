@@ -124,6 +124,7 @@ M.sspecialEnd.tick = M.sspecialEndAir.tick = f => { if (f === 1) { FT.vel.x *= 0
 // Ignition Burst
 M.uspecial.tick = M.uspecialAir.tick = f => {
   FT.vel.x *= 0.85; FT.vel.z *= 0.85;
+  if (S.arena) FT.yaw = IN.ay;   // arena: turn with the camera while charging; the launch goes where it looks
   if (!FT.grounded) { FT.vel.y = Math.max(FT.vel.y * 0.8 - 0.003, -0.03); }
   if (f === 2) sfxCharge();
   if (f % 2 === 0) chargeSparksAt(FT.pos.x, FT.pos.y + 0.8, FT.pos.z, 2);
@@ -132,8 +133,9 @@ M.uspecial.tick = M.uspecialAir.tick = f => {
 M.uspecialLaunch.tick = f => {
   if (f === 1) {   // aim: held direction at 55 degrees up, straight up with no direction; holding C aims downward instead
     const dn = held('crouch'), aim = IN.mag > 0.3;
-    const th = dn ? (aim ? -0.5 : -Math.PI / 2) : (aim ? 0.95 : Math.PI / 2);
+    let th = dn ? (aim ? -0.5 : -Math.PI / 2) : (aim ? 0.95 : Math.PI / 2);
     if (aim) FT.yaw = IN.ang;
+    if (S.arena) { FT.yaw = IN.ay; th = Math.max(-0.6, Math.min(Math.PI / 2, (IN.ap || 0) + 0.45)); }   // arena: along the camera, tipped up a little
     const h = Math.cos(th), s = 0.42;
     FT.vel.set(fwdX() * h * s, Math.sin(th) * s, fwdZ() * h * s); FT.grounded = false;
     sfxHop(0.7); spawnRing(v1.copy(FT.pos).setY(FT.pos.y + 0.8), 1.2);
@@ -158,6 +160,8 @@ function fieldTick(f) {
   return true;
 }
 for (const n of ['dspecial', 'dspecialLoop', 'dspecialHit', 'dspecialEnd', 'dspecialAir', 'dspecialLoopAir', 'dspecialHitAir', 'dspecialEndAir']) M[n].tick = fieldTick;
+// arena mode: the side special's end can be cut short (a third of the way in)
+for (const n of ['sspecialEnd', 'sspecialEndAir']) M[n].arenaIasa = Math.max(1, Math.round(M[n].total / 3));
 fieldMesh.userData.tick = fieldTick;   // fighterRender shows the field mesh while this tick runs
 M.dspecial.onHit = M.dspecialAir.onHit = () => sfxZap();
 for (const [n, h] of [['dspecialLoop', 'dspecialHit'], ['dspecialLoopAir', 'dspecialHitAir']]) Object.assign(M[n], { counter: [1, 99], reflect: true, onCounter: () => { sfxZap(); startMove(h); } });
@@ -188,6 +192,8 @@ addHits(M.uspecialLaunch, [{ start: 1, end: 6, hitboxes: [hit(1, 0, 0, 0, 6, 14,
 nameMoves(SPARK_MOVES);
 
 export const SPARK_SOUNDS = { dir: 'spark', step: 'step light',
-  grunt: [1, 2, 3, 4, 5, 6, 7].map(i => 'voice/spark' + i), damage: ['voice/spark damage 1', 'voice/spark damage 2'], die: ['voice/spark die'],
+  grunt: [1, 2, 3, 4, 5].map(i => 'voice/new voice/spark ' + i), damage: ['voice/new voice/spark damage', 'voice/new voice/spark damage 2', 'voice/new voice/spark damage 3'],
+  die: ['voice/new voice/spark die'], dodge: ['voice/new voice/spark dodge'], djump: ['voice/new voice/spark double jump'],
+  moveVoice: { usmash: ['voice/new voice/spark 3'], uspecialLaunch: ['voice/new voice/up special release voice'] },
   moves: { sspecial: [[2, 'side special charge', 1]], sspecialDash: [[1, 'side special release']], uspecial: [[10, 'up special charge', 1]], uspecialLaunch: [[1, 'up special release']], dspecial: [[1, 'down special', 1]] },
   hold: { dspecial: 'down special hold' }, rapid: 'rapid jab', bolt: 'neutral special laser' };

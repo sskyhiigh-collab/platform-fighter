@@ -74,6 +74,7 @@ function readGamepads() {
 // Runs every fighter tick: turns pad buttons into the same presses and held buttons the keyboard makes
 export function pollPads() {
   const o = readGamepads();
+  if (S.d2) { pad2D(o); return; }
   const press = (k, on, fn) => { if (on && !PAD.prev[k]) fn(); PAD.prev[k] = on; };
   let lx = dz(o.lx), ly = dz(o.ly); const lm = Math.hypot(lx, ly); if (lm > 1) { lx /= lm; ly /= lm; }
   PAD.lx = lx; PAD.ly = ly;
@@ -126,6 +127,49 @@ export function pollPads() {
     const vert = Math.abs(ry) >= Math.abs(rx);
     if (holding) { if (vert) { pressAim(ry < 0 ? FT.yaw : FT.yaw + Math.PI); fPress('smash'); } }
     else if (!gnd) fPress(vert ? (ry < 0 ? 'up' : 'down') : rx > 0 ? 'smash' : 'grab');
+  }
+}
+// 2D mode, Smash's GameCube layout: stick move (up / down are real directions: tilts, specials, crouch, fast fall,
+// drop through; a quick flick up jumps), A attack (with a flick: a smash attack), B special, X / Y jump, L / R shield
+// (A while shielding: grab), Z grab (in the air: an aerial), C-stick: smash attacks on the ground, aerials in the air,
+// throws while holding. A smash flick is the stick going from the centre past 0.8 within 3 frames, with A pressed within
+// 3 frames of it (Melee's window); a slower push is a tilt.
+function pad2D(o) {
+  const press = (k, on, fn) => { if (on && !PAD.prev[k]) fn(); PAD.prev[k] = on; };
+  let lx = dz(o.lx), ly = dz(o.ly); const lm = Math.hypot(lx, ly); if (lm > 1) { lx /= lm; ly /= lm; }
+  PAD.lx = lx; PAD.ly = ly;
+  const rx = dz(o.rx, 0.25), ry = dz(o.ry, 0.25), rm = Math.hypot(rx, ry), gnd = FT.grounded;
+  const holding = FT.state === 'hold' || FT.state === 'carry', sh = o.R > 0.3 || o.L > 0.3 || !!o.lHard;
+  PAD.held = { atk: !!o.a, spec: !!o.b, jump: !!o.jump, shield: sh, smash: !!o.a || rm > 0.6, usmash: !!o.a || rm > 0.6 };   // a held A or C-stick charges a smash
+  const k = PAD.k2 || (PAD.k2 = { cx: 0, cy: 0, fx: 99, fy: 99, ox: false, oy: false }), ax = Math.abs(lx), ay = Math.abs(ly);
+  k.fx++; k.fy++;
+  if (ax > 0.8) { if (!k.ox && k.cx <= 3) k.fx = 0; k.ox = true; } else k.ox = false;
+  if (ay > 0.8) {
+    if (!k.oy && k.cy <= 3) { k.fy = 0; if (ly < 0 && !holding && FT.state !== 'ledge') fPress('jump'); }   // tap jump
+    k.oy = true;
+  } else k.oy = false;
+  k.cx = ax < 0.3 ? 0 : k.cx + 1; k.cy = ay < 0.3 ? 0 : k.cy + 1;
+  press('a', !!o.a, () => {
+    if (holding || !gnd) fPress('atk');
+    else if (sh) fPress('grab');                                        // shield + A: grab
+    else if (k.fy <= 3 && ly < -0.8) fPress('usmash');                  // out of the tap jump's squat (stateMachine.js)
+    else if (k.fy <= 3 && ly > 0.8) fPress('dsmash');
+    else if (k.fx <= 3 && ax > 0.8) { pressAim(lx > 0 ? Math.PI / 2 : -Math.PI / 2); fPress('smash'); }
+    else fPress('atk');
+  });
+  press('b', !!o.b, () => fPress('spec'));
+  press('jump', !!o.jump, () => fPress('jump'));
+  press('shield', sh, () => fPress('shield'));
+  press('z', !!o.grab, () => fPress('grab'));
+  press('back', o.back, () => setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]));
+  if (rm < 0.3) PAD.rsOn = false;
+  else if (!PAD.rsOn && rm > 0.7) {
+    PAD.rsOn = true;
+    const vert = Math.abs(ry) >= Math.abs(rx), side = rx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    if (holding) { if (vert) fPress(ry < 0 ? 'up' : 'down'); else { pressAim(side); fPress('smash'); } }
+    else if (gnd) { if (vert) fPress(ry < 0 ? 'usmash' : 'dsmash'); else { pressAim(side); fPress('smash'); } }
+    else if (vert) fPress(ry < 0 ? 'up' : 'down');
+    else { pressAim(side); fPress('atk'); }                              // forward or back air, by the facing
   }
 }
 // GameCube adapter (VID 057E, PID 0337) in native mode: send 0x13 to start reports, then read 37-byte packets

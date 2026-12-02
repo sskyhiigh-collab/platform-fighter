@@ -34,6 +34,10 @@ Then go to http://127.0.0.1:8765/index.html. `.claude/launch.json` has the same 
 | **world** | |
 | `src/world/collision.js` | Triangle grid, `buildCollision`, `closestOnTri`, `groundAt`, `sphereVsWorld` |
 | `src/world/stage.js` | Floating Battlefield-style stage, soft platforms, spawn point, blastzones (`BLAST`, `outsideBlast`) |
+| `src/arena/arena.js` | Arena mode: movement, wall-running, weapons, health, bots, shoulder camera, HUD |
+| `src/arena/map.js` | The Foundry map and `useMap` (switches between Foundry and Red Mesa) |
+| `src/arena/mesa.js` | Red Mesa: the open desert map (terrain, town, gulch, spire, roads), its rune / weapon / vehicle / citizen spots |
+| `src/arena/world.js` | Red Mesa's world: power-up runes, Rocket Launcher and Ham pickups, rockets, vehicles (Jeep, Warthog, Mongoose), HL2 citizens and gibs |
 | **fighter** (shared by every character) | |
 | `src/fighter/state.js` | The `FT` object, pose targets (`TGT`/`CUR`), movement helpers, `setState`, lock-on |
 | `src/fighter/stateMachine.js` | `stateLogic()`: the frame-counted state machine run every 60 Hz tick |

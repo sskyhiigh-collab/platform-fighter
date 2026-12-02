@@ -10,6 +10,7 @@ import { IN, took } from '../core/input.js';
 import { CUR, FT, friction, say, setState } from './state.js';
 import { clipLen, clipStep } from './clips.js';
 import { STAGE_R } from '../world/stage.js';
+import { D2, Z2 } from '../world/stage2d.js';
 import { CHARS } from './registry.js';
 import { ACTIVE, FIGHTERS } from './context.js';
 import { dustRing, startMove, startRoll } from './actions.js';
@@ -17,10 +18,14 @@ import { boxes, fromFD } from './framedata.js';
 import { STAND } from './poses.js';
 
 // ---------- Ledges: the main octagon's eight edges (its corners sit at 22.5 degrees off each edge's normal) ----------
-const SEG = Math.PI / 4, APO = STAGE_R * Math.cos(Math.PI / 8), HALF = STAGE_R * Math.sin(Math.PI / 8);
+const SEG = Math.PI / 4, APO3 = STAGE_R * Math.cos(Math.PI / 8), HALF3 = STAGE_R * Math.sin(Math.PI / 8);
+// 2D: the stage's two ends (edges facing +-x, centred on the plane)
+let APO = APO3, HALF = HALF3, CZ = 0;
+const setEdges = () => { APO = S.d2 ? D2.edge : APO3; HALF = S.d2 ? 1.2 : HALF3; CZ = S.d2 ? Z2 : 0; };
 const height = () => CHARS[S.charId].height || 1.72;
 // The nearest edge: phi (its outward normal's angle), d (how far out along the normal), t (how far along the edge)
 function edgeOf(x, z) {
+  if (S.d2) return { phi: x < 0 ? -Math.PI / 2 : Math.PI / 2, d: Math.abs(x), t: 0 };
   const phi = Math.round(Math.atan2(x, z) / SEG) * SEG, nx = Math.sin(phi), nz = Math.cos(phi);
   return { phi, d: x * nx + z * nz, t: x * nz - z * nx };
 }
@@ -31,12 +36,13 @@ const slowly = () => FT.pct >= 100;   // over 100% the ledge options are the slo
 function ledgePos(u) {
   const s = u * u * (3 - 2 * u), d = APO + (own('ledge_hang') ? 0.05 : 0.32) * (1 - s) - 0.55 * s, y = -height() * 0.82 * (1 - s);
   const nx = Math.sin(FT.ledgePhi), nz = Math.cos(FT.ledgePhi);
-  FT.pos.set(nx * d + nz * FT.ledgeT, y, nz * d - nx * FT.ledgeT);
+  FT.pos.set(nx * d + nz * FT.ledgeT, y, CZ + nz * d - nx * FT.ledgeT);
 }
 // Falling past an edge with the hands at about ledge height grabs it. Only one fighter per stretch of ledge; the
 // intangibility on grabbing comes back once the fighter has landed or been hit (so it can't be stalled for ever).
 export function tryLedge() {
   if (FT.grounded || FT.vel.y > 0 || FT.ledgeCD > 0) return false;
+  setEdges();
   const e = edgeOf(FT.pos.x, FT.pos.z), h = height();
   if (Math.abs(e.t) > HALF - 0.3 || e.d < APO - 0.3 || e.d > APO + 0.9 + h * 0.15) return false;
   if (FT.pos.y > -0.15 || FT.pos.y < -h * 1.15) return false;
@@ -53,7 +59,7 @@ function climb(kind) { FT.climb = kind; FT.climbClip = null; FT.climbN = kind ==
 // On the character's own clip: from the ledge top (the clip starts hanging), following the clip up and in
 function onLedgeTop(back = 0) {
   const nx = Math.sin(FT.ledgePhi), nz = Math.cos(FT.ledgePhi), d = APO - 0.05 - back;
-  FT.pos.set(nx * d + nz * FT.ledgeT, 0, nz * d - nx * FT.ledgeT); FT.vel.set(0, 0, 0);
+  FT.pos.set(nx * d + nz * FT.ledgeT, 0, CZ + nz * d - nx * FT.ledgeT); FT.vel.set(0, 0, 0);
 }
 function clipClimb(kind, c) {
   if (!own(c)) return false;
@@ -73,9 +79,10 @@ function ledgeAttack() {
 // Hanging: after a moment, toward the stage (or up) climbs, attack climbs into an attack, shield rolls in, jump leaps
 // up off it, away (or down / crouch) lets go. Left hanging for 5 seconds, the fighter drops.
 export function ledgeTick(f) {
+  setEdges();
   FT.vel.set(0, 0, 0); ledgePos(0);
   if (f < 8) return;
-  const toward = IN.mag > 0.5 ? Math.cos(wrap(IN.ang - (FT.ledgePhi + Math.PI))) : 0;
+  const toward = S.d2 && (IN.y || 0) > 0.6 ? 1 : IN.mag > 0.5 ? Math.cos(wrap(IN.ang - (FT.ledgePhi + Math.PI))) : 0;
   const sl = slowly() ? '_slow' : '';
   if (took('jump')) {
     if (clipClimb('jump', 'ledge_jump' + sl + '_1')) return;

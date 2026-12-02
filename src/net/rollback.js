@@ -18,6 +18,7 @@ import { resimMute } from '../core/audio.js';
 import { setQuiet } from '../core/particles.js';
 import { simTick, toggleSparring } from '../fighter/fighter.js';
 import { FIGHTERS, primaryFighter, withFighter } from '../fighter/context.js';
+import { ARENA } from '../arena/map.js';
 
 // Vectors and quaternions are copied, sets duplicated; everything else (numbers, strings, the current move) by value or reference
 const cloneOf = o => { const r = {}; for (const k in o) { const v = o[k]; r[k] = v && (v.isVector3 || v.isQuaternion) ? v.clone() : v instanceof Set ? new Set(v) : v; } return r; };
@@ -50,11 +51,12 @@ function loadOne(st) {
 // Every simulated fighter, plus the dummy and the simulation RNG
 export function saveState() {
   primaryFighter();
-  return { fs: FIGHTERS.map(C => withFighter(C, saveOne)), dm: cloneOf(DM), seed: getSeed() };
+  return { fs: FIGHTERS.map(C => withFighter(C, saveOne)), dm: cloneOf(DM), seed: getSeed(), packs: ARENA.packs.map(p => p.t) };   // packs: arena health-pack timers
 }
 export function loadState(st) {
   st.fs.forEach((f, i) => withFighter(FIGHTERS[i], () => loadOne(f)));
   restore(DM, st.dm); setSeed(st.seed);
+  if (st.packs) st.packs.forEach((t, i) => { if (ARENA.packs[i]) ARENA.packs[i].t = t; });
 }
 // ---------- A saved state as plain JSON, for sending over the network (the host's corrections, net/session.js) ----------
 // Vectors, quaternions and sets are tagged; references become names: a fighter by its slot, the dummy, a move by its
@@ -87,7 +89,7 @@ function dec(v) {
 }
 export const encodeState = st => enc(st);
 export function decodeState(o) {
-  return { fs: o.fs.map((f, i) => withFighter(FIGHTERS[i], () => dec(f))), dm: dec(o.dm), seed: o.seed };
+  return { fs: o.fs.map((f, i) => withFighter(FIGHTERS[i], () => dec(f))), dm: dec(o.dm), seed: o.seed, packs: o.packs };
 }
 // A checksum of the state: equal on two machines (or two runs) means they agree.
 export function stateHash() {
@@ -97,6 +99,7 @@ export function stateHash() {
   for (const C of FIGHTERS) withFighter(C, () => {
     add(FT.pos.x); add(FT.pos.y); add(FT.pos.z); add(FT.vel.x); add(FT.vel.y); add(FT.vel.z); add(FT.yaw);
     add(FT.f); add(FT.t); add(FT.jumps); add(FT.shield); add(FT.pct); addS(FT.state); addS(FT.moveName || '');
+    if (S.arena) { add(FT.hp || 0); add(FT.kills || 0); add(FT.deaths || 0); add(FT.dying || 0); }
     for (const k of Object.keys(CUR).sort()) { addS(k); add(CUR[k]); }
     for (const k of Object.keys(BUF).sort()) { addS(k); add(BUF[k]); }
     add(S.hitstop);
@@ -104,6 +107,7 @@ export function stateHash() {
   });
   if (!NET.on) { add(DM.pos.x); add(DM.pos.y); add(DM.pos.z); add(DM.pct); add(DM.stun || 0); }   // offline only: online it sits unused
   add(getSeed());
+  if (S.arena) for (const p of ARENA.packs) add(p.t);
   return h >>> 0;
 }
 // Re-run frames from a saved state with no sounds or particles (what a rollback does)

@@ -13,7 +13,7 @@ import { ACTIVE, withFighter } from './context.js';
 import { animPose, buildClips } from './clips.js';
 // Fighter materials: the renderer outputs linear colour, so sRGB-tagged textures came out much too dark; show them
 // as authored. With no environment map, metal reflects nothing and goes black, so keep it mostly matte.
-function brighten(m) {
+export function brighten(m) {
   if (m.userData.lit) return; m.userData.lit = true;
   for (const k of ['map', 'emissiveMap']) if (m[k]) { m[k].encoding = THREE.LinearEncoding; m[k].needsUpdate = true; }
   if (m.metalness != null) m.metalness = Math.min(m.metalness, 0.2);
@@ -44,17 +44,36 @@ export function loadGlb(path, onLoad, onFail) {
   } else if (!window.PACKED_MODELS) new GLTFLoader().load(path, onLoad, undefined, onFail);
   else onFail();
 }
-export function loadFighterModel(id, path) {
+// skin: the index into CHARS[id].skins this model is for. A skin's `parts` ({ usual prop file: its replacement }) swap
+// held props and the sword for its own models, authored the same way (same bone, same scale)
+export function loadFighterModel(id, path, skin = 0) {
+  const SK = (CHARS[id].skins || [])[skin], part = m => SK && SK.parts && SK.parts[m] || m;
+  const mine = () => glbs[id] && glbs[id].path === path && glbs[id].skin === skin;
   const RG = RIGS[id] || RIGS.donny;
   if (!GLTFLoader) return;
   const glbs = GLBS, root = fRoot, owner = ACTIVE;   // the model belongs to whichever fighter asked for it
-  glbs[id] = { ready: false, rig: [], mats: [] };
+  glbs[id] = { ready: false, rig: [], mats: [], path, skin };   // path, skin: which skin's model (registry.js swaps skins)
+  // Skins can have different meshes (a hat, a coat), so every skin is sized and grounded like the character's usual
+  // model (CHARS[id].box: its mesh's lowest and highest point): same scale, same bones, same hitboxes. A skin loaded
+  // before the usual model has ever been measured measures it first.
+  const base = CHARS[id].skins && CHARS[id].skins[0] && CHARS[id].skins[0].model;
+  if (base && path !== base && !CHARS[id].box) {
+    const again = () => { if (mine() && !glbs[id].ready) withFighter(owner, () => { delete GLBS[id]; loadFighterModel(id, path, skin); }); };
+    loadGlb(base, g => {
+      g.scene.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(g.scene);
+      CHARS[id].box = [b.min.y, b.max.y]; again();
+    }, () => { CHARS[id].box = 'own'; again(); });
+    return;
+  }
   const onModel = g => {
+    if (!mine()) return;      // another skin was picked while this one loaded
     const G = { ready: false, rig: [], mats: [], hipBone: null, hipY: 0, hipScale: 1, fist: 1, plantW: 0, handW: 0 };
     const model = g.scene, bone = n => model.getObjectByName(n);
     if (RIG_JOINTS.some(k => !bone(RG[k]))) { console.warn(path + ': unexpected rig, keeping the stand-in body'); return; }
     model.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(model), s = (CHARS[id].height || 1.72) / (box.max.y - box.min.y);
+    const box = new THREE.Box3().setFromObject(model);
+    if (!base || path === base) CHARS[id].box = [box.min.y, box.max.y];          // the usual model: the size every skin uses
+    const [y0, y1] = Array.isArray(CHARS[id].box) ? CHARS[id].box : [box.min.y, box.max.y], s = (CHARS[id].height || 1.72) / (y1 - y0);
     const worldQ = o => o.getWorldQuaternion(new THREE.Quaternion());
     const restDir = (b, c) => c.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize();
     // kind: how the pose angles drive this bone; hd = rotation taking the bone's rest direction to straight down
@@ -85,7 +104,7 @@ export function loadFighterModel(id, path) {
     for (const r of G.rig) r.hdi.copy(r.hd).invert();
     G.hipBone = bone(RG.hips); G.hipY = G.hipBone.position.y;
     G.bones = {}; for (const k of RIG_JOINTS) G.bones[k] = bone(RG[k]);
-    if (RG.sword && CHARS[id].swordModel && bone(RG.sword)) loadGlb(CHARS[id].swordModel, sg => {
+    if (RG.sword && CHARS[id].swordModel && bone(RG.sword)) loadGlb(part(CHARS[id].swordModel), sg => {
       const sw = sg.scene;
       sw.traverse(o => { o.userData.glb = true; if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; [].concat(o.material).forEach(brighten); } });
       sw.position.fromArray(RG.swordAt || [1.0, 0, 0]);   // the grip sits in the palm (swordAt: where on the sword bone), the blade runs out along its x
@@ -95,13 +114,13 @@ export function loadFighterModel(id, path) {
     // held props (CHARS[id].props: [{ model, bone, show(FT) }]): each model is authored in its bone's own space;
     // fighter.js shows or hides them every frame
     G.props = [];
-    for (const p of CHARS[id].props || []) if (bone(p.bone)) loadGlb(p.model, pg => {
+    for (const p of CHARS[id].props || []) if (bone(p.bone)) loadGlb(part(p.model), pg => {
       const o = pg.scene;
       o.traverse(m => { m.userData.glb = true; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; [].concat(m.material).forEach(brighten); } });
       o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show });
     }, () => console.info(p.model + ' not loaded'));
     G.hipScale = G.hipBone.getWorldPosition(new THREE.Vector3()).y / 0.62;   // Feebling's hip height is 0.62 m
-    model.scale.setScalar(s); model.position.y = -box.min.y * s;
+    model.scale.setScalar(s); model.position.y = -y0 * s;
     model.updateMatrixWorld(true);
     // ah: ankle height above the sole at rest; slope: how far the foot points down from ankle to toe
     G.legs = ['L', 'R'].map(sd => {
@@ -126,8 +145,9 @@ export function loadFighterModel(id, path) {
     addOutline(G, model, s);
     G.byIdx = []; model.traverse(o => { const mm = /^joint_(\d+)$/.exec(o.name); if (mm && o.isBone) G.byIdx[+mm[1]] = o; });   // hitboxes name bones by index
     const done = () => {
+      if (!mine()) return;
       root.add(model);
-      G.model = model; G.ready = true; glbs[id] = G;
+      G.model = model; G.ready = true; G.path = path; G.skin = skin; glbs[id] = G;
       if (owner) withFighter(owner, () => showModel(S.charId)); else showModel(S.charId);
     };
     // an animation set: the model only counts as loaded once its clips are in, since the hitboxes ride on them
@@ -167,6 +187,12 @@ function addOutline(G, model, s) {
     m.parent.add(h);
   }
   G.outline = mat;
+}
+// Drop a fighter's loaded model (switching to another skin of the same character)
+export function unloadModel(id) {
+  const G = GLBS[id]; if (!G) return;
+  if (G.model && G.model.parent) G.model.parent.remove(G.model);
+  delete GLBS[id];
 }
 // Show the active fighter's model, or Feebling's body in the fighter's colours until one loads
 export function showModel(id) {
@@ -211,6 +237,20 @@ function legIK(l, tgt) {   // ankles keep their posed rotation; only the hip and
   // hip: swing the leg so the ankle lands on the target
   l.a.getWorldPosition(_p3);
   rotateWorld(l.h, _qc.setFromUnitVectors(_p4.subVectors(_p3, h).normalize(), v.subVectors(tgt, h).normalize()));
+}
+// Arm IK (arena weapons held in both hands): shoulder and elbow turn so the wrist reaches tgt, the elbow bending
+// toward `pole` (a world direction: out and down for a natural hold). arm: one of S.GLB.arms ({ h, k, a }).
+const _ae = new THREE.Vector3(), _ad = new THREE.Vector3(), _ap = new THREE.Vector3();
+export function armIK(arm, tgt, pole) {
+  const s = arm.h.getWorldPosition(_p1), e = arm.k.getWorldPosition(_p2), w = arm.a.getWorldPosition(_p3);
+  const l1 = s.distanceTo(e), l2 = e.distanceTo(w), d = Math.min(l1 + l2 - 1e-4, Math.max(Math.abs(l1 - l2) + 1e-4, s.distanceTo(tgt)));
+  _ad.subVectors(tgt, s).normalize();
+  _ap.copy(pole).addScaledVector(_ad, -pole.dot(_ad)); if (_ap.lengthSq() < 1e-6) _ap.set(0, -1, 0); _ap.normalize();
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), hgt = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  _ae.copy(s).addScaledVector(_ad, a).addScaledVector(_ap, hgt);                  // where the elbow should be
+  rotateWorld(arm.h, _qc.setFromUnitVectors(_p4.subVectors(e, s).normalize(), _n.subVectors(_ae, s).normalize()));
+  arm.k.getWorldPosition(_p2); arm.a.getWorldPosition(_p3);
+  rotateWorld(arm.k, _qc.setFromUnitVectors(_p4.subVectors(_p3, _p2).normalize(), _n.subVectors(tgt, _p2).normalize()));
 }
 export function plantFeet() {
   if (!S.GLB.ready || !S.GLB.legs || S.GLB.clips) return;   // authored clips already place the feet

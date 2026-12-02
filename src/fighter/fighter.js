@@ -18,7 +18,9 @@ import { pollPads } from '../core/controllers.js';
 import { stateLogic } from './stateMachine.js';
 import { fighterPhysics } from './physics.js';
 import { DM, M_BAG2, dBody, dRoot, dmgEl, dummyTick, placeDummy } from './dummy.js';
-import { processHitboxes } from './hitboxes.js';
+import { HOOK_GUN, HOOK_Y, hookOut, processHitboxes } from './hitboxes.js';
+import * as THREE from 'three';
+import { jointWorld } from './rig.js';
 import { NET } from '../net/net.js';
 import { COLORS, lockTarget } from './targets.js';
 import { ACTIVE, FIGHTERS, LOCAL, addFighter, bindFighter, primaryFighter, removeOthers, withFighter } from './context.js';
@@ -29,6 +31,9 @@ import { flushHits } from './takeHit.js';
 import { animTick } from './clips.js';
 import { KB_DECAY, applyDI } from './melee.js';
 import { recoveryIntangible } from './recovery.js';
+import { arenaFall, arenaHoldGun, arenaRenderWeapon, arenaTick, botInput } from '../arena/arena.js';
+import { ARENA } from '../arena/map.js';
+import { SPAWN2, SPAWNS2, Z2, blast2Mesh } from '../world/stage2d.js';
 
 // --- Main fighter tick (60 Hz) ---
 // F: this tick's input frame. Live play reads the devices; a rollback replay passes in recorded frames.
@@ -44,7 +49,7 @@ export function simTick(frames) {
 }
 export function fighterTick(F) {
   const main = ACTIVE === LOCAL;
-  if (!F) { if (main) { pollPads(); F = captureInput(); } else F = NEUTRAL; }
+  if (!F) { if (main) { pollPads(); F = captureInput(); } else F = S.arena ? botInput() : NEUTRAL; }
   if (main) lastInput = F;
   if (FT.dead) return;                       // out of the match
   if (F.quit) { FT.stocks = 0; FT.dead = true; FT.pos.set(0, -50, 0); FT.prev.copy(FT.pos); return; }   // left the room
@@ -53,7 +58,7 @@ export function fighterTick(F) {
   applyInput(F);
   if (S.hitstop > 0) {
     S.hitstop--; DM.prev.copy(DM.pos);
-    if (S.hitstop === 0 && FT.diPend) { FT.diPend = false; if (FT.kbN > 0) { applyDI(FT.vel, FT.kbDir, IN.x, IN.z); FT.kbN = Math.floor(FT.vel.length() / KB_DECAY); } }
+    if (S.hitstop === 0 && FT.diPend) { FT.diPend = false; if (FT.kbN > 0) { applyDI(FT.vel, FT.kbDir, IN.x, IN.z, IN.y || 0); FT.kbN = Math.floor(FT.vel.length() / KB_DECAY); } }
     return;
   }
   FT.diPend = false;
@@ -69,36 +74,74 @@ export function fighterTick(F) {
   if (FT.msgT > 0) FT.msgT--;
   FT.airF++;
   if (FT.state !== 'shield') FT.shield = Math.min(60, FT.shield + 0.08);
+  // shots and hooks read the hands before this tick re-poses the model: put it back where the last tick left it, not
+  // where the renderer last drew it (an in-between spot that differs from machine to machine: a desync online)
+  fRoot.position.copy(FT.prev); fRoot.rotation.y = FT.yaw; onLedgeTop(); fRoot.updateMatrixWorld(true);
+  if (S.arena) arenaTick();
   stateLogic();
   fighterSounds();
   fighterPhysics();
+  if (S.d2) onPlane();
   for (const k in BUF) if (BUF[k] > 0) BUF[k]--;
   fRoot.position.copy(FT.pos); fRoot.rotation.y = FT.yaw; onLedgeTop();
   computePose(); applyPose(CUR); animTick();
   fRoot.updateMatrixWorld(true);
   plantFeet();
   plantHands();
+  if (S.arena) arenaHoldGun();
   grabTick();
-  if (!NET.on && main) dummyTick();
+  if (!NET.on && main && !S.arena) dummyTick();
   boltsTick(); orbsTick(); gearTick();
   processHitboxes();
-  if (outsideBlast(FT.pos)) { koBurst(FT.pos); voice('die', 0.7); if (NET.on) matchKO(); else if (!main) sparringKO(); else fighterRespawn(); }
+  if (S.arena) { if (FT.pos.y < ARENA.killY && !FT.dying) arenaFall(); }
+  else if (outsideBlast(FT.pos)) { koBurst(FT.pos); voice('die', 0.7); if (NET.on) matchKO(); else if (!main) sparringKO(); else fighterRespawn(); }
+}
+// 2D: stay on the plane and face left or right (a turnaround swings the body round over its few frames)
+function onPlane() {
+  FT.pos.z = Z2; FT.vel.z = 0;
+  if (FT.state !== 'turn' && FT.state !== 'victory') FT.yaw = Math.sin(FT.yaw) < 0 ? -Math.PI / 2 : Math.PI / 2;
 }
 // Draw the bound fighter between its last two ticks
 // Hanging on its own clip, the model is drawn from the ledge top: the clip hangs below its origin (recovery.js)
 function onLedgeTop() { if (FT.state === 'ledge' && S.GLB.clips && S.GLB.clips.ledge_hang) fRoot.position.y = 0; }
+// A tether grab's claw and chain (Boy From Pluto's hookshot): from the right hand straight out ahead, at the claw's
+// grab height; it's drawn in the fighter's own space (+z ahead). While a caught target is reeled in, it's on them.
+const ZAX = new THREE.Vector3(0, 0, 1), hookA = new THREE.Vector3(), hookB = new THREE.Vector3();
+function renderHook() {
+  const m = FT.move, act = FT.state === 'attack' || FT.state === 'aerial';
+  const d = act && m && m.hook ? hookOut(m, FT.f) : FT.state === 'hold' && FT.reel > 0 ? FT.reel + 0.75 - HOOK_GUN : 0;
+  let c = fRoot.userData.hook;
+  if (!(d > 0) || !S.GLB.ready) { if (c) c.visible = false; return; }
+  if (!c) {
+    c = new THREE.Group();
+    const chainGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 4); chainGeo.rotateX(Math.PI / 2); chainGeo.translate(0, 0, 0.5);
+    const clawGeo = new THREE.ConeGeometry(0.07, 0.16, 6); clawGeo.rotateX(Math.PI / 2);
+    c.add(new THREE.Mesh(chainGeo, new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })), new THREE.Mesh(clawGeo, new THREE.MeshLambertMaterial({ color: 0x19337f })));
+    c.children.forEach(o => { o.castShadow = true; });
+    fRoot.add(c); fRoot.userData.hook = c;
+  }
+  c.visible = true;
+  fRoot.updateMatrixWorld(); jointWorld('fistR', hookA); fRoot.worldToLocal(hookA);
+  hookB.set(hookA.x * 0.5, HOOK_Y, HOOK_GUN + d);
+  const [chain, claw] = c.children;
+  chain.position.copy(hookA); hookB.sub(hookA); const len = hookB.length();
+  chain.quaternion.setFromUnitVectors(ZAX, hookB.normalize()); chain.scale.set(1, 1, len);
+  claw.position.copy(hookA).addScaledVector(hookB, len); claw.quaternion.copy(chain.quaternion);
+}
 function renderOne(alpha, dt) {
   if (NET.on) fRoot.visible = !FT.dead;
   fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw; onLedgeTop();
+  { const r = FT.state === 'wallrun' ? FT.wrRoll || 0 : 0; fRoot.rotation.z += (r - fRoot.rotation.z) * 0.25; }   // wall-running: tipped toward the wall
   const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
   if (S.GLB.outline) S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff');   // the see-through outline in the player's colour
   if (S.GLB.props) for (const p of S.GLB.props) p.o.visible = p.show(FT);   // held props (sword, shield, bow...)
-  shieldMesh.visible = FT.state === 'shield';
-  fieldMesh.visible = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && FT.move.tick === fieldMesh.userData.tick && FT.f < 20;
+  shieldMesh.visible = FT.state === 'shield' || !!FT.blocking;
+  fieldMesh.visible = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && FT.move.tick === fieldMesh.userData.tick && FT.f < 20 && /^dspecial(Air)?$/.test(FT.moveName);   // one pulse as it comes up (not again each loop)
   if (fieldMesh.visible) fieldMesh.rotation.y += dt * 6;
-  renderBolts(alpha); renderOrbs(alpha); renderGear(alpha);
+  renderBolts(alpha); renderOrbs(alpha); renderGear(alpha); renderHook();
+  if (S.arena) arenaRenderWeapon();
   if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / 60);
   FT.blinkT -= dt;
   const blink = FT.blinkT < 0.12 && FT.blinkT > 0 ? 0.15 : 1;
@@ -111,7 +154,11 @@ function renderOne(alpha, dt) {
     v1.copy(fRoot.position).y += (CHARS[S.charId].height || 1.72) + 0.35; v1.project(camera);
     tag.hidden = v1.z > 1 || !fRoot.visible;
     tag.style.transform = `translate(${(v1.x * 0.5 + 0.5) * innerWidth}px, ${(-v1.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
-    tag.textContent = `${ACTIVE.label} ${Math.round(FT.pct)}%`;
+    if (S.arena) {   // a green-to-red health bar over the name
+      if (!tag.hpBar) { tag.textContent = ''; tag.hpName = document.createElement('span'); tag.hpBar = document.createElement('i'); const b = document.createElement('b'); b.className = 'hpb'; b.append(tag.hpBar); tag.append(tag.hpName, b); }
+      const fr = Math.max(0, Math.min(1, (FT.hp || 0) / (FT.hpMax || 1)));
+      tag.hpName.textContent = ACTIVE.label; tag.hpBar.style.width = (fr * 100).toFixed(1) + '%'; tag.hpBar.style.background = `hsl(${Math.round(fr * 120)}, 85%, 48%)`;
+    } else { if (tag.hpBar) tag.hpBar = null; tag.textContent = `${ACTIVE.label} ${Math.round(FT.pct)}%`; }
   }
 }
 export function fighterRender(alpha, dt) {
@@ -121,11 +168,11 @@ export function fighterRender(alpha, dt) {
   if (DM.bury > 0) dRoot.position.y -= 0.6;
   if (S.hitstop > 0) { dRoot.position.x += (Math.random() - 0.5) * 0.1; dRoot.position.z += (Math.random() - 0.5) * 0.1; }
   M_BAG2.emissive.setHex(DM.flash > 0 ? 0x993322 : 0);
-  blastMesh.visible = S.showHB;
+  blastMesh.visible = S.showHB && !S.d2; blast2Mesh.visible = S.showHB && S.d2;
   updateRings(dt);
   // damage % floats above the dummy
   v1.copy(dRoot.position).y += 2.1; v1.project(camera);
-  dmgEl.hidden = v1.z > 1 || NET.on;
+  dmgEl.hidden = v1.z > 1 || NET.on || S.arena;
   if (!dmgEl.hidden) {
     dmgEl.style.transform = `translate(${(v1.x * 0.5 + 0.5) * innerWidth}px, ${(-v1.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
     dmgEl.textContent = DM.pct.toFixed(0) + '%';
@@ -148,7 +195,7 @@ export function fighterSpawnAt(x, y, z, yaw = S.camYaw + Math.PI) {
   FT.yaw = yaw;       // default: face away from the camera
   Object.assign(CUR, STAND);
 }
-export function fighterRespawn() { fighterSpawnAt(SPAWN.x, SPAWN.y, SPAWN.z); placeDummy(); FT.combo = 0; S.hitstop = 0; sfxRespawn(); }
+export function fighterRespawn() { if (S.d2) fighterSpawnAt(SPAWN2.x, 0, Z2, Math.PI / 2); else fighterSpawnAt(SPAWN.x, SPAWN.y, SPAWN.z); placeDummy(); FT.combo = 0; S.hitstop = 0; sfxRespawn(); }
 
 // ---------- Sparring partner (training, B): a second simulated fighter that stands still and takes real hits ----------
 // It runs through exactly the same code as your fighter (its own context), which is what online rollback will use.
@@ -163,7 +210,8 @@ export function toggleSparring() {
   say('Sparring: ' + CHARS[id].name);
 }
 function sparringKO() {
-  fighterSpawnAt(0, 0, -4, 0); FT.pct = 0; FT.inv = 60;
+  if (S.d2) fighterSpawnAt(3, 0, Z2, -Math.PI / 2); else fighterSpawnAt(0, 0, -4, 0);
+  FT.pct = 0; FT.inv = 60;
   withFighter(LOCAL, () => { FT.kos++; say('K.O.!'); });
 }
 // A name tag over a fighter that isn't yours ('CPU', or 'P2' online)
@@ -180,6 +228,6 @@ function matchKO() {
     if (ACTIVE === LOCAL) say('Out of stocks');
     return;
   }
-  const [x, z] = SPAWNS[ACTIVE.slot] || SPAWNS[0];
-  fighterSpawnAt(x * 0.5, 0, z * 0.5, Math.atan2(-x, -z)); FT.inv = 120; sfxRespawn();
+  if (S.d2) { const x = SPAWNS2[ACTIVE.slot] || 0; fighterSpawnAt(x * 0.5, 0, Z2, x < 0 ? Math.PI / 2 : -Math.PI / 2); }
+  else { const [x, z] = SPAWNS[ACTIVE.slot] || SPAWNS[0]; fighterSpawnAt(x * 0.5, 0, z * 0.5, Math.atan2(-x, -z)); } FT.inv = 120; sfxRespawn();
 }

@@ -10,6 +10,8 @@
 import * as THREE from 'three';
 import { S } from '../state.js';
 import { CUR, FT, fwdX, fwdZ, hsp } from './state.js';
+import { wrap } from '../core/util.js';
+import { IN } from '../core/input.js';
 
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _h = [0, 0, 0], _h2 = [0, 0, 0];
 
@@ -17,7 +19,7 @@ const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _qy = new TH
 export function buildClips(G, clips, model, rootV = {}) {
   const an = [], idx = new Map(), out = {};
   const slot = b => {
-    if (!idx.has(b)) { idx.set(b, an.length); an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3()] }); }
+    if (!idx.has(b)) { idx.set(b, an.length); an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
     return idx.get(b);
   };
   for (const c of clips) {
@@ -82,6 +84,89 @@ export function animPose() {
     if (w < 1) { a.b.quaternion.copy(a.q[1]).slerp(a.q[0], w); a.b.position.copy(a.p[1]).lerp(a.p[0], w); }
     else { a.b.quaternion.copy(a.q[0]); a.b.position.copy(a.p[0]); }
   }
+  if (S.arena && FT.legW > 0.01 && FT.legC && G.clips[FT.legC]) legPose(G);
+}
+// ---------- Arena mode: the legs and the upper body play different clips ----------
+// The legs (both leg chains, and the bones between them and the hips) take a locomotion clip turned toward where the
+// fighter is moving (slot 2); the hips blend to it, and the hips' other children (the spine) are turned back so the
+// upper body keeps its own clip's world pose, facing the crosshair. So a jab, a guard or a bow draw plays on top while
+// the legs run, strafe or backpedal.
+// The hips only go part of the way to the legs' clip (HIP_W), and the turn left over between the hips and the upper
+// body is shared out along the spine (every bone from the hips to the torso takes its share), so the waist never
+// takes it all in one joint and pinches. With a weapon out, the same spine bones also lean the upper body to the aim.
+const HIP_W = 0.55;
+const _qa = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion(), _ax = new THREE.Vector3();
+const _A = [], _B = [], _C = [];
+for (let i = 0; i < 6; i++) { _A.push(new THREE.Quaternion()); _B.push(new THREE.Quaternion()); _C.push(new THREE.Quaternion()); }
+function legSet(G) {
+  if (G.legSet) return G.legSet;
+  const hip = G.hipBone, legs = new Set(), path = [];
+  for (const k of ['hipL', 'hipR']) { const b = G.bones && G.bones[k]; if (!b) continue; b.traverse(o => legs.add(o)); for (let p = b.parent; p && p !== hip; p = p.parent) legs.add(p); }
+  for (let b = G.bones && G.bones.torso; b && b !== hip; b = b.parent) path.unshift(b);   // the spine, hips to torso
+  if (path.length > 6 || path[0] && path[0].parent !== hip) path.length = 0;
+  const legI = [], rootI = [], upI = []; let hipI = -1;
+  G.an.forEach((a, i) => {
+    if (a.b === hip) hipI = i;
+    else if (legs.has(a.b)) { legI.push(i); if (a.b.parent === hip) rootI.push(i); }
+    else if (a.b.parent === hip && a.b !== path[0]) upI.push(i);
+  });
+  return (G.legSet = { legI, rootI, upI, hipI, path });
+}
+function legPose(G) {
+  const LS = legSet(G); if (LS.hipI < 0) return;
+  const w = Math.min(1, FT.legW), h = G.an[LS.hipI], P = LS.path, n = P.length;
+  poseSlot(G, G.clips[FT.legC], FT.legT, 2, FT.legY || 0);
+  _qa.copy(h.b.quaternion);                                     // the upper body's hips
+  _qh.copy(h.q[2]);                                             // the legs' hips
+  h.b.quaternion.slerp(_qh, w * HIP_W); h.b.position.lerp(h.p[2], w);
+  // legs: exactly the legs' clip (their roots re-parented from the legs' hips to the blended hips)
+  _qp.copy(h.b.quaternion).invert().multiply(_qh);
+  for (const i of LS.legI) { const a = G.an[i]; if (a.b.parent === h.b) continue; a.b.quaternion.slerp(a.q[2], w); a.b.position.lerp(a.p[2], w); }
+  for (const i of LS.rootI) { const a = G.an[i]; a.b.quaternion.slerp(_qr.copy(_qp).multiply(a.q[2]), w); a.b.position.lerp(a.p[2], w); }
+  // other children of the hips (tail, cape roots): keep their world turn
+  _qr.copy(h.b.quaternion).invert().multiply(_qa);
+  for (const i of LS.upI) G.an[i].b.quaternion.premultiply(_qr);
+  if (!n) return;
+  // the spine: A = its pose on the upper body's hips, B = on the blended hips; bone k ends (k+1)/n of the way to A
+  let aim = 0;
+  if (S.arena && FT.wpn === 1 && FT.upC && G.model) {           // aiming: lean the upper body by the crosshair's pitch
+    aim = Math.max(-1, Math.min(1, IN.ap || 0)) * 0.85;
+    _ax.set(-Math.cos(FT.yaw), 0, Math.sin(FT.yaw));            // the fighter's right, in world space
+    h.b.parent.updateWorldMatrix(true, false); h.b.parent.getWorldQuaternion(_qp).invert(); _ax.applyQuaternion(_qp).normalize();
+  }
+  for (let k = 0; k < n; k++) {
+    const q = P[k].quaternion;
+    _A[k].copy(k ? _A[k - 1] : _qa).multiply(q); _B[k].copy(k ? _B[k - 1] : h.b.quaternion).multiply(q);
+  }
+  for (let k = 0; k < n; k++) {
+    _C[k].copy(_B[k]).slerp(_A[k], (k + 1) / n);
+    if (aim) _C[k].premultiply(_qr.setFromAxisAngle(_ax, aim * (k + 1) / n));
+    P[k].quaternion.copy(k ? _C[k - 1] : h.b.quaternion).invert().multiply(_C[k]);
+  }
+}
+// Which clips: the upper body's (sel, or the arena overlay FT.upC) and the legs' (FT.legC / legT, turned by FT.legY)
+function locoClip() {
+  if (!FT.grounded) return airClip();
+  const s = hsp();
+  if (s < 0.01) return { c: 'idle', t: loopT('idle', FT.t) };
+  const w = s / S.FA.walkMax, c = w > 1.05 ? 'run' : w < 0.45 ? 'walk_slow' : w < 0.8 ? 'walk_middle' : 'walk_fast';
+  return { c, t: (FT.phase / (4 * Math.PI) % 1 + 1) % 1 * L(c) };
+}
+const LOCO_ST = { idle: 1, walk: 1, run: 1, air: 1 };
+function arenaSel(sel) {
+  const st = FT.state, loco = !!LOCO_ST[st], moving = FT.grounded && hsp() > 0.02;
+  let legs = null;
+  if (loco && FT.upC && has(FT.upC)) { legs = locoClip(); sel = { c: FT.upC, t: Math.max(0, Math.min(L(FT.upC) - 1, FT.upT)), blend: 3 }; }
+  else if (st === 'attack' && moving && /^(jab|ftilt|utilt|rapid)/.test(FT.moveName || '')) legs = locoClip();
+  else if (loco && FT.grounded) legs = sel;
+  if (legs && !has(legs.c)) legs = null;
+  FT.legW = (FT.legW || 0) + ((legs ? 1 : 0) - (FT.legW || 0)) * 0.3;
+  let d = 0;
+  FT.legBack = false;
+  if (moving && legs) { d = wrap(Math.atan2(FT.vel.x, FT.vel.z) - FT.yaw); if (Math.abs(d) > 1.75) { FT.legBack = true; d = wrap(d + Math.PI); } d = Math.max(-1.0, Math.min(1.0, d)); }
+  FT.legY = (FT.legY || 0) + (d - (FT.legY || 0)) * 0.3;
+  if (legs) { FT.legC = legs.c; FT.legT = FT.legBack && /^(run|walk)/.test(legs.c) ? L(legs.c) - 1 - legs.t : legs.t; }
+  return sel;
 }
 // Movement a move's clip hands over this frame (world metres). Returns bit 1 when it set the ground speed, bit 2 the vertical.
 export function rootMotion(m, f) {
@@ -95,7 +180,7 @@ export function rootMotion(m, f) {
     dx = x * c + z * n; dz = -x * n + z * c; dy = (_h2[1] - _h[1]) * s;
   }
   let r = 0;
-  if (C.rh) { FT.vel.x = dx; FT.vel.z = dz; r |= 1; }
+  if (C.rh) { const k = S.arena && m.arenaK || 1; FT.vel.x = dx * k; FT.vel.z = dz * k; r |= 1; }   // arenaK: travels further in arena mode
   if (C.rv === 'apply') { FT.vel.y = dy; r |= 2; }
   return r;
 }
@@ -103,6 +188,19 @@ export function rootMotion(m, f) {
 // ---------- Which clip plays ----------
 // A clip's floor travel from frame f - 1 to f, turned to the facing (metres), for states that follow their clip
 // (ledge climbs, get-up and tech rolls). Only clips whose travel is taken out of the hips (rh) move the fighter.
+// A one-frame clip from a pose ({ boneName: { q: [x, y, z, w], p: [x, y, z] } }, bone-local, as in the .glb), for the
+// clip player: e.g. an authored weapon hold played on the upper body in arena mode
+export function makePoseClip(G, name, bones) {
+  const tr = [];
+  for (const [bn, v] of Object.entries(bones)) {
+    const b = G.model.getObjectByName(bn); if (!b) continue;
+    let i = G.an.findIndex(a => a.b === b);
+    if (i < 0) { i = G.an.length; G.an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
+    tr.push({ i, q: true, t: [0], v: v.q, k: 0 });
+    if (b !== G.hipBone) tr.push({ i, q: false, t: [0], v: v.p, k: 0 });   // (the hips keep the base clip's height)
+  }
+  return { name, len: 1, tr, hip: null, h0: [0, 0, 0], rh: false, rv: null };
+}
 export function clipStep(n, f, out = [0, 0]) {
   const G = S.GLB, C = G.clips && G.clips[n]; out[0] = out[1] = 0;
   if (!C || !C.rh || f < 1) return out;
@@ -133,7 +231,7 @@ function fallClip(base) {
 function airClip() {
   if (FT.airAnim === 'tumble') return { c: 'tumble_fall', t: loopT('tumble_fall', FT.t), blend: 6 };
   if (FT.airAnim === 'escape' && FT.airF < L('grabbed_escape_jump')) return { c: 'grabbed_escape_jump', t: FT.airF };
-  const once = { ledgejump: 'ledge_jump_2', ledgejumpslow: 'ledge_jump_slow_2', techwall: 'tech_wall', techceil: 'tech_ceiling' }[FT.airAnim];   // recovery.js
+  const once = { ledgejump: 'ledge_jump_2', ledgejumpslow: 'ledge_jump_slow_2', techwall: 'tech_wall', techceil: 'tech_ceiling', walljump: 'tech_walljump' }[FT.airAnim];   // recovery.js; walljump: arena mode
   if (once && has(once) && FT.airF < L(once)) return { c: once, t: FT.airF, blend: 2 };
   const dj = FT.airAnim === 'djump';
   if (FT.airF <= 1) FT.jb = drift() < -0.03;            // jumped backwards
@@ -179,6 +277,11 @@ function pickClip() {
     case 'crouch': return intoLoop('crouch_start', 'crouch');
     case 'jumpsquat': return { c: 'jumpsquat', t: f, blend: 2 };
     case 'air': return airClip();
+    case 'ride': {   // in a vehicle (arena): idle, or an armed passenger's weapon pose; world.js ridePose seats the body
+      if (FT.upC && has(FT.upC)) return { c: FT.upC, t: Math.max(0, Math.min(L(FT.upC) - 1, FT.upT)), blend: 3 };
+      const c = FT.rideClip && has(FT.rideClip) ? FT.rideClip : 'idle'; return { c, t: loopT(c, FT.t), blend: 4 };
+    }
+    case 'wallrun': case 'wallclimb': return { c: 'run', t: (FT.t * (FT.state === 'wallclimb' ? 0.8 : 1.3)) % L('run'), blend: 4 };
     case 'attack': case 'aerial': return moveClip();
     case 'land': {
       const c = FT.landClip && has(FT.landClip) ? FT.landClip : 'land';
@@ -228,6 +331,7 @@ function pickClip() {
 export function animTick() {
   const G = S.GLB; if (!G.ready || !G.clips) return;
   let sel = pickClip();
+  if (S.arena) sel = arenaSel(sel);
   if (!has(sel.c)) sel = { c: 'idle', t: loopT('idle', FT.t) };
   if (sel.c !== FT.ac) {
     if (FT.ac && has(FT.ac)) { FT.ap = FT.ac; FT.apt = FT.at; FT.apY = FT.aF ? FT.aY : FT.yaw + (FT.aS ? CUR.spin : 0); FT.abN = FT.ab = sel.blend ?? 4; }

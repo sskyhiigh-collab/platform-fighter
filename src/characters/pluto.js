@@ -30,7 +30,7 @@ const doing = re => (FT.state === 'attack' || FT.state === 'aerial') && FT.move 
 // RANG_AT: the frame the boomerang leaves his right hand (the clips' throwing swing). The frame data says 5, which is
 // before the wind-up, so it's set here; until then the boomerang shows in his hand
 const RANG_AT = 24;
-const bowOut = () => doing(/^nspecial/), hooking = () => doing(/^(dash)?grab$/), bombInHand = () => FT.bomb > 0,
+const bowOut = () => doing(/^nspecial/) || FT.wpn === 1 && FT.state !== 'attack' && FT.state !== 'aerial',   /* arena: the bow as his weapon */ hooking = () => doing(/^(dash)?grab$/), bombInHand = () => FT.bomb > 0,
   rangInHand = () => doing(/^sspecial(N|Alt|AirN|AirAlt)$/) && FT.f < RANG_AT;
 export const PLUTO_PROPS = [
   { model: 'models/pluto-sword.glb', bone: 'joint_13', show: () => !bowOut() },
@@ -121,7 +121,7 @@ M.itemThrowAir.tick = () => bowDrift();
 // Air spin: rises from frame 5, steerable; mild height (it's a horizontal recovery more than a vertical one)
 M.uspecialAir.tick = f => {
   if (f < 5) { FT.vel.multiplyScalar(0.8); return true; }
-  if (f === 5) { FT.vel.y = 0.22; sfxHop(0.6); return true; }   // rises about 2 m
+  if (f === 5) { FT.vel.y = S.arena ? 0.33 : 0.22; sfxHop(0.6); return true; }   // rises about 2 m (arena: about 4.5 m)
   FT.vel.y = Math.max(-S.FA.terminal, FT.vel.y - 0.012);
   FT.vel.x += IN.x * 0.006; FT.vel.z += IN.z * 0.006;
   const h = hsp(), cap = 0.1; if (h > cap) { FT.vel.x *= cap / h; FT.vel.z *= cap / h; }
@@ -131,7 +131,9 @@ M.uspecialAir.tick = f => {
 M.uspecial.tick = () => { if (FT.grounded) friction(0.02); return FT.grounded; };
 // Throws: launched with the frame data's throw values, released on the frame each throw's hit window starts
 Object.assign(PLUTO_MOVES, grabSet({
-  grab: fromFD('grab'), dashgrab: fromFD('dashgrab', { fric: 0.45 }),
+  // the hookshot: its claw flies out on a chain (m.hook, hitboxes.js), from the data's first grab frame, about 2.2 m
+  grab: fromFD('grab', { hook: { from: 10, out: 17, hold: 20, back: 44, max: 2.2 } }),
+  dashgrab: fromFD('dashgrab', { fric: 0.45, hook: { from: 11, out: 17, hold: 20, back: 46, max: 2.2 } }),
   pummel: pummelFD(FD),
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),

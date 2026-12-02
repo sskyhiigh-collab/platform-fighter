@@ -18,6 +18,35 @@
 </div>
 
 <div class="keys" id="keysFighter"><kbd>WASD</kbd>move &nbsp; <kbd>X</kbd>walk &nbsp; <kbd>Space</kbd>jump &nbsp; <kbd>Left click</kbd>attack &nbsp; <kbd>Right click</kbd>special &nbsp; <kbd>Q</kbd>smash (hold to charge); in the air: forward air &nbsp; <kbd>E</kbd>hold: up version &nbsp; <kbd>C</kbd>crouch (on a platform: drop through) / fast fall / hold: down version &nbsp; <kbd>Shift</kbd>shield; + move: roll, + C: spot dodge; in the air: air dodge / L-cancel; jump then Shift + move: wavedash &nbsp; <kbd>F</kbd>grab, then click pummel / W, S up, down throw / Q forward throw; in the air: back air &nbsp; <kbd>R</kbd> or <kbd>Middle click</kbd>lock on / next target &nbsp; <kbd>T</kbd>lock-on off &nbsp; <kbd>Mouse</kbd>camera (Esc frees the mouse) &nbsp; <kbd>V</kbd>switch fighter &nbsp; <kbd>B</kbd>sparring partner &nbsp; <kbd>H</kbd>hitboxes and blastzone &nbsp; <kbd>Enter</kbd>reset</div>
+<div class="keys" id="keys2D" hidden><kbd>A</kbd><kbd>D</kbd>move &nbsp; <kbd>W</kbd><kbd>S</kbd>up / down (tilts, specials; S: crouch, fast fall, drop through) &nbsp; <kbd>X</kbd>walk &nbsp; <kbd>Space</kbd>jump &nbsp; <kbd>J</kbd> or <kbd>Left click</kbd>attack &nbsp; <kbd>K</kbd> or <kbd>Right click</kbd>special &nbsp; <kbd>Q</kbd>smash, aimed with WASD (hold to charge) &nbsp; <kbd>Shift</kbd> or <kbd>L</kbd>shield; + A / D: roll, + S: spot dodge; in the air: air dodge / L-cancel; in the jump squat: wavedash &nbsp; <kbd>F</kbd>grab, then attack: pummel, WASD: throw &nbsp; <kbd>V</kbd>switch fighter &nbsp; <kbd>B</kbd>sparring partner &nbsp; <kbd>H</kbd>hitboxes and blastzone &nbsp; <kbd>Enter</kbd>reset &nbsp; Pad: Smash layout (A, B, X / Y jump or flick up, L / R shield, Z grab, C-stick smashes and aerials)</div>
+<div class="keys" id="keysArena" hidden><kbd>WASD</kbd>move &nbsp; <kbd>Mouse</kbd>aim &nbsp; <kbd>Space</kbd>jump (tap: short hop; hold: bunny-hop; at a wall: wall jump; Shift in the jump squat: wavedash) &nbsp; <kbd>Left click</kbd>attack / fire &nbsp; <kbd>Right click</kbd>block &nbsp; <kbd>Shift</kbd>dodge (into a wall while launched: tech) &nbsp; <kbd>C</kbd>fast fall / hitfall &nbsp; <kbd>Q</kbd>smash (look up / down to aim) &nbsp; <kbd>F</kbd>grab, then <kbd>Q</kbd> throw &nbsp; <kbd>E</kbd><kbd>R</kbd><kbd>X</kbd><kbd>V</kbd>abilities &nbsp; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>melee / weapon / pickup &nbsp; <kbd>G</kbd>vehicle in / out (Red Mesa; drive toward where you look, <kbd>Space</kbd> brakes) &nbsp; <kbd>Space</kbd> at a wall in the air: wall-run along it / climb into it, again to kick off &nbsp; <kbd>T</kbd>reload &nbsp; <kbd>Tab</kbd>fighter &nbsp; <kbd>B</kbd>bots &nbsp; <kbd>Enter</kbd>respawn</div>
+<div id="arenaHud" class="ahud" hidden>
+  <div id="xhair" class="xhair" aria-hidden="true"></div>
+  <div id="ammoX" class="ammox" hidden></div>
+  <div id="meleeX" class="meleex" hidden><i></i></div>
+  <div id="runeTag" class="runetag" hidden></div>
+  <div id="usePrompt" class="useprompt" hidden></div>
+  <div class="ascore" id="ascore"></div>
+  <ol class="feed" id="feed" aria-live="polite"></ol>
+  <div class="adock">
+    <ol class="abil" id="abil">
+      <li data-ab="ab1"><kbd>E</kbd><span>Special</span></li>
+      <li data-ab="ab2"><kbd>R</kbd><span>Side</span></li>
+      <li data-ab="ab3"><kbd>X</kbd><span>Up</span></li>
+      <li data-ab="ab4"><kbd>V</kbd><span>Down</span></li>
+    </ol>
+    <div class="ahp"><div class="bar"><i id="hpFill"></i><b id="hpNum">0</b></div></div>
+    <div class="arow"><span class="wpn" id="wpnName">Melee</span><div class="aguard"><div class="bar"><i id="guardFill"></i></div></div><span id="dodgeTxt"></span></div>
+  </div>
+  <p class="khint">K controls &middot; Esc menu</p>
+</div>
+<div id="gameMenu" class="gmenu" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="gmTitle">
+    <h1 id="gmTitle">Menu</h1>
+    <p id="gmInfo"></p>
+    <div class="btns"><button id="gmResume" type="button">Resume</button><button id="gmEnd" type="button">End match</button><button id="gmLeave" type="button">Leave</button></div>
+  </div>
+</div>
 <div id="dmg" class="dmg" hidden>0%</div>
 <div id="lockMark" class="lockmark" hidden aria-hidden="true"></div>
 
@@ -37,17 +66,19 @@
     <p>Pick a fighter: <b>Donny Domingo</b>, a fast, heavy hitter with a flying knee and a charged power punch, <b>Spark</b>, a light, lightning-quick fighter with energy shots and a jump-cancellable Static Field, <b>The Baron</b>, a stern commander whose sword hits hardest at the tip, <b>Great Ape Ganno</b>, a huge sun-powered ape who can carry you off, <b>Dave</b>, a floaty, slippery jumper with a slow green fireball, or <b>Boy From Pluto</b>, a blue alien swordsman with a bow, a boomerang and bombs. Press <b>V</b> to swap fighters. Controllers work too: plug one in and press a button.</p>
     <div id="menu">
       <p id="padInfo">No controller detected.</p>
-      <div class="btns"><button id="startF" type="button">Training</button><button id="createBtn" type="button">Create room</button></div>
+      <div class="btns"><button id="startF" type="button">Training</button><button id="createBtn" type="button">Create room</button><button id="startD" type="button" class="wide">2D (side view)</button><button id="startA" type="button" class="wide">Arena: Foundry</button><button id="startM" type="button" class="wide">Arena: Red Mesa (vehicles, power-ups)</button></div>
       <div class="join"><input id="joinCode" type="text" placeholder="Room code" maxlength="5" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="joinBtn" type="button">Join room</button></div>
       <p id="netMsg" class="netmsg" role="status"></p>
     </div>
     <div id="lobby" hidden>
       <p>Room code <b id="roomCode" class="code"></b>. Share it with up to 3 friends. Pick your fighter below.</p>
       <ol id="slots" class="slots"></ol>
+      <div class="pick modes" id="modePick" role="group" aria-label="Mode (the host picks)"><button type="button" data-mode="platform" aria-pressed="true">Platform: 3 stocks</button><button type="button" data-mode="2d" aria-pressed="false">2D: 3 stocks</button><button type="button" data-mode="arena" aria-pressed="false">Arena: first to 10</button></div>
       <div class="btns"><button id="readyBtn" type="button">Ready</button><button id="leaveBtn" type="button">Leave</button></div>
       <p id="lobbyMsg" class="netmsg" role="status"></p>
     </div>
     <div class="pick" role="group" aria-label="Fighter"><button type="button" data-char="donny" aria-pressed="true">Donny Domingo</button><button type="button" data-char="spark" aria-pressed="false">Spark</button><button type="button" data-char="baron" aria-pressed="false">The Baron</button><button type="button" data-char="ganno" aria-pressed="false">Ganno</button><button type="button" data-char="dave" aria-pressed="false">Dave</button><button type="button" data-char="pluto" aria-pressed="false">Boy From Pluto</button></div>
+    <div class="pick skins" id="skinPick" role="group" aria-label="Skin" hidden></div>
   </div>
 </div>
 
