@@ -11,7 +11,9 @@ import { voice } from './sounds.js';
 import { isIntangible } from './fighter.js';
 import { ACTIVE, FIGHTERS, LOCAL, withFighter } from './context.js';
 import { CHARS } from './registry.js';
-import { CC_MUL, BOUNCE_VY, THROW_HITSTUN_MUL, oldHitstun, KB_DECAY, TUMBLE_KB, flinchHeight, flinchLevel, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback, meleeShieldstun, meleeWeight } from './melee.js';
+import { arenaBlock, arenaDamage, arenaKnock, arenaPct, arenaReflect } from '../arena/arena.js';
+import { worldHitMod } from '../arena/world.js';
+import { CC_MUL, BOUNCE_VY, throwStunMul, oldHitstun, KB_DECAY, TUMBLE_KB, flinchHeight, flinchLevel, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback, meleeShieldstun, meleeWeight } from './melee.js';
 
 // Hits on fighters wait until every fighter has had its tick (simTick calls flushHits), so two attacks that connect on
 // the same frame both land (a trade) whichever fighter happens to tick first.
@@ -60,11 +62,16 @@ function escapeHolder() {
 // Returns what happened: 'miss' | 'counter' | 'shield' | 'damage' | 'hit'
 export function applyHit(m) {
   if (FT.dead || FT.inv > 0 || isIntangible()) return 'miss';
+  if (S.arena) { const b = arenaBlock(m); if (b) return b; const w = worldHitMod(m); if (w) return w; }   // arena: blocking from the front; runes, the Ham (world.js)
   v1.copy(FT.pos).y += 0.9;
   const mv = FT.move, countering = (FT.state === 'attack' || FT.state === 'aerial') && mv && mv.counter && FT.f >= mv.counter[0] && FT.f <= mv.counter[1];
+  // arena: a reflector (Spark's Static Field, while held) sends any projectile or bullet back as an energy shot;
+  // melee still gets through it
+  if (S.arena && countering && mv.reflect && (m.proj || m.ns && m.from != null)) { arenaReflect(m); mv.onCounter(); return 'counter'; }
   if (m.ns) {    // stray shots and pummels: damage only (a counter just absorbs a shot)
     if (countering) { if (mv.reflect) mv.onCounter(); return 'counter'; }   // a reflector catches the shot
-    FT.pct += m.dmg; sfxHit(0.1); return 'damage';
+    if (S.arena) arenaDamage(m.dmg, m.from); else FT.pct += m.dmg;
+    sfxHit(0.1); return 'damage';
   }
   const mel = m.mel;
   if (FT.state === 'shield') {
@@ -82,12 +89,13 @@ export function applyHit(m) {
   if (GRIP.P) grabRelease();
   if (ACTIVE === LOCAL) DM.held = false;
   const wasGrounded = FT.grounded, wasDown = FT.state === 'down' || FT.state === 'downHit'; FT.ledgeFresh = true;
+  if (S.arena) FT.pct = arenaPct();   // arena: knockback and hitstun grow as health drops
   FT.pct += m.dmg;
   let flinch;                       // knockback on a 0-1 scale of how hard it was, for the reaction
   FT.kbN = 0;
   if (mel) {
     const cc = !m.thr && FT.state === 'crouch' && FT.grounded;   // crouch cancel
-    const kb = meleeKnockback(mel, m.dmg, FT.pct - m.dmg, meleeWeight(S.FA)) * (cc ? CC_MUL : 1), a = meleeAngle(m.a, kb, FT.grounded) * Math.PI / 180, sp = launchSpeed(kb);
+    const kb = meleeKnockback(mel, m.dmg, FT.pct - m.dmg, meleeWeight(S.FA)) * (cc ? CC_MUL : 1), a = meleeAngle(m.a, kb, FT.grounded) * Math.PI / 180, sp = launchSpeed(kb) * (m.kbMul || 1);
     if (!FT.kbDir) FT.kbDir = v1.clone();
     FT.kbDir.set(m.hx * Math.cos(a), Math.sin(a), m.hz * Math.cos(a));
     FT.vel.copy(FT.kbDir).multiplyScalar(sp); FT.kbN = Math.floor(sp / KB_DECAY);
@@ -96,14 +104,14 @@ export function applyHit(m) {
     flinch = flinchLevel(kb);
     S.hitstop = meleeHitlag(m.dmg, mel.el); FT.diPend = true;   // DI: read on the last frame of hitlag (fighter.js)
   } else {
-    const kb = (m.kb + m.kg * FT.pct / 100) / Math.sqrt(S.FA.weight || 1), a = m.a * Math.PI / 180;
+    const kb = (m.kb + m.kg * FT.pct / 100) / Math.sqrt(S.FA.weight || 1) * (m.kbMul || 1), a = m.a * Math.PI / 180;
     FT.vel.set(m.hx * Math.cos(a) * kb, Math.sin(a) * kb, m.hz * Math.cos(a) * kb);
     FT.stun = oldHitstun(kb); FT.tumble = kb > 0.35; FT.kbHard = kb > 0.6; FT.mel = false;
     FT.tumbleC = a > 1.05 ? 'tumble_up' : 'tumble_mid';
     flinch = kb < 0.15 ? 1 : kb < 0.3 ? 2 : 3;
     S.hitstop = Math.min(14, Math.floor(3 + m.dmg / 3));
   }
-  if (m.thr) FT.stun = Math.round(FT.stun * THROW_HITSTUN_MUL);
+  if (m.thr) FT.stun = Math.round(FT.stun * throwStunMul());
   if (m.bounce) {                   // slammed into the floor: bounce up tumbling, open to a follow-up in the air
     FT.vel.y = Math.max(Math.abs(FT.vel.y), BOUNCE_VY); FT.grounded = false;
     FT.tumble = true; FT.kbHard = false; FT.tumbleC = 'tumble_up';
@@ -115,11 +123,15 @@ export function applyHit(m) {
   const rel = m.hy != null ? (m.hy - FT.pos.y) / (CHARS[S.charId].height || 1.72) : 0.55;
   FT.hitClip = FT.grounded && wasGrounded ? 'hitstun_' + flinchHeight(rel) + flinch : 'hitstun_air' + flinch;
   FT.topF = 0;
+  if (S.arena) { FT.comboBy = m.from ?? -1; arenaKnock(); }   // arena: knockback, but no hitstun
+  else {
   FT.move = null; FT.charge = 0; FT.comboBy = m.from ?? -1;
   if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // face the attacker
   // lying down, a hit too weak to tumble only jolts them on the floor, and then they have to stand (Melee's jab reset)
   if (wasDown && !FT.tumble && FT.vel.y < 0.12) { FT.vel.set(0, 0, 0); FT.kbN = 0; FT.grounded = true; FT.stun = 0; setState('downHit'); }
   else setState('hitstun');
+  }
+  if (S.arena) arenaDamage(m.dmg, m.from);
   voice(FT.tumble ? 'damageFly' : 'damage', 0.6);
   for (let i = 0; i < 10 + m.dmg; i++) { v2.set(rnd() - 0.5, rnd() - 0.3, rnd() - 0.5).normalize().multiplyScalar(4 + rnd() * 6); emit(v1, v2, matSpark, 0.3, 0.7, 0.3); }
   const tier = m.dmg < 6 ? 'light' : m.dmg < 13 ? 'medium' : 'strong';

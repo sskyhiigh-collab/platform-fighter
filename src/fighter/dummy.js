@@ -5,8 +5,10 @@ import { rnd, v2 } from '../core/util.js';
 import { groundAt, sphereVsWorld } from '../world/collision.js';
 import { eyeMat } from '../core/materials.js';
 import { emit, koBurst, matDust } from '../core/particles.js';
-import { sfxBump, sfxHit } from '../core/audio.js';
+import { sfxBump, sfxHit, soundAt } from '../core/audio.js';
 import { outsideBlast } from '../world/stage.js';
+import { Z2 } from '../world/stage2d.js';
+import { S } from '../state.js';
 import { FT, fwdX, fwdZ, say } from './state.js';
 import { ico, joint, lam, part } from './body.js';
 
@@ -26,11 +28,11 @@ export const dmgEl = document.getElementById('dmg');
 // ko: drop back in from above the stage, the way a K.O.'d fighter returns
 export function placeDummy(ko) {
   DM.held = false;
-  if (ko) DM.pos.set(0, 14, 0);
+  if (ko) DM.pos.set(0, S.d2 ? 10 : 14, S.d2 ? Z2 : 0);
   else {
     DM.pos.set(FT.pos.x + fwdX() * 3.2, FT.pos.y + 3, FT.pos.z + fwdZ() * 3.2);
     const g = groundAt(DM.pos.x, DM.pos.z, DM.pos.y + 3, DM.pos.y - 40);
-    if (g) DM.pos.y = g.y; else DM.pos.set(0, 0, -4);
+    if (g) DM.pos.y = g.y; else DM.pos.set(S.d2 ? 2 : 0, 0, S.d2 ? Z2 : -4);
   }
   DM.prev.copy(DM.pos); DM.vel.set(0, 0, 0); DM.pct = 0; DM.stun = 0; DM.bury = 0; DM.kbN = 0; DM.q.identity(); DM.grounded = true;
 }
@@ -49,6 +51,7 @@ export function dummyTick() {
   if (DM.kbN > 0) { DM.kbN--; v.addScaledVector(DM.kbDir, -KB_DECAY); }
   else if (!DM.grounded) { v.x *= 0.99; v.z *= 0.99; }
   DM.pos.add(v);
+  if (S.d2) { DM.pos.z = Z2; v.z = 0; }   // 2D: on the plane
   DM.grounded = false;
   dc.set(DM.pos.x, DM.pos.y + 0.45, DM.pos.z);
   sphereVsWorld(dc, 0.45, (nx, ny, nz, pen) => {
@@ -58,7 +61,7 @@ export function dummyTick() {
       DM.kbN = 0;
       const e = DM.stun > 0 && -vn > 0.1 ? 0.55 : ny > 0.5 ? 0 : 0.3;
       v.x -= (1 + e) * vn * nx; v.y -= (1 + e) * vn * ny; v.z -= (1 + e) * vn * nz;
-      if (e > 0.4) { sfxBump(-vn * 4); for (let i = 0; i < 8; i++) { v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).multiplyScalar(4); emit(dc, v2, matDust, 0.4, 0.7, 0.6); } }
+      if (e > 0.4) { soundAt(DM.pos, () => sfxBump(-vn * 4)); for (let i = 0; i < 8; i++) { v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).multiplyScalar(4); emit(dc, v2, matDust, 0.4, 0.7, 0.6); } }
     }
     if (ny > 0.5) DM.grounded = true;
   });
@@ -73,5 +76,5 @@ export function dummyTick() {
   }
   if (DM.stun > 0 && !DM.grounded) DM.q.premultiply(qa.setFromAxisAngle(DM.spinAxis, DM.spinRate));
   else DM.q.slerp(QI, 0.12);
-  if (outsideBlast(DM.pos)) { koBurst(DM.pos); sfxHit(1); FT.kos++; FT.combo = 0; placeDummy(true); say('K.O.!'); }
+  if (outsideBlast(DM.pos)) { koBurst(DM.pos); soundAt(DM.pos, () => sfxHit(1)); FT.kos++; FT.combo = 0; placeDummy(true); say('K.O.!'); }
 }

@@ -17,7 +17,8 @@ for (let i = 0; i < POOL; i++) {
 }
 let pIdx = 0;
 let quiet = false;
-export function setQuiet(q) { quiet = q; }   // rollback re-simulation: no new particles
+export function setQuiet(q) { quiet = q; }
+export const isQuiet = () => quiet;   // a rollback re-run is under way: no new effects   // rollback re-simulation: no new particles
 export function emit(p, v, mat, life, size, grav) {
   if (quiet) return;
   const q = parts[pIdx = (pIdx + 1) % POOL];

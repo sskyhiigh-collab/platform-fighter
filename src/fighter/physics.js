@@ -7,6 +7,7 @@ import { IN } from '../core/input.js';
 import { FT, hsp, say, setState } from './state.js';
 import { dustRing, startMove } from './actions.js';
 import { hitGround, wallTech } from './recovery.js';
+import { arenaLand, arenaWall } from '../arena/arena.js';
 
 // --- Collision: ground probe under the feet, three body spheres for walls and ceilings ---
 const BODY = [[0.4, 0.3], [0.95, 0.3], [1.35, 0.24]];
@@ -23,6 +24,7 @@ function resolveBody() {
       const hx = nx / hl, hz = nz / hl, push = Math.min(r, pen / hl);
       bc.x += hx * push; bc.z += hz * push;
       const vn = FT.vel.x * hx + FT.vel.z * hz;
+      if (S.arena) arenaWall(hx, hz, vn);                     // wall jumps, wall splats
       if (vn < 0) { FT.vel.x -= vn * hx; FT.vel.z -= vn * hz; }
     });
     FT.pos.set(bc.x, bc.y - h, bc.z);
@@ -40,6 +42,7 @@ function landNow() {
     if (s === 'hitstun') { FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; return; }   // reeling: stays stunned on its feet
   }
   FT.ledgeFresh = true;
+  if (S.arena && (s === 'air' || s === 'airdodge' || s === 'wallrun' || s === 'wallclimb')) { arenaLand(); return; }   // arena: no landing lag
   FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; FT.kbN = 0;
   let lag = S.FA.landLag, clip = 'land', fit = false;
   FT.sideUsed = false;
@@ -60,10 +63,14 @@ function landNow() {
   dustRing(Math.round(6 + 12 * st), 1 + 3 * st); if (!sfx(SOUNDS_COMMON.land, 0.3 + st * 0.4)) sfxLand(0.25 + st * 0.6);
 }
 export function fighterPhysics() {
-  if (FT.state === 'grabbed' || FT.state === 'ledge' || FT.state === 'ledgeClimb') return;   // placed by the holder / by the ledge
+  if (FT.state === 'grabbed' || FT.state === 'ledge' || FT.state === 'ledgeClimb' || FT.state === 'ride') return;   // placed by the holder / by the ledge
   const p = FT.pos, v = FT.vel;
-  p.x += v.x; p.z += v.z;
+  // fast movement (a hard launch) goes in steps of at most 0.25 m, each checked against walls, so it can't pass through one
+  const n = Math.max(1, Math.min(6, Math.ceil(Math.hypot(v.x, v.z) / 0.25)));
+  for (let k = 1; k < n; k++) { p.x += v.x / n; p.z += v.z / n; resolveBody(); }
+  p.x += v.x / n; p.z += v.z / n;
   if (FT.dropT > 0) FT.dropT--;
+  if (FT.grounded && v.y > 0.02 && FT.state === 'attack') FT.grounded = false;   // a move's own clip lifting off (the Baron's and Dave's up specials)
   if (FT.grounded) {
     resolveBody();
     const g = groundAt(p.x, p.z, p.y + 0.4, p.y - 0.45, FT.dropT > 0);

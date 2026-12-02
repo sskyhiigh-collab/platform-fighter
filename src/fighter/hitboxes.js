@@ -16,7 +16,8 @@ import { DM } from './dummy.js';
 import { targets, touches } from './targets.js';
 import { queueHit } from './takeHit.js';
 import { ACTIVE, LOCAL } from './context.js';
-import { BOUNCE_VY, THROW_HITSTUN_MUL, oldHitstun, KB_DECAY, TUMBLE_KB, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback } from './melee.js';
+import { npcPoint } from '../arena/world.js';
+import { BOUNCE_VY, throwStunMul, oldHitstun, KB_DECAY, TUMBLE_KB, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback } from './melee.js';
 
 // --- Hitboxes ---
 const hbMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.38, depthWrite: false });
@@ -47,14 +48,28 @@ export function boneBox(hb, out) {
 const heldNow = T => T === GRIP.P || (T === DM && DM.held);
 let matFire = null;   // made on first use (particles.js may not be loaded yet when this module runs)
 const fireMat = () => { if (!matFire) { matFire = matSpark.clone(); if (matFire.color) matFire.color.setHex(0xff7a1a); } return matFire; };
+// A tether grab's claw (m.hook: { from, out, hold, back, max }): how far it is past the gun on frame f (0: not out).
+// It flies out from `from` to `out`, stays out until `hold`, and is reeled back in by `back`.
+export const HOOK_Y = 0.9, HOOK_GUN = 0.3, HOOK_R = 0.35;
+export function hookOut(m, f) {
+  const h = m && m.hook; if (!h || f < h.from || f >= h.back) return 0;
+  return h.max * (f < h.out ? (f - h.from + 1) / (h.out - h.from + 1) : f <= h.hold ? 1 : (h.back - f) / (h.back - h.hold));
+}
 export function processHitboxes() {
   if (FT.state !== 'attack' && FT.state !== 'aerial') return;
   const m = FT.move;
+  if (m.hook && FT.f >= m.hook.from && FT.f <= m.hook.hold) {   // the claw grabs whoever it touches on its way out
+    const d = HOOK_GUN + hookOut(m, FT.f);
+    hbP.set(FT.pos.x + fwdX() * d, FT.pos.y + HOOK_Y, FT.pos.z + fwdZ() * d);
+    if (S.showHB && used < hbPool.length) { const h = hbPool[used++]; h.material = grabMat; h.position.copy(hbP); h.scale.setScalar(HOOK_R); h.visible = true; }
+    const T = DM.held || GRIP.P ? null : targets().find(T => touches(T, hbP, HOOK_R + 0.42));
+    if (T) { startHold(T); FT.reel = Math.max(0, d - 0.75); return; }   // reeled in (grabs.js)
+  }
   if (m.gb) for (const gb of m.gb) {      // grab boxes from frame data
     if (FT.f < gb.f[0] || FT.f > gb.f[1]) continue;
     const r = boneBox(gb, hbP);
     if (S.showHB && used < hbPool.length) { const h = hbPool[used++]; h.material = grabMat; h.position.copy(hbP); h.scale.setScalar(r); h.visible = true; }
-    const T = DM.held || GRIP.P ? null : targets().find(T => touches(T, hbP, r + 0.42));
+    const T = DM.held || GRIP.P ? null : targets().find(T => touches(T, hbP, r + 0.42 + (S.arena ? ARENA_REACH + 0.2 : 0)));
     if (T) { if (m.onGrab) m.onGrab(T); else startHold(T); return; }
   }
   if (m.grab && FT.f >= m.grab[0] && FT.f <= m.grab[1]) {
@@ -75,12 +90,15 @@ export function processHitboxes() {
     if (hb.fx && hb.f[0] === FT.f) spawnRing(hbP, 0.5 * hb.fx);
     if (!hb.quiet && rnd() < 0.6) { v2.set((rnd() - 0.5) * 2, rnd() * 1.5, (rnd() - 0.5) * 2); emit(hbP, v2, hb.fx || m.special ? matCyan : matSpark, 0.18, 0.45, 0.2); }
     const g = hb.g || 0;
+    if (S.arena) npcPoint(hbP, hb.r + 0.3, v2.set(fwdX(), 0.4, fwdZ()), hb.dmg || 5);   // citizens (Red Mesa) burst at a touch
     let ended = false;
     for (const T of targets()) {
       if (hb.groundOnly && !T.grounded) continue;            // ground shockwaves miss airborne targets
       if (hb.hg === false && T.grounded || hb.ha === false && !T.grounded) continue;
       if (FT.hit.has(g + (T.k || 0) * 100)) continue;        // each hitbox group connects once per move, per target
-      if (!touches(T, hbP, hb.r + 0.42)) continue;
+      // arena: aiming in 3D is harder, so every hit is much bigger and also reaches a metre further ahead (a wide arc in front)
+      const rr = S.arena ? hb.r * 1.5 + 0.42 + ARENA_REACH : hb.r + 0.42;
+      if (!touches(T, hbP, rr) && !(S.arena && touches(T, hbF.set(hbP.x + fwdX() * ARENA_AHEAD, hbP.y, hbP.z + fwdZ() * ARENA_AHEAD), rr))) continue;
       hitDummy(hb, hbP, T);
       if (m.onHit) m.onHit();
       if (FT.move !== m || (FT.state !== 'attack' && FT.state !== 'aerial')) { ended = true; break; }
@@ -88,6 +106,7 @@ export function processHitboxes() {
     if (ended) break;
   }
 }
+const ARENA_REACH = 0.45, ARENA_AHEAD = 1.0, hbF = new THREE.Vector3();
 // A landed hit. On the dummy it applies here; on another fighter it's queued (see queueHit in takeHit.js).
 export function hitDummy(hb, at, T = DM) {
   FT.hit.add((hb.g || 0) + (T.k || 0) * 100);
@@ -99,12 +118,13 @@ export function hitDummy(hb, at, T = DM) {
   if (hb.dir) { hx = hb.dir[0]; hz = hb.dir[1]; }                   // a shot: pushed the way it was flying
   if (hb.pull) { hx = -hx; hz = -hz; }                                // pulls the target in toward the attacker
   const mel = hb.kbg != null ? { bkb: hb.bkb || 0, kbg: hb.kbg, wdsk: hb.wdsk || 0, el: hb.el, sd: hb.sd || 0 } : null;
+  if (mel && S.arena && FT.jabFin && FT.state === 'attack') { mel.bkb = mel.bkb * 1.3 + 25; mel.kbg *= 1.15; }   // arena: a jab string's last hit knocks back harder
   const lag = mel ? meleeHitlag(dmg, hb.el) : Math.min(14, Math.floor(3 + dmg / 3));
   if (heldNow(T)) {                                                   // hitting the one you're holding: damage only
     if (T.ft) queueHit(T, { dmg, ns: true }); else { DM.pct += dmg; DM.flash = 8; }
     S.hitstop = Math.min(lag, 6);
   } else if (T.ft) {                                                  // another fighter: it takes the hit once every fighter has moved
-    queueHit(T, { dmg, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce });
+    queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce });
     S.hitstop = lag;
   } else if (mel) {                                                   // the dummy, with Melee knockback (weight 100)
     DM.pct += dmg;
@@ -115,7 +135,7 @@ export function hitDummy(hb, at, T = DM) {
     if (DM.grounded && DM.vel.y < 0) { DM.vel.y = -DM.vel.y * 0.7; DM.kbDir.y = -DM.kbDir.y; }   // spiked on the ground: it pops up
     if (DM.vel.y > 0) DM.grounded = false;
     FT.combo = DM.stun > 0 ? FT.combo + 1 : 1; FT.bestCombo = Math.max(FT.bestCombo, FT.combo);
-    DM.stun = Math.round(meleeHitstun(kb) * (hb.thr ? THROW_HITSTUN_MUL : 1));
+    DM.stun = Math.round(meleeHitstun(kb) * (hb.thr ? throwStunMul() : 1));
     DM.spinAxis.set(hz, 0, -hx).normalize(); DM.spinRate = kb > TUMBLE_KB ? 0.1 + sp * 0.8 : 0.02;
     DM.flash = 8; S.hitstop = lag;
   } else {
@@ -129,7 +149,7 @@ export function hitDummy(hb, at, T = DM) {
     if (DM.vel.y > 0) DM.grounded = false;
     FT.combo = DM.stun > 0 ? FT.combo + 1 : 1;
     FT.bestCombo = Math.max(FT.bestCombo, FT.combo);
-    DM.stun = Math.round(oldHitstun(kb) * (hb.thr ? THROW_HITSTUN_MUL : 1));
+    DM.stun = Math.round(oldHitstun(kb) * (hb.thr ? throwStunMul() : 1));
     DM.spinAxis.set(hz, 0, -hx).normalize(); DM.spinRate = 0.12 + kb * 0.8;
     DM.flash = 8;
     S.hitstop = Math.min(14, Math.floor(3 + dmg / 3));

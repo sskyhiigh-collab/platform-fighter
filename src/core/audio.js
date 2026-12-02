@@ -1,6 +1,9 @@
 // Audio: synthesized Web Audio effects plus the WAV sound system (load, play, stop)
 import { S } from '../state.js';
 import { SOUND_FILES } from '../fighter/sounds.js';
+import { camera } from './renderer.js';
+import { FT } from '../fighter/state.js';
+import { LOCAL } from '../fighter/context.js';
 
 // ---------- Audio (synthesized with Web Audio) ----------
 export let ac = null, master = null, noiseBuf = null;
@@ -18,6 +21,32 @@ export function initAudio() {
   const d = noiseBuf.getChannelData(0);
   let last = 0;
   for (let i = 0; i < d.length; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+}
+// ---------- 3D sound ----------
+// Every sound comes from a place: the point given (sfxAt, soundAt), else the fighter being simulated when it plays.
+// Loudness falls off with the distance from the local fighter (the camera without one); left / right comes from
+// where the source sits across the camera's view.
+const REF = 5, ROLL = 0.6, FADE0 = 80, FADE1 = 140;
+let srcAt = null;
+export function soundAt(p, fn) { const o = srcAt; srcAt = p; try { return fn(); } finally { srcAt = o; } }
+export function spatial(p) {
+  if (!p) return { gain: 1, pan: 0 };
+  const e = LOCAL && LOCAL.ft ? LOCAL.ft.pos : camera.position;
+  const d = Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z);
+  let gain = d <= REF ? 1 : REF / (REF + ROLL * (d - REF));
+  if (d > FADE0) gain *= Math.max(0, 1 - (d - FADE0) / (FADE1 - FADE0));
+  const m = camera.matrixWorld.elements, c = camera.position, vx = p.x - c.x, vy = p.y - c.y, vz = p.z - c.z;
+  const pan = Math.max(-1, Math.min(1, (vx * m[0] + vy * m[1] + vz * m[2]) / Math.max(1.5, Math.hypot(vx, vy, vz)))) * 0.85;
+  return { gain, pan };
+}
+// The node a new sound connects to: a gain and a stereo panner for its place, into master
+export function out(pos) {
+  const p = pos || srcAt || (FT && FT.pos);
+  if (!ac || !p) return master;
+  const s = spatial(p), g = ac.createGain(); g.gain.value = s.gain;
+  if (ac.createStereoPanner) { const pn = ac.createStereoPanner(); pn.pan.value = s.pan; g.connect(pn).connect(master); }
+  else g.connect(master);
+  return g;
 }
 // Squeaky rubber toy: nasal sawtooth through a resonant band-pass, pitch wobbles up then down
 export function sfxSqueak() {
@@ -39,7 +68,7 @@ export function sfxSqueak() {
   g.gain.exponentialRampToValueAtTime(0.5, t + 0.015);
   g.gain.linearRampToValueAtTime(0.4, t + 0.2);
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
-  o.connect(pk).connect(bp).connect(g).connect(master);
+  o.connect(pk).connect(bp).connect(g).connect(out());
   o.start(t); lfo.start(t); o.stop(t + 0.32); lfo.stop(t + 0.32);
 }
 export function sfxLand(strength) {
@@ -48,18 +77,18 @@ export function sfxLand(strength) {
   const o = ac.createOscillator(), g = ac.createGain();
   o.type = 'sine'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18);
   g.gain.setValueAtTime(0.6 * s, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-  o.connect(g).connect(master); o.start(t); o.stop(t + 0.3);
+  o.connect(g).connect(out()); o.start(t); o.stop(t + 0.3);
   const n = ac.createBufferSource(); n.buffer = noiseBuf;
   const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 600 + 1200 * s;
   const gn = ac.createGain(); gn.gain.setValueAtTime(0.5 * s, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
-  n.connect(f).connect(gn).connect(master); n.start(t, Math.random()); n.stop(t + 0.2);
+  n.connect(f).connect(gn).connect(out()); n.start(t, Math.random()); n.stop(t + 0.2);
 }
 export function sfxBump(strength) {
   if (!ac) return;
   const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
   o.type = 'sine'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.08);
   g.gain.setValueAtTime(0.3 * Math.min(1, strength), t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
-  o.connect(g).connect(master); o.start(t); o.stop(t + 0.12);
+  o.connect(g).connect(out()); o.start(t); o.stop(t + 0.12);
 }
 export function sfxRespawn() {
   if (!ac) return;
@@ -68,7 +97,7 @@ export function sfxRespawn() {
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = 'triangle'; o.frequency.value = fq;
     g.gain.setValueAtTime(0.0001, t + i * 0.07); g.gain.exponentialRampToValueAtTime(0.25, t + i * 0.07 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.07 + 0.2);
-    o.connect(g).connect(master); o.start(t + i * 0.07); o.stop(t + i * 0.07 + 0.25);
+    o.connect(g).connect(out()); o.start(t + i * 0.07); o.stop(t + i * 0.07 + 0.25);
   });
 }
 const muteBtn = document.getElementById('mute');
@@ -93,7 +122,29 @@ export const SOUNDS_COMMON = {
   'sword hit light': ['sword hit light'], 'sword hit medium': ['sword hit medium'], 'sword hit strong': ['sword hit strong'],
   shieldHit: ['hitting shield'], jump: ['jump 1', 'jump 2'], land: ['land'], 'step light': ['step light 1', 'step light 2'], 'step medium': ['step medium 1', 'step medium 2'],
   dashStart: ['dash start'], dashStop: ['dash stop'], smashStart: ['smash attack start'],
+  // arena mode (sounds/arena)
+  aShotgun: ['arena/shotgun_shoot'], aPumpBack: ['arena/shotgun_cock_back'], aPumpFwd: ['arena/shotgun_cock_forward'], aShotgunReload: ['arena/shotgun_reload'],
+  aRevolver: ['arena/revolver_shoot'], aRevolverReload: ['arena/revolver_worldreload'], aRifle: ['arena/sniper_railgun_charged_shot_01'], aReload: ['arena/default_reload'],
+  aLaserGun: ['arena/spark_laser_gun_shoot'], aLaserReload: ['arena/spark_reload'], aLaser: ['arena/spark_laser_shoot', 'arena/spark_laser_shoot2'], aReflector: ['arena/spark_reflector'],
+  aFlame: ['arena/fireball_shoot'], aBowPull: ['arena/bow_shoot_pull'], aBowShoot: ['arena/bow_shoot'],
+  aArrowFlesh: ['arena/arrow_impact_flesh', 'arena/arrow_impact_flesh2', 'arena/arrow_impact_flesh3'], aArrowWall: ['arena/arrow_impact_concrete', 'arena/arrow_impact_metal', 'arena/arrow_impact_metal2', 'arena/arrow_impact_wood'],
+  aArrowNear: ['arena/arrow_nearmiss', 'arena/arrow_nearmiss2', 'arena/arrow_nearmiss3', 'arena/arrow_nearmiss4'],
+  aWhiz: ['arena/bulletltor08', 'arena/bulletltor09', 'arena/bulletltor11', 'arena/bulletltor13', 'arena/bulletltor14'],
+  aHealth: ['arena/powerup_pickup_health'], aKO: ['arena/powerup_pickup_king'], aPad: ['arena/rocket_ll_shoot'],
+  // Red Mesa: HL2 citizens (sounds/citizen: vo/npc/male01) and effects (sounds/hl2)
+  cTalk: ['citizen/abouttime01', 'citizen/answer01', 'citizen/answer05', 'citizen/answer11', 'citizen/answer25', 'citizen/answer30', 'citizen/answer37', 'citizen/doingsomething', 'citizen/excuseme01', 'citizen/finally', 'citizen/goodgod', 'citizen/hi01', 'citizen/hi02', 'citizen/likethat', 'citizen/nice', 'citizen/notthemanithought01', 'citizen/pardonme01', 'citizen/question01', 'citizen/question02', 'citizen/question03', 'citizen/question04', 'citizen/question05', 'citizen/question06', 'citizen/question07', 'citizen/question08', 'citizen/question09', 'citizen/question10', 'citizen/question11', 'citizen/question12', 'citizen/question13', 'citizen/question14', 'citizen/question15', 'citizen/question16', 'citizen/question17', 'citizen/question18', 'citizen/question19', 'citizen/question20', 'citizen/sorry01', 'citizen/whoops01'],
+  cPanic: ['citizen/getdown02', 'citizen/gethellout', 'citizen/headsup01', 'citizen/help01', 'citizen/incoming02', 'citizen/lookoutfm01', 'citizen/ohno', 'citizen/runforyourlife01', 'citizen/runforyourlife02', 'citizen/runforyourlife03', 'citizen/startle01', 'citizen/startle02', 'citizen/takecover02', 'citizen/uhoh', 'citizen/watchout'],
+  cPain: ['citizen/ow01', 'citizen/ow02', 'citizen/pain01', 'citizen/pain03', 'citizen/pain05', 'citizen/pain07', 'citizen/pain09'],
+  hExplode: ['hl2/explode3', 'hl2/explode4'], hGauss: ['hl2/gauss_fire'], hGaussCharge: ['hl2/gauss_charge'], hChaingun: ['hl2/chaingun'], hChaingunEnd: ['hl2/chaingun_end'],
+  hVehHit: ['hl2/veh_impact'], hVehHitHard: ['hl2/veh_impact_heavy'], hGib: ['hl2/gib_break'], hGibSplat: ['hl2/gib1', 'hl2/gib2', 'hl2/gib3'], hHam: ['hl2/ham_hit'], hRocketFly: ['hl2/rocket_fly'],
 };
+// A sound from a point in the world (pos)
+const ALT = { aLaser: 0 };   // sets played in turn rather than at random (Spark's laser: shoot, shoot2, shoot, ...)
+export function sfxAt(key, pos, vol = 0.6, rate = 1) {
+  const L = SOUNDS_COMMON[key];
+  if (key in ALT && L) return sfx([L[ALT[key]++ % L.length]], vol, rate, pos);
+  return sfx(L, vol, rate, pos);
+}
 const SND = {};   // file -> decoded AudioBuffer
 let sndLoading = false;
 function loadSounds() {
@@ -106,13 +157,13 @@ function loadSounds() {
   }
 }
 // Play one file picked at random from a list. Returns a handle (for stopping), or null when nothing could play.
-export function sfx(files, vol = 0.5, rate = 1) {
+export function sfx(files, vol = 0.5, rate = 1, pos = null) {
   if (!ac || !files || !files.length) return null;
   const buf = SND[files[Math.floor(Math.random() * files.length)]];
   if (!buf) return null;
   const src = ac.createBufferSource(), g = ac.createGain();
   src.buffer = buf; src.playbackRate.value = rate * (0.97 + Math.random() * 0.06); g.gain.value = vol;
-  src.connect(g).connect(master); src.start();
+  src.connect(g).connect(out(pos)); src.start();
   return { src, g };
 }
 export function sfxStop(h) { if (!h) return; try { h.g.gain.setTargetAtTime(0, ac.currentTime, 0.03); h.src.stop(ac.currentTime + 0.15); } catch (e) {} }
@@ -128,7 +179,7 @@ function noiseHit(t, type, f0, f1, q, gain, len) {
   const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q;
   f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + len);
   const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  n.connect(f).connect(g).connect(master); n.start(t, Math.random() * 0.5); n.stop(t + len + 0.02);
+  n.connect(f).connect(g).connect(out()); n.start(t, Math.random() * 0.5); n.stop(t + len + 0.02);
 }
 export function sfxWhoosh(s) { if (!ac) return; noiseHit(ac.currentTime, 'bandpass', 600 + 500 * s, 2600 + 1200 * s, 1.4, 0.18 + 0.2 * s, 0.16); }
 export function sfxScuff() { if (!ac) return; noiseHit(ac.currentTime, 'lowpass', 1800, 500, 0.7, 0.12, 0.07); }
@@ -139,7 +190,7 @@ export function sfxHit(s) {
   const o = ac.createOscillator(), g = ac.createGain();
   o.type = 'sine'; o.frequency.setValueAtTime(190 - 60 * s, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.2);
   g.gain.setValueAtTime(0.55 + 0.35 * s, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25 + 0.1 * s);
-  o.connect(g).connect(master); o.start(t); o.stop(t + 0.4);
+  o.connect(g).connect(out()); o.start(t); o.stop(t + 0.4);
 }
 export function sfxCharge() {
   if (!ac) return;
@@ -147,14 +198,14 @@ export function sfxCharge() {
   o.type = 'sawtooth'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(880, t + 0.8);
   f.type = 'lowpass'; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(3000, t + 0.8);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
-  o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + 0.9);
+  o.connect(f).connect(g).connect(out()); o.start(t); o.stop(t + 0.9);
 }
 export function sfxZap() {
   if (!ac) return;
   const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
   o.type = 'square'; o.frequency.setValueAtTime(1900, t); o.frequency.exponentialRampToValueAtTime(300, t + 0.25);
   g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
-  o.connect(g).connect(master); o.start(t); o.stop(t + 0.32);
+  o.connect(g).connect(out()); o.start(t); o.stop(t + 0.32);
   noiseHit(t, 'highpass', 4000, 1500, 0.7, 0.3, 0.2);
 }
 export function sfxHop(k) {
@@ -162,5 +213,5 @@ export function sfxHop(k) {
   const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
   o.type = 'triangle'; o.frequency.setValueAtTime(320 * k, t); o.frequency.exponentialRampToValueAtTime(700 * k, t + 0.07);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
-  o.connect(g).connect(master); o.start(t); o.stop(t + 0.14);
+  o.connect(g).connect(out()); o.start(t); o.stop(t + 0.14);
 }

@@ -18,5 +18,9 @@ export const S = {
   WIN: null,   // fighter/registry.js: the active fighter's victory animation
   MOVES: null,   // fighter/registry.js: set by setCharacter() at boot
   charId: 'donny',   // fighter/registry.js
+  skin: 0,   // fighter/registry.js: the bound fighter's skin (index into CHARS[id].skins)
   lockOn: false,   // fighter/state.js
+  arena: false,   // arena/arena.js: arena mode is on
+  d2: false,   // mode2d.js: 2D mode (side-on, everything on the plane z = Z2)
+  aimYaw: 0, aimPitch: 0, aimPt: null,   // arena/arena.js: the crosshair's direction and the world point under it
 };

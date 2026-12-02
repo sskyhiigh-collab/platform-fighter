@@ -23,17 +23,26 @@ for t in ['<!doctype html>\n', '<html lang="en">\n', '<head>\n', '<meta charset=
 
 published = []   # paths relative to artifact-build, besides the page itself
 
-# Pack every model as a script
+# Pack every model as a script, subfolders included (a skin's files can sit in their own folder). The key stays the
+# model's real path (what the game asks for); the script's own name swaps spaces and other odd characters for '-'.
+import re
+shutil.rmtree(os.path.join(out, 'models'), ignore_errors=True)
+os.makedirs(os.path.join(out, 'models'), exist_ok=True)
+glbs = []
+for dp, _, fs in os.walk(os.path.join(here, 'models')):
+    for f in fs:
+        if f.endswith('.glb'):
+            glbs.append(os.path.relpath(os.path.join(dp, f), os.path.join(here, 'models')).replace(os.sep, '/'))
 tags = []
-for name in sorted(os.listdir(os.path.join(here, 'models'))):
-    if not name.endswith('.glb'):
-        continue
+for name in sorted(glbs):
     data = base64.b64encode(open(os.path.join(here, 'models', name), 'rb').read()).decode()
+    safe = re.sub(r'[^A-Za-z0-9._/-]', '-', name)
+    os.makedirs(os.path.dirname(os.path.join(out, 'models', safe)), exist_ok=True)
     # Artifacts take files up to 16 MB: a bigger model goes in parts (models/<name>.js, <name>.2.js...), each later
     # part adding its stretch of the base64 to the first
     CH = 12 * 1024 * 1024
     for k in range(0, len(data), CH):
-        js = 'models/' + name[:-4] + ('.js' if k == 0 else '.%d.js' % (k // CH + 1))
+        js = 'models/' + safe[:-4] + ('.js' if k == 0 else '.%d.js' % (k // CH + 1))
         op = '(window.PACKED_MODELS = window.PACKED_MODELS || {})' if k == 0 else 'window.PACKED_MODELS'
         open(os.path.join(out, js), 'w', encoding='utf-8').write(
             "%s['models/%s'] %s '%s';\n" % (op, name, '=' if k == 0 else '+=', data[k:k + CH]))
@@ -55,7 +64,7 @@ if os.path.isdir(snd_root):
         for rel in rels:
             data = base64.b64encode(open(os.path.join(snd_root, rel + '.wav'), 'rb').read()).decode()
             lines.append('window.PACKED_SOUNDS[%r] = %r;' % (rel, data))
-        js = 'sounds/' + g + '.js'
+        js = 'sounds/' + re.sub(r'[^A-Za-z0-9._-]', '-', g) + '.js'
         open(os.path.join(out, js), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
         tags.append('<script src="%s"></script>' % js)
         published.append(js)

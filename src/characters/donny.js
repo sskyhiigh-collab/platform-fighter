@@ -120,7 +120,8 @@ M.nspecial.tick = M.nspecialAir.tick = f => {
 // Comet Rush: the start clip carries him forward; the strike comes when someone is right in front, or at the end
 const inReach = T => {
   const dx = T.pos.x - FT.pos.x, dz = T.pos.z - FT.pos.z, along = dx * fwdX() + dz * fwdZ();
-  return along > 0 && along < 1.6 && Math.abs(dx * fwdZ() - dz * fwdX()) < 0.9 && Math.abs(T.pos.y - FT.pos.y) < 1.6;
+  const a = S.arena ? 1.4 : 1;   // arena: a wider strike window
+  return along > 0 && along < 1.6 * a && Math.abs(dx * fwdZ() - dz * fwdX()) < 0.9 * a && Math.abs(T.pos.y - FT.pos.y) < 1.6 * a;
 };
 const cometTick = f => {
   if (f > 6 && targets().some(inReach)) { startMove(FT.grounded ? 'sspecialHit' : 'sspecialAirHit'); return true; }
@@ -129,8 +130,9 @@ const cometTick = f => {
   return false;
 };
 M.sspecial.tick = M.sspecialAir.tick = cometTick;
-M.sspecial.then = () => FT.grounded ? 'sspecialHit' : 'sspecialAirHit';
-M.sspecialAir.then = () => 'sspecialAirHit';
+// no one in reach by the end: no strike (and none of its end lag)
+M.sspecial.then = () => targets().some(inReach) ? (FT.grounded ? 'sspecialHit' : 'sspecialAirHit') : null;
+M.sspecialAir.then = () => targets().some(inReach) ? 'sspecialAirHit' : null;
 M.sspecialHit.onHit = M.sspecialAirHit.onHit = () => { FT.vel.x *= 0.1; FT.vel.z *= 0.1; };
 // Skyhook: wind up, then a rising arc (the catch window runs through the rise)
 M.uspecial.tick = M.uspecialAir.tick = f => {
@@ -151,6 +153,7 @@ M.dspecial.tick = f => {
   return false;
 };
 M.dspecial.then = () => FT.grounded ? 'dspecialEnd' : 'dspecialEndAir';
+M.sspecial.arenaK = M.sspecialAir.arenaK = M.dspecial.arenaK = M.dspecialAir.arenaK = 2.2;   // arena mode: Comet Rush and the kick cover much more ground
 M.dspecialAir.tick = () => { jointWorld('footR', v1); v2.set(rnd() - 0.5, rnd() + 1, rnd() - 0.5); emit(v1, v2, matVolt, 0.2, 0.6, 0); return true; };
 M.dspecialAir.onLand = () => startMove('dspecialAirEnd');      // the dive hits the floor: shockwave
 M.dspecialAir.then = () => 'dspecialAirEndAir';

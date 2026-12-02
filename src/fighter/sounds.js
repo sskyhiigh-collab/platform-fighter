@@ -9,7 +9,8 @@ export const SOUND_FILES = () => {
   const out = new Set(Object.values(SOUNDS_COMMON).flat());
   for (const t of Object.values(CHARS).map(c => c.sounds).filter(t => t && t.dir)) {
     const add = f => out.add(t.dir + '/' + f);
-    for (const k of ['grunt', 'damage', 'damageFly', 'die']) (t[k] || []).forEach(add);
+    for (const k of ['grunt', 'damage', 'damageFly', 'die', 'dodge', 'djump']) (t[k] || []).forEach(add);
+    Object.values(t.moveVoice || {}).flat().forEach(add);
     for (const ev of Object.values(t.moves || {})) ev.forEach(e => add(e[1]));
     for (const k of ['hold', 'onHit']) Object.values(t[k] || {}).forEach(add);
     for (const k of ['rapid', 'bolt']) if (t[k]) add(t[k]);
@@ -19,9 +20,10 @@ export const SOUND_FILES = () => {
 export const CH_SND = () => CHARS[S.charId].sounds || {};
 export function charSfx(file, vol = 0.55) { const t = CH_SND(); return file ? sfx([t.dir + '/' + file], vol) : null; }
 let voiceH = null;
-// A voice line: 'grunt', 'damage', 'damageFly' or 'die'. Only one plays at a time.
+// A voice line: 'grunt', 'damage', 'damageFly', 'die', 'dodge' or 'djump' (the double jump), or a list of files
+// (moveVoice). Only one plays at a time.
 export function voice(kind, vol = 0.6) {
-  const t = CH_SND(), list = t[kind] || (kind === 'damageFly' ? t.damage : null);
+  const t = CH_SND(), list = Array.isArray(kind) ? kind : t[kind] || (kind === 'damageFly' ? t.damage : null);
   if (!list) return;
   const h = sfx(list.map(f => t.dir + '/' + f), vol);
   if (h) { sfxStop(voiceH); voiceH = h; }
@@ -48,11 +50,16 @@ export function moveSoundStart(n, m) {
   sfxStop(FT.cutSnd); FT.cutSnd = null; FT.sndKey = null;
   m.onHitSnd = (CH_SND().onHit || {})[n.replace(/Air$/, '')] || null;
   if (m.loop) { const t = CH_SND(); if (t.rapid && ac && ac.currentTime - rapidT > 0.55) { rapidT = ac.currentTime; charSfx(t.rapid, 0.5); } return; }
-  if (Math.random() < gruntChance(n, m)) voice('grunt', 0.55);
+  const mv = (CH_SND().moveVoice || {})[n] || (CH_SND().moveVoice || {})[n.replace(/Air$/, '')];   // a move's own line, every time
+  if (mv) voice(mv, 0.6); else if (Math.random() < gruntChance(n, m)) voice('grunt', 0.55);
 }
 // Runs every tick: frame-timed move sounds, smash charge, held-move loops, footsteps
 export function fighterSounds() {
   const t = CH_SND(), m = FT.move, inMove = m && (FT.state === 'attack' || FT.state === 'aerial');
+  if (FT.state !== FT.vState) {   // the dodge voice, on entering a dodge (not a wavedash's air dodge)
+    const was = FT.vState; FT.vState = FT.state;
+    if (t.dodge && (FT.state === 'roll' || FT.state === 'spotdodge' || FT.state === 'airdodge') && was !== 'jumpsquat') voice('dodge', 0.55);
+  }
   if (!inMove) { if (FT.cutSnd) { sfxStop(FT.cutSnd); FT.cutSnd = null; } }
   else {
     const n = FT.moveName, base = n.replace(/Air$/, '');

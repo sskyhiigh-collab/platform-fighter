@@ -17,7 +17,7 @@ import { setCharacter } from './registry.js';
 
 export const FIGHTERS = [];   // in slot order, so every machine ticks them in the same order
 export let ACTIVE = null, LOCAL = null;   // LOCAL: this machine's fighter (devices, camera, HUD)
-const SF = ['charId', 'FA', 'MOVES', 'LOOK', 'WIN', 'GLB', 'hitstop'];   // fields of S that belong to the bound fighter
+const SF = ['charId', 'skin', 'FA', 'MOVES', 'LOOK', 'WIN', 'GLB', 'hitstop'];   // fields of S that belong to the bound fighter
 // A context doubles as a hit / lock-on target (pos, vel, grounded, pct; k: its hit-group key)
 class Fighter {
   get pos() { return this.ft.pos; } get vel() { return this.ft.vel; } get grounded() { return this.ft.grounded; }
@@ -42,13 +42,13 @@ export function bindFighter(C) {
 }
 // Run fn with C bound, then put the previous fighter back (nests: a hit binds the victim inside the attacker's tick)
 export function withFighter(C, fn) { const P = ACTIVE; bindFighter(C); try { return fn(); } finally { bindFighter(P); } }
-export function addFighter(slot, charId) {
+export function addFighter(slot, charId, skin = 0) {
   primaryFighter();
   const C = Object.assign(new Fighter(), { slot, k: slot + 1, ft: newFT(), cur: { ...STAND }, tgt: { ...STAND }, buf: {}, inp: { x: 0, z: 0, mag: 0, ang: 0, held: 0 },
     aim: { ang: 0, t: 0 }, grip: { P: null, gp: new THREE.Vector3() }, body: makeBody(), glbs: {}, shots: makeShots(),
-    charId: null, FA: null, MOVES: null, LOOK: null, WIN: null, GLB: { ready: false, rig: [], mats: [], fist: 1 }, hitstop: 0 });
+    charId: null, skin: 0, FA: null, MOVES: null, LOOK: null, WIN: null, GLB: { ready: false, rig: [], mats: [], fist: 1 }, hitstop: 0 });
   FIGHTERS.push(C); FIGHTERS.sort((a, b) => a.slot - b.slot);
-  withFighter(C, () => setCharacter(charId));
+  withFighter(C, () => setCharacter(charId, skin));
   return C;
 }
 export function removeFighter(C) {

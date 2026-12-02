@@ -36,6 +36,17 @@ Object.assign(CHARS, {
   // left-handed: sword (and bow) in the left hand, so shots leave and the boomerang returns there
   pluto: { name: 'Boy From Pluto', fa: PLUTO_FA, moves: PLUTO_MOVES, model: 'models/pluto.glb', anims: 'models/pluto-anims.glb', rootV: PLUTO_ROOTV, props: PLUTO_PROPS, gear: PLUTO_GEAR, shotHand: 'fistL', itemHand: 'fistR', onRangCatch: plutoCatch, height: 1.8, sounds: { step: 'step light' }, tint: [0x4f9be8, 0x3a9a4a] },
 });
+// Skins: other models on the same rig and bones (the first entry is the usual model). A skin can also replace prop
+// models with `parts: { 'models/<usual prop>.glb': 'models/<its own>.glb' }`: held props (Pluto's sword, shield, bow,
+// hookshot...), thrown gear (arrows, boomerang, bombs) and the Baron's sword, each authored like the one it replaces.
+// Two skins may share the body model and differ only in parts.
+CHARS.donny.skins = [{ name: 'Classic', model: 'models/donny.glb' }, { name: 'Patriot', model: 'models/donny-skin2.glb' }];
+CHARS.spark.skins = [{ name: 'Classic', model: 'models/spark.glb' }, { name: 'No shades', model: 'models/spark-skin2.glb' }];
+{ const H = 'models/pluto human skin/model_skin9';
+  CHARS.pluto.skins = [{ name: 'Classic', model: 'models/pluto.glb' }, { name: 'Human', model: H + '.glb', parts: {
+    'models/pluto-sword.glb': H + '_sword.glb', 'models/pluto-sword-sheathed.glb': H + '_sword_sheathed.glb', 'models/pluto-bow.glb': H + '_bow.glb',
+    'models/pluto-shield.glb': H + '_shield.glb', 'models/pluto-hookshot.glb': H + '_hookshot.glb', 'models/pluto-bomb.glb': H + '_bomb.glb',
+    'models/pluto-boomerang.glb': H + '_boomerang.glb', 'models/pluto-arrow.glb': H + '_arrow.glb' } }]; }
 CHAR_IDS.push(...Object.keys(CHARS));
 for (const id of CHAR_IDS) CHARS[id].win = WINS[id];
 // Character index (the files' skin numbers): 1 Donny, 2 Spark, 3 The Baron, 4 Dave, 5 Ganno, 6 Boy From Pluto. Each one's attributes file sets
