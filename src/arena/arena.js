@@ -12,6 +12,9 @@
 // - Health instead of percent: a hit takes its damage off your health, and knockback and hitstun grow as health drops
 //   (they're worked out from an effective percent, arenaPct). At zero you're out; a launch into a wall hard enough
 //   is an instant "wall splat" kill. Dodge just before hitting a wall to tech it.
+// - Melee hits put you in arena hitstun (no attacks, specials, weapons, jumps or dodges; a slight drift), kept separate
+//   from knockback: a jab string's early hits hold you until the next one if it comes fast enough, and the rest last
+//   less than the launch, so you're often still flying but free to act (arenaKnock).
 import * as THREE from 'three';
 import { S } from '../state.js';
 import { camera, scene, sun } from '../core/renderer.js';
@@ -42,10 +45,14 @@ import { voice } from '../fighter/sounds.js';
 import { STAGE_G } from '../world/stage.js';
 import { sphereVsWorld } from '../world/collision.js';
 import { ARENA, arenaMapFrame, useMap } from './map.js';
+import { ragFrame } from './ragdoll.js';
 import { AGILITY_MUL, RUNES, WEAPONS, dropPick, fighterWorld, fireRocket, npcAlarm, npcRay, renderCarrier, renderPick, renderRider, rideArmed, rideLogic, ridePose, runeHas, usePrompt, vehicleHud, vehicleOf, worldDeath, worldFrame, worldStart, worldStop, worldTick } from './world.js';
 
 const RUN = 1.15;            // arena run speed, times the fighter's own
-const SPLAT = 0.4;
+const SPLAT = 0.4;            // m/frame of launch into a wall for a splat...
+const SPLAT_KB = 0.5;         // ...and the launch itself at least this fast (about kb 145)
+const BOUNCE_KB = 0.25;       // in hitstun, a launch this fast (about kb 72) bounces off a surface it misses the tech on
+const BOUNCE_MUL = 1.25;      // ...and the first bounce sends it further
 const BOW_FULL = 30;         // frames to a full bow draw in arena mode           // m/frame into a wall while launched: a wall splat
 // Each fighter's secondary weapon (1 / 2 or the wheel). scan: hitscan rounds (pellets per shot, spread in radians,
 // range in m, falloff from `near` m down to 40% at range), burst: flame bolts. mag / reload: rounds, frames; cd: frames
@@ -117,10 +124,17 @@ function die(from, splat) {
   }
 }
 // Physics: a wall touched this frame (n: its normal, vn: speed into it, negative). Launched hard into it: a splat.
+// Only the launch counts, never the fighter's own speed (a fast bunny-hop into a wall is just a wall): its part going
+// into the wall. Hard enough (SPLAT_KB): a splat. In hitstun, past BOUNCE_KB: a bounce off it (arenaBounce).
 export function arenaWall(hx, hz, vn) {
+  FT.wallIn = FT.t - FT.wallT > 8 ? Math.max(0, -vn) : Math.max(-vn, (FT.wallIn || 0) * 0.9);   // how fast it came at the wall (a wall jump gives it back)
   FT.wallT = FT.t; FT.wallNx = hx; FT.wallNz = hz;
-  if (FT.state !== 'hitstun' && launch() < 0.15 || FT.dying || -vn < SPLAT || FT.inv > 0) return;
-  if (FT.t - (FT.techAt ?? -99) < 20) { FT.kbN = 0; FT.vel.set(0, Math.max(FT.vel.y, 0), 0); FT.techAt = -99; FT.inv = Math.max(FT.inv, 10); say('Wall tech!'); return; }   // dodged just in time
+  const k = launch();
+  if (!k || FT.dying || FT.inv > 0 || vn >= 0) return;
+  const lv = -(FT.kbDir.x * hx + FT.kbDir.z * hz) * k;   // the launch's own speed into the wall
+  if (lv < 0.1) return;
+  if (k > 0.12 && FT.t - (FT.techAt ?? -99) < 20) { FT.kbN = 0; FT.vel.set(0, Math.max(FT.vel.y, 0), 0); FT.techAt = -99; FT.inv = Math.max(FT.inv, 10); say('Wall tech!'); return; }   // dodged just in time
+  if (k < SPLAT_KB || lv < SPLAT) { if (FT.state === 'hitstun') arenaBounce(hx, 0, hz); return; }
   FT.hp = 0; S.hitstop = 14;
   const at = FT.pos.clone(); at.y += 1; koBurst(at); spawnRing(at, 2.4);
   for (let i = 0; i < 40; i++) emit(at, new THREE.Vector3(hx + rnd() - 0.5, rnd() - 0.2, hz + rnd() - 0.5).multiplyScalar(6 + rnd() * 6), matSpark, 0.4, 0.9, 0.4);
@@ -149,13 +163,55 @@ function respawn(first) {
 // ---------- No hitstun: a hit only knocks you back (takeHit.js) ----------
 // A launch's remaining speed (m/frame). While it's strong you can't jump or dodge out of it, but you can still act.
 export const launch = () => FT.kbN > 0 ? FT.kbN * KB_DECAY : 0;
-export function arenaKnock() {
-  FT.stun = 0; FT.tumble = false;
-  if (FT.state === 'ride') { FT.kbN = 0; FT.grounded = true; return; }   // in a vehicle: the damage lands, the seat holds them
+// Melee hits (m.melee) stun, but hitstun is its own number, not knockback's: a jab string's early hits stun until the
+// next hit can land if it's thrown quickly (m.link, worked out by the attacker), and anything else stuns
+// STUN_K * kb - STUN_FREE frames (at least STUN_MIN), well short of how long the launch carries them. So most launches
+// leave the victim still flying but free to act again; only big knockback (low health) keeps them stunned for long.
+const STUN_K = 0.32, STUN_FREE = 6, STUN_MIN = 8, LINK_SLACK = 6;
+export function arenaLink(m, f) {   // (attacker) frames from this hit until the string's next hit lands, at its quickest
+  const s = jabString(), nx = S.MOVES[s[(FT.jabI | 0) + 1]];
+  if (!nx || !nx.hb || !nx.hb.length) return 0;
+  const from = m.next ? m.next[1] : Math.ceil((m.iasa || m.total) * 0.5);
+  return Math.max(0, from - f) + Math.min(...nx.hb.map(h => h.f[0])) + LINK_SLACK;
+}
+export function arenaKnock(m) {
+  FT.stun = 0;
+  if (FT.state === 'ride') { FT.kbN = 0; FT.grounded = true; FT.tumble = false; return; }   // in a vehicle: the damage lands, the seat holds them
+  FT.bounced = false;
+  if (m.melee && !FT.dying) {
+    FT.stun = Math.max(STUN_MIN, Math.round((FT.hitKb || 0) * STUN_K) - STUN_FREE, m.link || 0);
+    FT.move = null; FT.charge = 0; FT.jabOn = false; FT.jabFin = false; FT.blocking = false;   // (an interrupted string doesn't cool down)
+    if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);
+    setState('hitstun'); return;
+  }
+  FT.tumble = false;
   if (FT.vel.y > 0.02 || !FT.grounded) {   // launched into the air: ground moves end there
     FT.grounded = false;
     if (FT.state !== 'aerial' && FT.state !== 'airdodge') { FT.move = null; setState('air'); FT.airAnim = 'fall'; FT.airF = 99; }
   }
+}
+// In hitstun: a slight drift of the fighter's own (the launch still carries them)
+export function arenaStunDrift() {
+  if (IN.mag < 0.2) return;
+  withLaunch(() => {
+    const s0 = hsp(), cap = Math.max(s0, runMax() * 0.3), a = 0.004;
+    FT.vel.x += IN.x * a; FT.vel.z += IN.z * a;
+    const s1 = hsp(); if (s1 > cap) { FT.vel.x *= cap / s1; FT.vel.z *= cap / s1; }
+  });
+}
+// A launch in hitstun meeting a surface (normal n) it didn't tech: fast enough, it bounces off and carries on (the first
+// bounce harder: BOUNCE_MUL); otherwise false (the floor: knockdown; a wall: it just stops against it).
+export function arenaBounce(nx, ny, nz) {
+  const k = launch(), v = FT.vel, vn = v.x * nx + v.y * ny + v.z * nz;
+  if (k < BOUNCE_KB || vn >= 0 || FT.t - (FT.techAt ?? -999) <= 20) return false;
+  v.x -= 2 * vn * nx; v.y -= 2 * vn * ny; v.z -= 2 * vn * nz;
+  FT.kbDir.copy(v).normalize();
+  if (ny > 0.5 && FT.kbDir.y < 0.35) { FT.kbDir.y = 0.35; FT.kbDir.normalize(); }   // off the floor: always back up
+  const k2 = k * (FT.bounced ? 0.8 : BOUNCE_MUL); FT.bounced = true;
+  FT.kbN = Math.floor(k2 / KB_DECAY); v.copy(FT.kbDir).multiplyScalar(k2);
+  FT.grounded = false; FT.stun = Math.max(FT.stun, 14); S.hitstop = Math.max(S.hitstop || 0, 4);
+  dustRing(10, 2); if (!sfx(SOUNDS_COMMON['punch hit medium'], 0.45, 0.8)) sfxHit(0.5);
+  return true;
 }
 // Movement control works on the fighter's own velocity: the launch part is set aside while steering, then added back
 function withLaunch(fn) {
@@ -180,6 +236,7 @@ function drive(mul) {
   const tx = IN.x * max, tz = IN.z * max, dx = tx - FT.vel.x, dz = tz - FT.vel.z, dl = Math.hypot(dx, dz), a = max / (IN.mag > 0.2 ? 6 : 4);
   if (dl > a) { FT.vel.x += dx / dl * a; FT.vel.z += dz / dl * a; } else { FT.vel.x = tx; FT.vel.z = tz; }
 }
+const BHOP_CAP = 5;   // strafing (circling) can build speed up to this many times the run (Source-style)
 // Air: normal control up to run speed; past it, Quake-style strafing (only speed along the wish direction is capped,
 // so turning while strafing builds speed). No air friction.
 export function arenaAirMove() { if (IN.mag >= 0.2) withLaunch(airMove); }
@@ -192,7 +249,7 @@ function airMove() {
     const add = max * 0.14 - (FT.vel.x * wx + FT.vel.z * wz);
     if (add > 0) { const a = Math.min(add, max * 0.1); FT.vel.x += wx * a; FT.vel.z += wz * a; }
   }
-  const s2 = hsp(), cap = max * 2.4; if (s2 > cap) { FT.vel.x *= cap / s2; FT.vel.z *= cap / s2; }
+  const s2 = hsp(), cap = max * BHOP_CAP; if (s2 > cap) { FT.vel.x *= cap / s2; FT.vel.z *= cap / s2; }
 }
 // Jumps: a short jump squat (keeps the speed you had). Space still held when it ends: a full hop, else a short hop;
 // letting go early in the rise also cuts it to a short hop. A dodge during the squat is a wavedash.
@@ -203,9 +260,14 @@ function hop() {
   setState('air'); FT.airAnim = 'jump'; FT.airF = 0;
   dustRing(8, 1.5); if (!sfx(SOUNDS_COMMON.jump, 0.4)) sfxHop(1);
 }
+const DJ_TURN = 0.6;
 function djump() {
   FT.vel.y = S.FA.djump; FT.jumps--; FT.ff = false;
-  if (IN.mag > 0.2) { const sp = Math.max(hsp(), runMax() * 0.9); FT.vel.x = IN.x / IN.mag * sp; FT.vel.z = IN.z / IN.mag * sp; }   // redirects, keeping speed
+  if (IN.mag > 0.2) withLaunch(() => {   // never slows you: below 0.9x run it redirects to the stick, faster it only turns DJ_TURN toward it
+    const sp = hsp(), base = runMax() * 0.9;
+    const a = sp < base ? IN.ang : Math.atan2(FT.vel.x, FT.vel.z) + Math.max(-DJ_TURN, Math.min(DJ_TURN, wrap(IN.ang - Math.atan2(FT.vel.x, FT.vel.z))));
+    const s = Math.max(sp, base); FT.vel.x = Math.sin(a) * s; FT.vel.z = Math.cos(a) * s;
+  });
   FT.shCut = false; setState('air'); FT.airAnim = FT.wpn === 1 ? 'jump' : 'djump'; FT.airF = 0;   // weapon out: the plain jump, not the flip (it spins the legs under the aimed torso)
   dustRing(10, 2); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.12)) sfxHop(1.35); voice('djump', 0.5);
 }
@@ -219,11 +281,17 @@ function wallProbe() {   // a wall within about half a metre of the body (runnin
   sphereVsWorld(_wp, 0.9, (nx, ny, nz, pen) => { const hl = Math.hypot(nx, nz); if (Math.abs(ny) > 0.55 || hl < 1e-4 || pen <= best) return; best = pen; FT.wallNx = nx / hl; FT.wallNz = nz / hl; });
   return best > 0;
 }
+// Running along the wall (moving within WR_INTO of its line, not facing into it): a wall-run at the full speed you came
+// in with. Moving or facing at it: a wall jump instead. (The wall has already taken the speed into it off the velocity
+// when touching: FT.wallIn remembers it.)
+const WR_INTO = 0.64, WR_FACE = 0.82;
 function wallStart() {
   const nx = FT.wallNx, nz = FT.wallNz, vn = FT.vel.x * nx + FT.vel.z * nz, tx = FT.vel.x - vn * nx, tz = FT.vel.z - vn * nz, ts = Math.hypot(tx, tz);
+  const vIn = Math.max(-vn, FT.t - FT.wallT < 8 ? FT.wallIn || 0 : 0), sp = Math.hypot(ts, vIn);
+  const faceIn = -(Math.sin(FT.yaw) * nx + Math.cos(FT.yaw) * nz);
+  if (ts < 0.03 || vIn / Math.max(sp, 1e-6) > WR_INTO || faceIn > WR_FACE) { FT.move = null; wallJump(); return; }
   FT.wallJ++; FT.ff = false; FT.move = null; FT.wallT = FT.t;
-  if (ts >= 0.1) { FT.wrDx = tx / ts; FT.wrDz = tz / ts; FT.wrS = Math.max(ts, runMax() * 1.05); FT.vel.y = 0.15; setState('wallrun'); }
-  else { setState('wallclimb'); }
+  FT.wrDx = tx / ts; FT.wrDz = tz / ts; FT.wrS = Math.max(sp, runMax() * 1.05); FT.vel.y = 0.15; setState('wallrun');
   FT.wrRoll = (nx * Math.cos(FT.yaw) - nz * Math.sin(FT.yaw)) > 0 ? -0.75 : 0.75;
   sfxScuff(); dustRing(6, 1.2);
 }
@@ -231,7 +299,7 @@ function wallLogic() {
   const nx = FT.wallNx, nz = FT.wallNz, run = FT.state === 'wallrun';
   const toAir = () => { setState('air'); FT.airAnim = 'fall'; FT.airF = 99; };
   if (took('jump')) {   // kick off
-    const k = run ? 0.75 : 0;
+    const k = run ? 1 : 0;   // a wall-run's kick keeps all its speed
     FT.vel.set(nx * 0.3 + (run ? FT.wrDx * FT.wrS * k : 0), S.FA.djump * 1.05, nz * 0.3 + (run ? FT.wrDz * FT.wrS * k : 0));
     FT.wallT = -99; setState('air'); FT.airAnim = run ? 'djump' : 'walljump'; FT.airF = 0;
     dustRing(8, 1.6); sfxScuff(); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.1)) sfxHop(1.2);
@@ -254,9 +322,10 @@ function wallLogic() {
   }
   if ((FT.t & 3) === 0) kickDust(1, 0.6);
 }
-function wallJump() {
-  const k = IN.mag > 0.2 ? 0.08 : 0;
-  FT.vel.set(FT.wallNx * 0.24 + IN.x * k, S.FA.djump * 0.95, FT.wallNz * 0.24 + IN.z * k);
+function wallJump() {   // off the wall at the speed you hit it with (at least a small push), keeping the speed along it
+  const k = IN.mag > 0.2 ? 0.08 : 0, nx = FT.wallNx, nz = FT.wallNz, vn = FT.vel.x * nx + FT.vel.z * nz;
+  const out = Math.max(0.24, Math.abs(vn), FT.t - FT.wallT < 8 ? (FT.wallIn || 0) * 0.9 : 0);
+  FT.vel.set(FT.vel.x - vn * nx + nx * out + IN.x * k, S.FA.djump * 0.95, FT.vel.z - vn * nz + nz * out + IN.z * k);
   FT.wallJ++; FT.wallT = -99; FT.ff = false;
   setState('air'); FT.airAnim = 'walljump'; FT.airF = 0;
   dustRing(8, 1.6); sfxScuff(); say('Wall jump');
@@ -277,6 +346,8 @@ function dodge() {   // a roll in the stick's direction (none: a backstep), endi
   if (IN.mag < 0.2) IN.ang = FT.yaw + Math.PI;
   startRoll(); FT.rollEnd = IN.ay; useDodge();
 }
+// An L-cancelled or hitfallen aerial (physics.js): every melee cooldown is gone, straight into a jab or a smash
+export function arenaLCancel() { FT.jabOn = false; FT.jabFin = false; FT.hamSwing = false; FT.meleeCD = 0; }
 // Landing from a jump, a fall or an air dodge: straight back to running (no landing lag); Space held hops again
 export function arenaLand() {
   FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; FT.kbN = 0; FT.adUsed = false; FT.wallJ = 0; FT.sideUsed = false;
@@ -667,7 +738,7 @@ function fireScan(G) {
     const w = scanRay.intersectObjects(colliders, false)[0];
     let best = w ? w.distance : G.range, hitT = null;
     for (const T of ts) { const t = rayHits(T, _o, d, best); if (t < best) { best = t; hitT = T; } }
-    { const t = npcRay(_o, d, best); if (t < best) { best = t; hitT = null; } }   // a citizen in the way bursts
+    { const t = npcRay(_o, d, best, true, G.dmg * 2); if (t < best) { best = t; hitT = null; } }   // a citizen (or a body) in the way
     if (hitT) {
       const k = best <= G.near ? 1 : Math.max(0.4, 1 - 0.6 * (best - G.near) / Math.max(1, G.range - G.near));
       const e = per.get(hitT) || { dmg: 0, at: _o.clone().addScaledVector(d, best), d };
@@ -970,7 +1041,7 @@ let bannerT = 0;
 function banner(t) { bannerEl.textContent = t; bannerEl.hidden = false; clearTimeout(bannerT); bannerT = setTimeout(() => { bannerEl.hidden = true; }, 1300); }
 function hitMarker(kill) { xhair.classList.remove('hit', 'kill'); void xhair.offsetWidth; xhair.classList.add(kill ? 'kill' : 'hit'); }
 let lastNow = 0;
-export function arenaFrame(now) { arenaMapFrame(now / 1000, camera); worldFrame(now); arenaTracers(Math.min(0.05, (now - lastNow) / 1000 || 0)); lastNow = now; }
+export function arenaFrame(now) { arenaMapFrame(now / 1000, camera); worldFrame(now); ragFrame(Math.min(0.05, (now - lastNow) / 1000 || 0)); arenaTracers(Math.min(0.05, (now - lastNow) / 1000 || 0)); lastNow = now; }
 export function updateArenaHud() {
   const P = LOCAL || primaryFighter(), F = P.ft;
   if (!F.hpMax) return;

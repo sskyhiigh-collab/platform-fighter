@@ -16,7 +16,7 @@ import { DM } from './dummy.js';
 import { clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
-import { arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
+import { arenaStunDrift, arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
 
 function pummel() {
   pummelHit(S.MOVES.pummel.dmg); S.hitstop = 4; sfxHit(0.25);
@@ -237,9 +237,10 @@ export function stateLogic() {
     case 'downHit': friction(S.FA.friction * 2); if (f >= Math.max(14, clipLen('knockdown_hit' + (FT.downU ? '_up' : '_down')))) setState('getup'); break;   // jolted on the floor, then made to stand
     case 'hitstun': {   // knocked back by another player: no control until the stun runs out
       if (took('shield')) FT.techAt = FT.t;   // a tech, if a surface comes within 20 frames
+      if (S.arena) arenaStunDrift();
       if (FT.grounded) friction(S.FA.friction * 2);
       else { FT.vel.y = fallWithLaunch(FT.vel.y, launchVY(FT.kbDir, FT.kbN), S.FA.gravity, S.FA.terminal); if (!FT.mel) { FT.vel.x *= 0.985; FT.vel.z *= 0.985; } }
-      if (--FT.stun <= 0) { setState(FT.grounded ? 'idle' : 'air'); FT.airAnim = FT.tumble ? 'tumble' : 'fall'; FT.airF = 99; }   // a hard launch leaves you tumbling
+      if (--FT.stun <= 0) { setState(FT.grounded ? 'idle' : 'air'); FT.airAnim = FT.tumble && !S.arena ? 'tumble' : 'fall'; FT.airF = 99; }   // a hard launch leaves you tumbling (arena: free, so no knockdown)
       break;
     }
     case 'victory': friction(S.FA.friction); break;
