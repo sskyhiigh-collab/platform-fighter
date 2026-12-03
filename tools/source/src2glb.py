@@ -207,9 +207,9 @@ class GLTF:
         if norm: a['normalized'] = True
         if minmax: a['min'] = [float(x) for x in np.atleast_1d(arr.min(0))]; a['max'] = [float(x) for x in np.atleast_1d(arr.max(0))]
         s.j['accessors'].append(a); return len(s.j['accessors']) - 1
-    def image(s, im):
+    def image(s, im, png=False):
         b = io.BytesIO()
-        if im.mode == 'RGBA' and np.asarray(im)[..., 3].min() < 250: im.save(b, 'PNG'); mime = 'image/png'
+        if png or im.mode == 'RGBA' and np.asarray(im)[..., 3].min() < 250: im.save(b, 'PNG'); mime = 'image/png'
         else: im.convert('RGB').save(b, 'JPEG', quality=88); mime = 'image/jpeg'
         s.j.setdefault('images', []).append({'bufferView': s.view(b.getvalue()), 'mimeType': mime})
         s.j.setdefault('samplers', [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}])

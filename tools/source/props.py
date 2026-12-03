@@ -27,8 +27,26 @@ def texlib(path):
         G.j['meshes'].append({'name': t.split('/')[1], 'primitives': [{'attributes': {'POSITION': pos, 'TEXCOORD_0': uv}, 'indices': idx, 'material': i}]})
         G.j['nodes'].append({'name': t.split('/')[1], 'mesh': i}); G.j['nodes'][0]['children'].append(len(G.j['nodes']) - 1)
     G.save(path)
+BLOOD = ['decals/blood%d' % i for i in range(1, 7)] + ['decals/flesh/blood%d' % i for i in range(1, 6)]
+def blood(path):
+    """HL2's red blood decals (DecalModulate: the ground times 2x the texture), alpha baked in as fading to neutral grey.
+    Named blood1..6 (the big splats, $decalscale 0.25) and flesh-blood1..5 (hits, $decalscale 0.1)."""
+    G = GLTF(); G.j['nodes'].append({'name': 'blood_decals', 'children': []})
+    pos = G.acc(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], '<f4'), 'VEC3', target=34962, minmax=True)
+    uv = G.acc(np.array([[0, 1], [1, 1], [1, 0], [0, 0]], '<f4'), 'VEC2', target=34962)
+    idx = G.acc(np.array([0, 1, 2, 0, 2, 3], '<u2'), 'SCALAR', 5123, target=34963)
+    G.j['materials'], G.j['meshes'] = [], []
+    for i, t in enumerate(BLOOD):
+        a = np.asarray(decode_vtf(rd('materials/' + t + '.vtf')).convert('RGBA')).astype(np.float32)
+        rgb = 127.5 + (a[..., :3] - 127.5) * (a[..., 3:] / 255)
+        name = t.split('/', 1)[1].replace('/', '-')
+        G.j['materials'].append({'name': name, 'pbrMetallicRoughness': {'baseColorTexture': {'index': G.image(Image.fromarray(rgb.round().astype(np.uint8)), png=True)}}})
+        G.j['meshes'].append({'name': name, 'primitives': [{'attributes': {'POSITION': pos, 'TEXCOORD_0': uv}, 'indices': idx, 'material': i}]})
+        G.j['nodes'].append({'name': name, 'mesh': i}); G.j['nodes'][0]['children'].append(len(G.j['nodes']) - 1)
+    G.save(path)
 if __name__ == '__main__':
     only = sys.argv[1:]
     for k, m in PROPS.items():
         if not only or k in only: export_model('models/' + m, os.path.join(OUT, k + '.glb'), static=True)
     if not only or 'tex' in only: texlib(os.path.join(OUT, 'mesa-materials.glb'))
+    if not only or 'blood' in only: blood(os.path.join(OUT, 'blood-decals.glb'))

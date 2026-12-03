@@ -247,6 +247,6 @@ export function applyInput(F) {
   if (F.aim !== NO_AIM) { AIM.ang = F.aim / 1000; AIM.t = 8; }
   if (F.press) for (let i = 0; i < ACTS.length; i++) if (F.press & (1 << i)) {
     BUF[ACTS[i]] = 6;
-    if (ACTS[i] === 'shield' && !FT.grounded) FT.lc = LC_WINDOW;
+    if ((ACTS[i] === 'shield' || S.arena && ACTS[i] === 'dodge') && !FT.grounded) FT.lc = LC_WINDOW;   // (arena: Shift)
   }
 }

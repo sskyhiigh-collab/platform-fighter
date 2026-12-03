@@ -99,14 +99,14 @@ export function applyHit(m) {
     if (!FT.kbDir) FT.kbDir = v1.clone();
     FT.kbDir.set(m.hx * Math.cos(a), Math.sin(a), m.hz * Math.cos(a));
     FT.vel.copy(FT.kbDir).multiplyScalar(sp); FT.kbN = Math.floor(sp / KB_DECAY);
-    FT.stun = meleeHitstun(kb); FT.tumble = kb > TUMBLE_KB; FT.kbHard = kb > 150; FT.mel = true;
+    FT.stun = meleeHitstun(kb); FT.hitKb = kb; FT.tumble = kb > TUMBLE_KB; FT.kbHard = kb > 150; FT.mel = true;
     FT.tumbleC = a > 1.05 ? 'tumble_up' : a > 0.35 && a < 2.8 ? 'tumble_mid' : 'tumble_down';
     flinch = flinchLevel(kb);
     S.hitstop = meleeHitlag(m.dmg, mel.el); FT.diPend = true;   // DI: read on the last frame of hitlag (fighter.js)
   } else {
     const kb = (m.kb + m.kg * FT.pct / 100) / Math.sqrt(S.FA.weight || 1) * (m.kbMul || 1), a = m.a * Math.PI / 180;
     FT.vel.set(m.hx * Math.cos(a) * kb, Math.sin(a) * kb, m.hz * Math.cos(a) * kb);
-    FT.stun = oldHitstun(kb); FT.tumble = kb > 0.35; FT.kbHard = kb > 0.6; FT.mel = false;
+    FT.stun = oldHitstun(kb); FT.hitKb = kb / 0.00345; FT.tumble = kb > 0.35; FT.kbHard = kb > 0.6; FT.mel = false;
     FT.tumbleC = a > 1.05 ? 'tumble_up' : 'tumble_mid';
     flinch = kb < 0.15 ? 1 : kb < 0.3 ? 2 : 3;
     S.hitstop = Math.min(14, Math.floor(3 + m.dmg / 3));
@@ -123,7 +123,7 @@ export function applyHit(m) {
   const rel = m.hy != null ? (m.hy - FT.pos.y) / (CHARS[S.charId].height || 1.72) : 0.55;
   FT.hitClip = FT.grounded && wasGrounded ? 'hitstun_' + flinchHeight(rel) + flinch : 'hitstun_air' + flinch;
   FT.topF = 0;
-  if (S.arena) { FT.comboBy = m.from ?? -1; arenaKnock(); }   // arena: knockback, but no hitstun
+  if (S.arena) { FT.comboBy = m.from ?? -1; arenaKnock(m); }   // arena: its own hitstun for melee, knockback only otherwise
   else {
   FT.move = null; FT.charge = 0; FT.comboBy = m.from ?? -1;
   if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // face the attacker

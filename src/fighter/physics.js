@@ -7,7 +7,7 @@ import { IN } from '../core/input.js';
 import { FT, hsp, say, setState } from './state.js';
 import { dustRing, startMove } from './actions.js';
 import { hitGround, wallTech } from './recovery.js';
-import { arenaLand, arenaWall } from '../arena/arena.js';
+import { arenaBounce, arenaLand, arenaLCancel, arenaWall } from '../arena/arena.js';
 
 // --- Collision: ground probe under the feet, three body spheres for walls and ceilings ---
 const BODY = [[0.4, 0.3], [0.95, 0.3], [1.35, 0.24]];
@@ -24,8 +24,9 @@ function resolveBody() {
       const hx = nx / hl, hz = nz / hl, push = Math.min(r, pen / hl);
       bc.x += hx * push; bc.z += hz * push;
       const vn = FT.vel.x * hx + FT.vel.z * hz;
-      if (S.arena) arenaWall(hx, hz, vn);                     // wall jumps, wall splats
-      if (vn < 0) { FT.vel.x -= vn * hx; FT.vel.z -= vn * hz; }
+      if (S.arena) arenaWall(hx, hz, vn);                     // wall jumps, wall splats, bounces
+      const vn2 = FT.vel.x * hx + FT.vel.z * hz;              // (a bounce has turned it round)
+      if (vn2 < 0) { FT.vel.x -= vn2 * hx; FT.vel.z -= vn2 * hz; }
     });
     FT.pos.set(bc.x, bc.y - h, bc.z);
   }
@@ -38,6 +39,7 @@ function leaveGround() {
 function landNow() {
   const vy = FT.vel.y, s = FT.state;
   if (s === 'hitstun' || s === 'air' && FT.airAnim === 'tumble') {   // a tech, or knockdown (recovery.js)
+    if (S.arena && s === 'hitstun' && arenaBounce(0, 1, 0)) return;   // arena: a hard launch bounces off the floor
     if (hitGround(vy)) return;
     if (s === 'hitstun') { FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; return; }   // reeling: stays stunned on its feet
   }
@@ -51,7 +53,7 @@ function landNow() {
   else if (s === 'aerial') {
     const m = FT.move;
     if (FT.f >= m.ac[0] && FT.f <= m.ac[1]) {   // lcLag: the move's own L-cancelled lag (frame data); else a third
-      if (FT.lc > 0 || FT.hf) { lag = m.lcLag ?? Math.max(S.FA.landLag, Math.round(m.landLag / 3)); say(FT.lc > 0 ? 'L-cancel' : 'Hitfall'); FT.lcFlash = 8; } else lag = m.landLag;
+      if (FT.lc > 0 || FT.hf) { lag = m.lcLag ?? Math.max(S.FA.landLag, Math.round(m.landLag / 3)); say(FT.lc > 0 ? 'L-cancel' : 'Hitfall'); FT.lcFlash = 8; if (S.arena) arenaLCancel(); } else lag = m.landLag;
       if (m.landClip) { clip = m.landClip; fit = true; }
     }
   } else if (s === 'airdodge' || s === 'fallspecial') {
@@ -66,7 +68,7 @@ export function fighterPhysics() {
   if (FT.state === 'grabbed' || FT.state === 'ledge' || FT.state === 'ledgeClimb' || FT.state === 'ride') return;   // placed by the holder / by the ledge
   const p = FT.pos, v = FT.vel;
   // fast movement (a hard launch) goes in steps of at most 0.25 m, each checked against walls, so it can't pass through one
-  const n = Math.max(1, Math.min(6, Math.ceil(Math.hypot(v.x, v.z) / 0.25)));
+  const n = Math.max(1, Math.min(12, Math.ceil(Math.hypot(v.x, v.z) / 0.25)));
   for (let k = 1; k < n; k++) { p.x += v.x / n; p.z += v.z / n; resolveBody(); }
   p.x += v.x / n; p.z += v.z / n;
   if (FT.dropT > 0) FT.dropT--;

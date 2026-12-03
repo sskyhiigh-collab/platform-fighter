@@ -17,6 +17,7 @@ import { targets, touches } from './targets.js';
 import { queueHit } from './takeHit.js';
 import { ACTIVE, LOCAL } from './context.js';
 import { npcPoint } from '../arena/world.js';
+import { arenaLink } from '../arena/arena.js';
 import { BOUNCE_VY, throwStunMul, oldHitstun, KB_DECAY, TUMBLE_KB, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback } from './melee.js';
 
 // --- Hitboxes ---
@@ -124,7 +125,8 @@ export function hitDummy(hb, at, T = DM) {
     if (T.ft) queueHit(T, { dmg, ns: true }); else { DM.pct += dmg; DM.flash = 8; }
     S.hitstop = Math.min(lag, 6);
   } else if (T.ft) {                                                  // another fighter: it takes the hit once every fighter has moved
-    queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce });
+    const melee = S.arena && !hb.proj && !hb.dir, link = melee && FT.jabOn && !FT.jabFin && FT.state === 'attack' ? arenaLink(cm, FT.f) : 0;   // arena hitstun (arena.js arenaKnock)
+    queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce, melee, link });
     S.hitstop = lag;
   } else if (mel) {                                                   // the dummy, with Melee knockback (weight 100)
     DM.pct += dmg;

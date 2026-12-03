@@ -28,6 +28,7 @@ import { ACTIVE, FIGHTERS, LOCAL, withFighter } from '../fighter/context.js';
 import { CHARS } from '../fighter/registry.js';
 import { groundAt, sphereVsWorld } from '../world/collision.js';
 import { ARENA } from './map.js';
+import { RAGS, RHIT, makeRagdoll, ragBlast, ragClear, ragHips, ragHurt, ragPoint, ragPush, ragRay, ragRemove } from './ragdoll.js';
 import { arenaDamage, arenaReflect, mapColliders, rayHits, tracer } from './arena.js';
 
 export const W = { on: false, runes: [], weps: [], drops: [], vehicles: [], npcs: [], rockets: [], gibs: [], decals: [], props: [], tick: 0, lastT: 0 };
@@ -119,13 +120,14 @@ export function worldStart() {
   }
   ARENA.vehicles.forEach((v, i) => W.vehicles.push(makeVehicle(v, i)));
   for (const p of ARENA.props || []) W.props.push(makeProp(p));
-  startNpcs();
+  startNpcs(); loadDecals();
 }
 export function worldStop() {
   W.on = false; G.visible = false;
   for (const o of [...G.children]) G.remove(o);
   for (const V of W.vehicles) if (V.eng) { try { V.eng.o.stop(); } catch (e) {} }
   W.runes = []; W.weps = []; W.drops = []; W.vehicles = []; W.npcs = []; W.rockets = []; W.gibs = []; W.decals = []; W.props = [];
+  ragClear();
   for (const C of FIGHTERS) { C.ft.rune = null; C.ft.pick = null; if (C.ft.wpn === 2) C.ft.wpn = 0; }
 }
 
@@ -261,7 +263,8 @@ export function explode(at, ownerSlot, R = ROCKET_R, dmg = ROCKET_DMG) {
     withFighter(owner || C, () => { if (owner) gearHit(C, { pos: at }, hit); });
     if (!owner) withFighter(C, () => arenaDamage(hit.dmg, null));
   }
-  for (const N of W.npcs) if (N.alive && N.pos.distanceTo(at) < R + 0.5) gib(N, _v.copy(N.pos).sub(at).setY(1).normalize());
+  for (const N of W.npcs) if (N.alive && N.pos.distanceTo(at) < R + 0.5) killNpc(N, _v.copy(N.pos).sub(at).setY(1).normalize(), 0);
+  ragBlast(at, R + 0.5, dmg * 1.2);   // bodies thrown, corpses' parts torn off
   for (const B of W.props) if (!B.dead) { const d = _v.subVectors(B.pos, at), l = d.length(); if (l < R + B.r) { const k = 1 - l / (R + B.r); d.y = Math.max(d.y, 0) + 0.6; d.normalize(); kickProp(B, d.x * 0.55 * k, d.y * 0.45 * k, d.z * 0.55 * k, dmg * k, ownerSlot, true); } }
   for (const V of W.vehicles) if (!V.dead) { const dist = V.pos.distanceTo(at); if (dist < R + V.def.hl) damageVehicle(V, dmg * 5 * Math.max(0.2, 1 - dist / (R + V.def.hl)), ownerSlot, _v.copy(V.pos).sub(at).normalize()); }
   npcAlarm(at, 35);
@@ -580,7 +583,17 @@ function vehicleTick(V) {
     for (const N of W.npcs) {
       if (!N.alive) continue;
       const dx = N.pos.x - V.pos.x, dz = N.pos.z - V.pos.z;
-      if (Math.abs(dx * nlx + dz * nlz) < D.hw + 0.4 && Math.abs(dx * nfx + dz * nfz) < D.hl + 0.4 && Math.abs(N.pos.y - V.pos.y) < 2) gib(N, _v.copy(V.vel).normalize().setY(0.5));
+      if (Math.abs(dx * nlx + dz * nlz) < D.hw + 0.4 && Math.abs(dx * nfx + dz * nfz) < D.hl + 0.4 && Math.abs(N.pos.y - V.pos.y) < 2) {
+        const R = killNpc(N, _v.copy(V.vel).normalize().setY(0.5), sp * 90); if (R) ragPush(R, _v.copy(V.vel).setY(Math.max(0, V.vel.y) + sp * 0.3), 1.1);
+      }
+    }
+    if (sp > 0.05) for (const R of RAGS) {   // bodies on the ground: knocked along (and, fast, torn apart)
+      if (R.hitT > W.tick) continue;
+      ragHips(R, _v); const dx = _v.x - V.pos.x, dz = _v.z - V.pos.z;
+      if (Math.abs(dx * nlx + dz * nlz) < D.hw + 0.3 && Math.abs(dx * nfx + dz * nfz) < D.hl + 0.3 && Math.abs(_v.y - V.pos.y - 0.5) < 1.5) {
+        R.hitT = W.tick + 15; ragPush(R, _v.copy(V.vel).setY(Math.max(0, V.vel.y) + sp * 0.3), 1.1);
+        if (sp > 0.2 && R.parts) ragHurt(R, 'torso', sp * 60, null);
+      }
     }
     if (sp > 0.2) npcAlarm(V.pos, 9);
   }
@@ -645,7 +658,8 @@ function vShot(V, C, o, d, GN, dmg, hitK, thick = 1) {
   const dir = _v3.set(d.x + rx * sx, d.y + sy, d.z + rz * sx).normalize();
   const h = castShot(o, dir, 140, V);
   if (h.T) { const l = Math.hypot(dir.x, dir.z) || 1; withFighter(C, () => gearHit(h.T, { pos: h.at }, { dmg: Math.round(dmg * 10) / 10, ...hitK, el: 'normal', dir: [dir.x / l, dir.z / l], g: 96 })); }
-  else if (h.npc) gib(h.npc, dir);
+  else if (h.npc) killNpc(h.npc, dir, dmg * 2, { o, d: dir });
+  else if (h.rag) ragHurt(h.rag, h.part, dmg * 2, dir);
   else if (h.veh) damageVehicle(h.veh, dmg * 2.5, C.slot, dir);
   else if (h.prop) kickProp(h.prop, dir.x * 0.08, 0.02, dir.z * 0.08, dmg, C.slot);
   for (let i = 0; i < thick; i++) tracer(o, h.at, GN.tracer);
@@ -658,7 +672,7 @@ const _hit = { at: new THREE.Vector3(), T: null, npc: null, veh: null, prop: nul
 export function castShot(o, d, max, skipV) {
   ray.set(o, d); ray.far = max;
   const w = ray.intersectObjects(mapColliders(), false)[0];
-  let best = w ? w.distance : max; _hit.T = _hit.npc = _hit.veh = _hit.prop = null;
+  let best = w ? w.distance : max; _hit.T = _hit.npc = _hit.veh = _hit.prop = _hit.rag = null;
   for (const C of FIGHTERS) {
     if (C.ft.dead || C.ft.dying || skipV && skipV.seats.includes(C)) continue;
     const t = rayHits(C, o, d, best); if (t < best) { best = t; _hit.T = C; }
@@ -666,6 +680,7 @@ export function castShot(o, d, max, skipV) {
   for (const N of W.npcs) if (N.alive) { const t = capsuleRay(N.pos, 0.45, 1.8, o, d, best); if (t < best) { best = t; _hit.T = null; _hit.npc = N; } }
   for (const V of W.vehicles) if (V !== skipV && !V.dead) { const t = vehicleRay(V, o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = null; _hit.veh = V; } }
   for (const B of W.props) if (!B.dead) { const t = propRay(B, o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = _hit.veh = null; _hit.prop = B; } }
+  { const t = ragRay(o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = _hit.veh = _hit.prop = null; _hit.rag = RHIT.R; _hit.part = RHIT.part; } }
   _hit.at.copy(o).addScaledVector(d, best); return _hit;
 }
 function vehicleRay(V, o, d, max) {   // the body as a sphere round its middle
@@ -896,14 +911,17 @@ function capsuleRay(P, r, h, o, d, max) {
   return te < max && y > P.y && y < P.y + h ? te : Infinity;
 }
 // Hitscan: the nearest citizen along a ray (gibbed when kill), or Infinity
-export function npcRay(o, d, max, kill = true) {
+export function npcRay(o, d, max, kill = true, dmg = 8) {
   if (!W.on) return Infinity;
-  let best = max, hit = null;
+  let best = max, hit = null, rh = null;
   for (const N of W.npcs) if (N.alive) { const t = capsuleRay(N.pos, 0.45, 1.8, o, d, best); if (t < best) { best = t; hit = N; } }
   let hp = null; for (const B of W.props) if (!B.dead) { const t = propRay(B, o, d, best); if (t < best) { best = t; hp = B; hit = null; } }
-  if (hit && kill) gib(hit, d);
+  { const t = ragRay(o, d, best); if (t < best) { best = t; rh = { R: RHIT.R, part: RHIT.part }; hit = hp = null; } }   // a body on the ground
+  if ((hit || rh) && kill) { const hx = o.x + d.x * (best + 0.4), hz = o.z + d.z * (best + 0.4); bloodDecal(hx, hz, o.y + d.y * best, false); }   // sprayed behind the hit
+  if (hit && kill) killNpc(hit, d, dmg, { o, d });
+  if (rh && kill) ragHurt(rh.R, rh.part, dmg, d);
   if (hp && kill) kickProp(hp, d.x * 0.08, 0.02, d.z * 0.08, 6, ACTIVE && ACTIVE.slot);   // a bullet: a nudge and some damage
-  return hit || hp ? best : Infinity;
+  return hit || hp || rh ? best : Infinity;
 }
 // A point with reach r (a projectile, a melee hitbox): gibs a citizen it touches
 export function npcPoint(p, r, dir, dmg = 5) {
@@ -919,35 +937,83 @@ export function npcPoint(p, r, dir, dmg = 5) {
   for (const N of W.npcs) {
     if (!N.alive) continue;
     const dx = p.x - N.pos.x, dz = p.z - N.pos.z;
-    if (dx * dx + dz * dz < (r + 0.4) ** 2 && p.y > N.pos.y - r && p.y < N.pos.y + 1.85 + r) { gib(N, dir ? _v2.copy(dir).normalize() : _v2.set(-dx, 0.5, -dz).normalize().negate()); return true; }
+    if (dx * dx + dz * dz < (r + 0.4) ** 2 && p.y > N.pos.y - r && p.y < N.pos.y + 1.85 + r) { killNpc(N, dir ? _v2.copy(dir).normalize() : _v2.set(-dx, 0.5, -dz).normalize().negate(), dmg, { p }); return true; }
   }
+  const R = ragPoint(p, r);   // a body: the part it touches (once per 10 frames)
+  if (R && R.hitT <= W.tick) { R.hitT = W.tick + 10; ragHurt(R, RHIT.part, dmg, dir ? _v2.copy(dir) : _v2.set(0, -1, 0)); return true; }
   return false;
 }
 // ---------- gibs: a burst of blood and bones ----------
 const GIB_MODELS = ['skull', 'rib', 'rib', 'scapula', 'spine'].map(n => 'models/arena/gib-' + n + '.glb');
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0x9a0a0a }), bloodMat2 = new THREE.MeshBasicMaterial({ color: 0xd01818 });
 const mistMat = new THREE.MeshBasicMaterial({ color: 0xb01010, transparent: true, opacity: 0.6, depthWrite: false });
-const decalMat = new THREE.MeshBasicMaterial({ color: 0x6a0606, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-export function gib(N, dir) {
-  if (!N.alive) return;
-  N.alive = false; N.respawnT = 1500; if (N.m) N.m.visible = false;
-  const at = _v.copy(N.pos).setY(N.pos.y + 1.1), push = dir ? _v3.copy(dir) : _v3.set(0, 0, 0);
-  sfxAt('hGib', at, 0.9); sfxAt('hGibSplat', at, 0.7);
-  npcAlarm(N.pos, 18);
-  if (isQuiet()) return;
-  for (let i = 0; i < 90; i++) emit(at, _v2.set(rnd() - 0.5, rnd() * 1.1 - 0.2, rnd() - 0.5).normalize().multiplyScalar(4 + rnd() * 11).addScaledVector(push, 5), i % 3 ? bloodMat : bloodMat2, 0.6 + rnd() * 0.7, 0.16 + rnd() * 0.22, 1);
-  for (let i = 0; i < 16; i++) emit(at, _v2.set(rnd() - 0.5, rnd() * 0.5, rnd() - 0.5).multiplyScalar(4).addScaledVector(push, 2), mistMat, 0.9, 0.9 + rnd() * 0.8, 0.05);
-  spawnRing(at, 1.6);
-  GIB_MODELS.forEach(p => model(p, g => {
-    const o = g.scene.clone(); shadows(o); o.position.copy(at); G.add(o);
-    W.gibs.push({ m: o, vel: new THREE.Vector3(rnd() - 0.5, 0.15 + rnd() * 0.25, rnd() - 0.5).multiplyScalar(0.5).addScaledVector(push, 0.12), spin: new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.5), life: 480 });
+// HL2's blood decals (models/arena/blood-decals.glb): DecalModulate, i.e. the ground times twice the texture (grey leaves it be)
+const DECAL_GEO = new THREE.PlaneGeometry(1, 1), DECALS = {}, BIG = [1, 2, 3, 4, 5, 6].map(i => 'blood' + i), SMALL = [1, 2, 3, 4, 5].map(i => 'flesh-blood' + i);
+function loadDecals() {
+  if (Object.keys(DECALS).length) return;
+  model('models/arena/blood-decals.glb', g => g.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const t = o.material.map; t.encoding = THREE.LinearEncoding; t.needsUpdate = true;
+    DECALS[o.material.name] = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, fog: false, blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcColorFactor, polygonOffset: true, polygonOffsetFactor: -2 });
   }));
-  const g = groundAt(N.pos.x, N.pos.z, N.pos.y + 1, N.pos.y - 3);
-  if (g) {
-    const dm = new THREE.Mesh(new THREE.CircleGeometry(1.1 + rnd() * 0.6, 14), decalMat.clone()); dm.rotation.x = -Math.PI / 2; dm.position.set(N.pos.x, g.y + 0.03, N.pos.z); G.add(dm);
-    W.decals.push({ m: dm, life: 1500 });
-    if (W.decals.length > 20) { const o = W.decals.shift(); G.remove(o.m); }
+}
+// A blood decal on the ground at (x, z) (big: a splat, 128 px at $decalscale 0.25; else a hit, 64 px at 0.1; Source units)
+function bloodDecal(x, z, y, big) {
+  const L = big ? BIG : SMALL, mat = DECALS[L[(rnd() * L.length) | 0]]; if (!mat) return;
+  const g = groundAt(x, z, y + 0.5, y - 3); if (!g) return;
+  const m = new THREE.Mesh(DECAL_GEO, mat); m.rotation.set(-Math.PI / 2, 0, rnd() * 6.28);
+  m.scale.setScalar((big ? 128 * 0.25 : 64 * 0.1) * 0.0254 * (0.85 + rnd() * 0.3)); m.position.set(x, g.y + 0.02, z); m.renderOrder = 2; G.add(m);
+  W.decals.push({ m, life: 3600 });
+  if (W.decals.length > 60) { const o = W.decals.shift(); G.remove(o.m); }
+}
+// Citizens' skeleton (Source's ValveBiped; the loader drops the dot), by the ragdoll's joint names
+const CIT_RIG = (() => { const b = n => 'ValveBipedBip01_' + n; return { hips: b('Pelvis'), spine: [b('Spine'), b('Spine1'), b('Spine2')], torso: b('Spine4'), head: b('Head1'),
+  shL: b('L_UpperArm'), elL: b('L_Forearm'), fistL: b('L_Hand'), shR: b('R_UpperArm'), elR: b('R_Forearm'), fistR: b('R_Hand'),
+  hipL: b('L_Thigh'), knL: b('L_Calf'), footL: b('L_Foot'), toeL: b('L_Toe0'), hipR: b('R_Thigh'), knR: b('R_Calf'), footR: b('R_Foot'), toeR: b('R_Toe0') }; })();
+// A citizen killed: they drop as a ragdoll that stays 30 s; the hit's damage goes to the part it struck (hit: a ray { o, d }
+// or a point { p }; none: the torso), so a big enough hit tears it off at once. Returns the body (null: burst whole).
+function killNpc(N, dir, dmg = 0, hit = null) {
+  if (!N.alive) return null;
+  N.alive = false; N.respawnT = 1500;
+  npcAlarm(N.pos, 18);
+  let R = null;
+  if (N.m) {
+    N.m.position.copy(N.pos); N.m.updateMatrixWorld(true);
+    R = makeRagdoll(N.m, CIT_RIG, { kind: 'npc', life: 1800, parts: true, vel: _v.subVectors(N.pos, N.prev), onGib: npcGib });
+    N.m.visible = false;
   }
+  if (!R) { gibBurst(_v.copy(N.pos).setY(N.pos.y + 1.1), dir, true, GIB_MODELS); return null; }
+  sfxAt('cPain', N.pos, 0.8);
+  const old = RAGS.filter(r => r.kind === 'npc'); if (old.length > 14) ragRemove(old[0]);
+  if (dmg > 0) {
+    let part = 'torso';
+    if (hit && hit.d && ragRay(hit.o, hit.d, 999) < Infinity && RHIT.R === R) part = RHIT.part;
+    else if (hit && hit.p && ragPoint(hit.p, 0.6) === R) part = RHIT.part;
+    ragHurt(R, part, dmg, dir);
+  } else if (dir) ragPush(R, dir, 0.05);
+  return R;
+}
+const PART_GIBS = { head: ['skull'], armL: ['scapula'], armR: ['scapula'], handL: ['rib'], handR: ['rib'], legL: ['spine'], legR: ['spine'], footL: ['rib'], footR: ['rib'] };
+function npcGib(R, part, at, dir) {
+  if (part === 'torso') gibBurst(at, dir, true, GIB_MODELS);
+  else gibBurst(at, dir, false, PART_GIBS[part].map(n => 'models/arena/gib-' + n + '.glb'));
+}
+// A burst of blood and bones at `at` (big: a whole body, with a pool on the ground; else a part)
+function gibBurst(at, dir, big, models) {
+  at = at.clone(); const push = dir ? _v3.copy(dir).normalize() : _v3.set(0, 0, 0);
+  sfxAt(big ? 'hGib' : 'hGibSplat', at, big ? 0.9 : 0.75); if (big) sfxAt('hGibSplat', at, 0.7);
+  if (isQuiet()) return;
+  const n = big ? 90 : 30, sp = big ? 1 : 0.6;
+  for (let i = 0; i < n; i++) emit(at, _v2.set(rnd() - 0.5, rnd() * 1.1 - 0.2, rnd() - 0.5).normalize().multiplyScalar((4 + rnd() * 11) * sp).addScaledVector(push, 5 * sp), i % 3 ? bloodMat : bloodMat2, 0.6 + rnd() * 0.7, (0.16 + rnd() * 0.22) * (big ? 1 : 0.7), 1);
+  for (let i = 0; i < (big ? 16 : 5); i++) emit(at, _v2.set(rnd() - 0.5, rnd() * 0.5, rnd() - 0.5).multiplyScalar(4 * sp).addScaledVector(push, 2 * sp), mistMat, 0.9, (0.9 + rnd() * 0.8) * (big ? 1 : 0.6), 0.05);
+  if (big) spawnRing(at, 1.6);
+  const pv = push.clone();
+  models.forEach(p => model(p, g => {
+    const o = g.scene.clone(); shadows(o); o.position.copy(at); G.add(o);
+    W.gibs.push({ m: o, vel: new THREE.Vector3(rnd() - 0.5, 0.15 + rnd() * 0.25, rnd() - 0.5).multiplyScalar(0.5).addScaledVector(pv, 0.12), spin: new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.5), life: 480 });
+  }));
+  for (let i = 0; i < (big ? 5 : 2); i++) { const a = rnd() * 6.28, d = rnd() * (big ? 0.8 : 0.3); bloodDecal(at.x + Math.cos(a) * d + pv.x * 0.3 * i, at.z + Math.sin(a) * d + pv.z * 0.3 * i, at.y, true); }
 }
 function reviveNpc(N) {   // somewhere along the graph away from everyone
   let best = 0, bd = -1;
@@ -1006,7 +1072,7 @@ export function worldFrame(now) {
     else g.m.rotation.set(g.m.rotation.x + g.spin.x, g.m.rotation.y + g.spin.y, g.m.rotation.z + g.spin.z);
     if (g.life < 60) g.m.position.y -= dt * 0.3;
   }
-  for (let i = W.decals.length - 1; i >= 0; i--) { const d = W.decals[i]; d.life -= dt * 60; d.m.material.opacity = Math.min(0.85, d.life / 300); if (d.life <= 0) { G.remove(d.m); W.decals.splice(i, 1); } }
+  for (let i = W.decals.length - 1; i >= 0; i--) { const d = W.decals[i]; d.life -= dt * 60; if (d.life <= 0) { G.remove(d.m); W.decals.splice(i, 1); } }
 }
 // The carrier's look: a ring at the feet and their rune over the head (fighter.js render, fighter bound)
 export function renderCarrier() {
