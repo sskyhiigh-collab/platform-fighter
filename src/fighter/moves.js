@@ -2,7 +2,7 @@
 import { FT, fwdX, fwdZ } from './state.js';
 import { STAND } from './poses.js';
 
-// --- Donny Domingo's moves: a fast, heavy rushdown brawler. Frames count from 1. hb: hitboxes on a joint with radius, damage,
+// --- Captain Falcon's moves: a fast, heavy rushdown brawler. Frames count from 1. hb: hitboxes on a joint with radius, damage,
 // launch angle (deg, 0 = forward, 90 = up, >90 = behind, 270 = straight down), base knockback and growth per 100%
 // (m/frame). g: hitbox group (each group can connect once per move, so multi-hit moves use several groups).
 // iasa: first frame you can act again. ac: aerial auto-cancel window (landing outside it is only 4 frames).

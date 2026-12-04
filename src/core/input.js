@@ -125,10 +125,10 @@ document.getElementById('atkBtn').addEventListener('touchstart', e => { e.preven
 // Rollback netcode sends and replays these frames, so every machine simulates from exactly the same inputs.
 // pad: held while the attack button in play came from a controller (its aerial directions are on the C-stick)
 export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad',
-  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2'];   // the last eleven: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon)
+  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2', 'hopMode'];   // the last twelve: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon; hopMode: Z in the air, short / full auto-hops)
 // Arena mode keys: Shift dodge, E / R / X / V the four abilities (neutral, side, up, down special), C crouch (fast fall,
 // hitfall), 1 / 2 (or the wheel) melee / weapon
-const ARENA_KEYMAP = { ' ': 'jump', f: 'grab', q: 'smash', shift: 'dodge', e: 'ab1', r: 'ab2', x: 'ab3', v: 'ab4', c: 'crouch', '1': 'wpn0', '2': 'wpn1', '3': 'wpn2', t: 'reload', g: 'use' };
+const ARENA_KEYMAP = { ' ': 'jump', f: 'grab', q: 'smash', shift: 'dodge', e: 'ab1', r: 'ab2', x: 'ab3', v: 'ab4', c: 'crouch', '1': 'wpn0', '2': 'wpn1', '3': 'wpn2', t: 'reload', g: 'use', z: 'hopMode' };
 export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)
 const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
 export const NO_AIM = -9999;
@@ -163,7 +163,7 @@ function liveHeld(a, mag) {
   }
   if (PAD.held[a]) return true;
   if (S.d2) switch (a) {
-    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'jump': return keys.has(' ') && !keys.has('z') || S.touchJump;   // Z + Space: a short-hop macro (the press jumps, Z keeps it from counting as held)
     case 'shield': return keys.has('shift') || keys.has('l');
     case 'atk': return keys.has('j') || keys.has('mouse0');
     case 'spec': return keys.has('k') || keys.has('mouse2');
@@ -172,7 +172,7 @@ function liveHeld(a, mag) {
     default: return false;   // up / down / crouch come from the stick (captureInput)
   }
   switch (a) {
-    case 'jump': return keys.has(' ') || S.touchJump;
+    case 'jump': return keys.has(' ') && !keys.has('z') || S.touchJump;   // Z + Space: short-hop macro
     case 'shield': return keys.has('shift');
     case 'crouch': return keys.has('c');
     case 'upMod': return keys.has('e');

@@ -19,6 +19,7 @@ import { ACTIVE, LOCAL } from './context.js';
 import { npcPoint } from '../arena/world.js';
 import { arenaLink } from '../arena/arena.js';
 import { BOUNCE_VY, throwStunMul, oldHitstun, KB_DECAY, TUMBLE_KB, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback } from './melee.js';
+import { CHARS } from './registry.js';
 
 // --- Hitboxes ---
 const hbMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.38, depthWrite: false });
@@ -38,6 +39,7 @@ export function boneBox(hb, out) {
   const G = S.GLB, o = hb.o;
   if (G.ready && G.byIdx && G.byIdx[hb.bone]) {
     const s = G.model.scale.x, b = G.byIdx[hb.bone];
+    if (CHARS[S.charId].meleeBones && hb.bone > 1) { b.localToWorld(out.set(o[0], o[1], o[2])); return hb.size * s; }   // a rig ripped from Melee (Jigglypuff): the data's own bone axes
     if (hb.bone === 1) { b.getWorldPosition(out); out.add(hbO.set(o[0], o[1], o[2]).multiplyScalar(s).applyAxisAngle(UP, FT.yaw)); }
     else b.localToWorld(out.set(o[2], o[1], o[0]));
     return hb.size * s;
@@ -59,7 +61,7 @@ export function hookOut(m, f) {
 export function processHitboxes() {
   if (FT.state !== 'attack' && FT.state !== 'aerial') return;
   const m = FT.move;
-  if (m.hook && FT.f >= m.hook.from && FT.f <= m.hook.hold) {   // the claw grabs whoever it touches on its way out
+  if (m.hook && !m.hook.noGrab && FT.f >= m.hook.from && FT.f <= m.hook.hold) {   // the claw grabs (noGrab: only drawn, Sheik's chain) whoever it touches on its way out
     const d = HOOK_GUN + hookOut(m, FT.f);
     hbP.set(FT.pos.x + fwdX() * d, FT.pos.y + HOOK_Y, FT.pos.z + fwdZ() * d);
     if (S.showHB && used < hbPool.length) { const h = hbPool[used++]; h.material = grabMat; h.position.copy(hbP); h.scale.setScalar(HOOK_R); h.visible = true; }
@@ -80,7 +82,7 @@ export function processHitboxes() {
     if (T) { startHold(T); return; }
   }
   for (const hb of m.hb) {
-    if (FT.f < hb.f[0] || FT.f > hb.f[1]) continue;
+    if (FT.f < hb.f[0] || FT.f > hb.f[1] || hb.off) continue;   // off: switched off by its move (Rollout too slow to hit)
     if (!hb.quiet && (!FT.swish || hb.f[0] === FT.f) && FT.swishF !== FT.t) { FT.swish = true; FT.swishF = FT.t; swingSfx(hb); }
     if (hb.bone != null) hb.r = boneBox(hb, hbP);
     else if (hb.s) { jointWorld(hb.s[0], hbA); jointWorld(hb.s[1], hbP); hbP.sub(hbA).multiplyScalar(hb.t).add(hbA); }
@@ -128,6 +130,8 @@ export function hitDummy(hb, at, T = DM) {
     const melee = S.arena && !hb.proj && !hb.dir, link = melee && FT.jabOn && !FT.jabFin && FT.state === 'attack' ? arenaLink(cm, FT.f) : 0;   // arena hitstun (arena.js arenaKnock)
     queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce, melee, link });
     S.hitstop = lag;
+  } else if (mel && /^sleep/.test(mel.el || '')) {                    // Sing on the dummy: asleep (still) for 95 + 2 x percent frames
+    if (DM.grounded) { DM.vel.set(0, 0, 0); DM.kbN = 0; DM.stun = 95 + 2 * Math.round(DM.pct); DM.flash = 8; }
   } else if (mel) {                                                   // the dummy, with Melee knockback (weight 100)
     DM.pct += dmg;
     const kb = meleeKnockback(mel, dmg, DM.pct - dmg, 100), a = meleeAngle(hb.a, kb, DM.grounded) * Math.PI / 180, sp = launchSpeed(kb);

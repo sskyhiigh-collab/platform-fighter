@@ -1,0 +1,4 @@
+// Character index 10 (skin10): attributes and grabs/throws, generated from "attributes_skin10.json" and "throws_skin10.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const SHEIK_ATTR = {"weight":90.0,"gravity":0.11999999731779099,"fallSpeed":2.130000114440918,"fastFallSpeed":3.0,"walkSpeed":1.2000000476837158,"runSpeed":1.7999999523162842,"initialDash":1.7000000476837158,"initialDashSpeed":1.7000000476837158,"dashFrames":7,"traction":0.07999999821186066,"airFriction":0.03999999910593033,"airSpeed":0.800000011920929,"airAccelerationBase":0.03999999910593033,"airAccelerationAdditional":0.019999999552965164,"jumpSquat":3,"jumpHeight":32.66666628420353,"shortHopHeight":19.08166896396637,"doubleJumpHeight":39.52666791732113,"emptyLandingLag":4,"canWallJump":true,"jumpHInitial":0.800000011920929,"jumpHMax":1.399999976158142,"maxJumps":2};
+export const SHEIK_THROWS = {};

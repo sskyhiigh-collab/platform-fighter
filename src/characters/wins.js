@@ -13,7 +13,7 @@ function win(list, after) {
 
 // Pound-for-pound pride: winds up, throws a huge uppercut at the sky, then drops into his boxer's guard and shadowboxes
 const GUARD = { y: -0.05, lean: 0.12, hP: -0.1, aLf: 1.0, aLo: 0.35, aLe: 2.1, aRf: 0.9, aRo: 0.35, aRe: 2.2, lLf: 0.35, lLk: 0.45, lRf: -0.25, lRk: 0.4, lLo: 0.18, lRo: 0.18 };
-const donny = win([
+const falcon = win([
   [0, {}],
   [14, { y: -0.14, lean: 0.35, tY: -0.55, aRf: -0.4, aRe: 1.7, aLf: 0.9, aLe: 1.9, lLf: 0.55, lLk: 0.9, lRf: -0.3, lRk: 0.6 }],
   [24, { y: 0.05, lean: -0.18, hP: -0.4, tY: 0.35, aRf: 2.95, aRo: 0.12, aRe: 0.12, aLf: 0.6, aLe: 2.0, lLf: 0.12, lLk: 0.15, lRf: -0.12, lRk: 0.1 }],
@@ -23,7 +23,7 @@ const donny = win([
 
 // Showing off: crouch, a tucked backflip, a stuck landing, then a cocky point at the camera with a hand on the hip
 const TUCK = { lean: 0.5, hP: 0.3, aLf: 1.2, aLe: 1.6, aRf: 1.2, aRe: 1.6, lLf: 1.5, lLk: 2.2, lRf: 1.5, lRk: 2.2 };
-const spark = win([
+const fox = win([
   [0, {}],
   [8, { y: -0.2, lean: 0.4, aLf: -0.7, aRf: -0.7, lLf: 0.9, lLk: 1.6, lRf: 0.9, lRk: 1.6 }],
   [14, { ...TUCK, y: 0.4, flip: -0.6 }],
@@ -33,7 +33,7 @@ const spark = win([
 ], (o, t) => { o.y += Math.abs(Math.sin(t * 0.12)) * 0.02; o.hP += Math.sin(t * 0.06) * 0.05; });
 
 // The officer's salute: blade raised before the face, swept down and out, a short formal bow, then he stands at ease, unsmiling
-const baron = win([
+const marth = win([
   [0, {}],
   [20, { aRf: 1.55, aRe: 1.5, aRo: -0.1, tY: 0.1, hP: 0.05 }],
   [46, { aRf: 1.55, aRe: 1.5, aRo: -0.1, tY: 0.1, hP: 0.05 }],
@@ -44,7 +44,7 @@ const baron = win([
 ]);
 
 // Rears up and drums his chest, then throws both arms up to the sun that powers him
-const ganno = (() => {
+const dk = (() => {
   const keys = [[0, {}], [12, { lean: 0.05, y: -0.05, lLf: 0.4, lLk: 0.8, lRf: 0.4, lRk: 0.8, lLo: 0.3, lRo: 0.3, aLf: 1.4, aLe: 2.0, aRf: 1.4, aRe: 2.0, aLo: 0.5, aRo: 0.5 }]];
   for (let i = 0; i < 8; i++) {
     const L = i % 2 === 0, k = 18 + i * 6;
@@ -57,7 +57,7 @@ const ganno = (() => {
 
 // Not sure he really won: scratches his head, scuffs a toe, then a goofy spin jump and an awkward thumbs-up
 const SCRATCH = { aRf: 2.5, aRo: 0.3, hP: 0.25, tY: -0.25, lean: 0.08, lRf: 0.15 };
-const dave = win([
+const luigi = win([
   [0, {}],
   [18, { ...SCRATCH, aRe: 2.3 }], [26, { ...SCRATCH, aRe: 1.95 }], [34, { ...SCRATCH, aRe: 2.3 }], [42, { ...SCRATCH, aRe: 1.95 }], [50, { ...SCRATCH, aRe: 2.3 }],
   [62, { hP: 0.32, lean: 0.12, aLf: 0.2, aRf: 0.2, aLo: 0.1, aRo: 0.1, aLe: 0.3, aRe: 0.3, lRf: 0.35, lRk: 0.6, lRo: -0.1 }],
@@ -69,4 +69,4 @@ const dave = win([
   [138, { spin: TAU, aRf: 1.45, aRe: 1.3, aRo: -0.15, aLf: 0.1, aLo: 1.0, aLe: 0.3, lean: -0.08, hP: 0.05, tY: 0.2, lLo: 0.1, lRo: 0.15 }],
 ], (o, t) => { o.tY += Math.sin(t * 0.09) * 0.08; });
 
-export const WINS = { donny, spark, baron, ganno, dave };   // Boy From Pluto plays his own victory clips
+export const WINS = { falcon, fox, marth, dk, luigi };   // Link plays his own victory clips

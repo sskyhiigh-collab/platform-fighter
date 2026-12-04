@@ -65,13 +65,14 @@ export function applyHit(m) {
   if (S.arena) { const b = arenaBlock(m); if (b) return b; const w = worldHitMod(m); if (w) return w; }   // arena: blocking from the front; runes, the Ham (world.js)
   v1.copy(FT.pos).y += 0.9;
   const mv = FT.move, countering = (FT.state === 'attack' || FT.state === 'aerial') && mv && mv.counter && FT.f >= mv.counter[0] && FT.f <= mv.counter[1];
-  // arena: a reflector (Spark's Static Field, while held) sends any projectile or bullet back as an energy shot;
+  // arena: a reflector (Fox's Static Field, while held) sends any projectile or bullet back as an energy shot;
   // melee still gets through it
   if (S.arena && countering && mv.reflect && (m.proj || m.ns && m.from != null)) { arenaReflect(m); mv.onCounter(); return 'counter'; }
   if (m.ns) {    // stray shots and pummels: damage only (a counter just absorbs a shot)
     if (countering) { if (mv.reflect) mv.onCounter(); return 'counter'; }   // a reflector catches the shot
-    if (S.arena) arenaDamage(m.dmg, m.from); else FT.pct += m.dmg;
-    sfxHit(0.1); return 'damage';
+    if (S.arena) arenaDamage(m.dmg, m.from, m.hs); else FT.pct += m.dmg;
+    if (!(S.arena && LOCAL && (ACTIVE === LOCAL || m.from === LOCAL.slot))) sfxHit(0.1);   // (arena: your hits and hurts play the hit and hurt sounds instead)
+    return 'damage';
   }
   const mel = m.mel;
   if (FT.state === 'shield') {
@@ -85,12 +86,23 @@ export function applyHit(m) {
     if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // turn on the attacker
     mv.onCounter(); return 'counter';
   }
+  if ((FT.state === 'attack' || FT.state === 'aerial') && mv && mv.onHurt) mv.onHurt();   // Melee's take_dmg_cb (Sheik loses her stored needles)
   if (FT.state === 'grabbed') escapeHolder();
   if (GRIP.P) grabRelease();
   if (ACTIVE === LOCAL) DM.held = false;
   const wasGrounded = FT.grounded, wasDown = FT.state === 'down' || FT.state === 'downHit'; FT.ledgeFresh = true;
   if (S.arena) FT.pct = arenaPct();   // arena: knockback and hitstun grow as health drops
   FT.pct += m.dmg;
+  FT.sleep = false;
+  // The sleep element (Jigglypuff's Sing): a grounded fighter falls asleep where they stand for Melee's 95 + 2 x percent
+  // frames (mashing cuts it, stateMachine.js); no knockback. In the air it does nothing.
+  if (mel && /^sleep/.test(mel.el || '')) {
+    if (!FT.grounded) return;
+    FT.vel.set(0, 0, 0); FT.kbN = 0; FT.move = null; FT.charge = 0; FT.tumble = false; FT.mel = true; FT.sleep = true;
+    FT.stun = 95 + 2 * Math.round(FT.pct); FT.hitClip = 'hitstun_low1'; FT.topF = 0; S.hitstop = 0;
+    setState('hitstun');
+    return;
+  }
   let flinch;                       // knockback on a 0-1 scale of how hard it was, for the reaction
   FT.kbN = 0;
   if (mel) {

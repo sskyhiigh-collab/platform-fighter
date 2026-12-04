@@ -1,4 +1,4 @@
-// Boy From Pluto: a blue alien swordsman with a bag of tools (character index 6, skin6). Moves, rig bone map, props, throws.
+// Link (character index 6, skin6): Melee's Link, ripped from the user's files. Moves, rig bone map, props, throws.
 // Model models/pluto.glb, clips models/pluto-anims.glb, data pluto-frames.js / pluto-attrs.js (tools/gen-data.py, from
 // "work folder (temp files)/boy from pluto"). Held props are separate models (models/pluto-<prop>.glb) on their bones.
 import { S } from '../state.js';
@@ -15,8 +15,8 @@ import { PLUTO_FD as FD } from './pluto-frames.js';
 // The rig (48 joints, T-pose facing +z): spine 01-03, neck 04, head 05, cap 06-08; left arm 09 (collar) 10-12 with the
 // sword bone 13 and fingers 14-23; right arm 24 (collar) 25-27 with the item bone 28 and fingers 29-38; 39 on the back
 // (the sheath); legs 40-43 left, 44-47 right. He's left-handed: the sword is in his left hand, the shield in his right.
-RIGS.pluto = { hips: 'joint_01', spine: ['joint_02', 'joint_03'], torso: 'joint_03', head: 'joint_05', shL: 'joint_10', elL: 'joint_11', fistL: 'joint_12', shR: 'joint_25', elR: 'joint_26', fistR: 'joint_27',
-  hipL: 'joint_40', knL: 'joint_41', footL: 'joint_42', toeL: 'joint_43', hipR: 'joint_44', knR: 'joint_45', footR: 'joint_46', toeR: 'joint_47' };
+// Melee's own rig (75 joints, joint_NN = the JObj index, as the frame data's bones), mapped from PlCo.dat's parts table (elbow / fist: the joints at the elbow and wrist)
+RIGS.pluto = { hips: 'joint_02', spine: ['joint_17'], torso: 'joint_17', head: 'joint_39', shL: 'joint_20', elL: 'joint_22', fistL: 'joint_23', shR: 'joint_52', elR: 'joint_54', fistR: 'joint_55', hipL: 'joint_06', knL: 'joint_07', footL: 'joint_09', toeL: 'joint_10', hipR: 'joint_12', knR: 'joint_13', footR: 'joint_15', toeR: 'joint_16' };
 
 // Movement the attributes file doesn't cover (accelerations, wavedash, jump drift); the rest comes from pluto-attrs.js
 export const PLUTO_FA = {
@@ -32,14 +32,13 @@ const doing = re => (FT.state === 'attack' || FT.state === 'aerial') && FT.move 
 const RANG_AT = 24;
 const bowOut = () => doing(/^nspecial/) || FT.wpn === 1 && FT.state !== 'attack' && FT.state !== 'aerial',   /* arena: the bow as his weapon */ hooking = () => doing(/^(dash)?grab$/), bombInHand = () => FT.bomb > 0,
   rangInHand = () => doing(/^sspecial(N|Alt|AirN|AirAlt)$/) && FT.f < RANG_AT;
+// Melee's Link model has his sword, sheath and shield in it (shown and hidden by its own motions), so only the tools
+// are props: they ride his hands' item bones (joint_36 left, joint_67 right)
 export const PLUTO_PROPS = [
-  { model: 'models/pluto-sword.glb', bone: 'joint_13', show: () => !bowOut() },
-  { model: 'models/pluto-sword-sheathed.glb', bone: 'joint_39', show: bowOut },
-  { model: 'models/pluto-bow.glb', bone: 'joint_13', show: bowOut },
-  { model: 'models/pluto-shield.glb', bone: 'joint_28', show: () => !bowOut() && !hooking() && !bombInHand() && !rangInHand() },
-  { model: 'models/pluto-hookshot.glb', bone: 'joint_28', show: hooking },
-  { model: 'models/pluto-bomb.glb', bone: 'joint_28', show: bombInHand },
-  { model: 'models/pluto-boomerang.glb', bone: 'joint_28', show: rangInHand },
+  { model: 'models/pluto-bow.glb', bone: 'joint_36', show: bowOut },
+  { model: 'models/pluto-hookshot.glb', bone: 'joint_67', show: hooking },
+  { model: 'models/pluto-bomb.glb', bone: 'joint_67', show: bombInHand },
+  { model: 'models/pluto-boomerang.glb', bone: 'joint_67', show: rangInHand },
 ];
 export const PLUTO_GEAR = { arrow: 'models/pluto-arrow.glb', rang: 'models/pluto-boomerang.glb', bomb: 'models/pluto-bomb.glb' };
 

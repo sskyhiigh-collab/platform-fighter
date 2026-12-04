@@ -13,7 +13,7 @@ load = lambda f: json.load(open(os.path.join(W, f), encoding='utf-8'))
 has = lambda f: os.path.exists(os.path.join(W, f))
 ATTR = next((f for f in ('attributes_skin%s_1.json' % n, 'attributes_skin%s.json' % n) if has(f)), None)
 FDF = next(f for f in ('framedata_skin%s.json' % n, 'framedata_skin%s_1.json' % n, 'framedata%s_1.json' % n) if has(f))
-KEEP = {'totalFrames', 'iasa', 'hitFrames', 'chargeFrame', 'autoCancelBefore', 'autoCancelAfter', 'landingLag', 'lcancelledLandingLag', 'throw', 'projectiles', 'projectileHitboxes'}
+KEEP = {'ev', 'totalFrames', 'iasa', 'hitFrames', 'chargeFrame', 'autoCancelBefore', 'autoCancelAfter', 'landingLag', 'lcancelledLandingLag', 'throw', 'projectiles', 'projectileHitboxes'}
 BOX = ['bone', 'damage', 'size', 'x', 'y', 'z', 'angle', 'kbGrowth', 'weightDepKb', 'baseKb', 'element', 'shieldDamage', 'sfx', 'hitGrounded', 'hitAirborne', 'hitboxInteraction']
 fd = {}
 for k, v in load(FDF).items():

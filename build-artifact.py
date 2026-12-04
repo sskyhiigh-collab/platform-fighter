@@ -55,19 +55,32 @@ if os.path.isdir(snd_root):
     groups = {}
     for dp, _, fs in os.walk(snd_root):
         for f in sorted(fs):
-            if f.lower().endswith('.wav'):
-                rel = os.path.relpath(os.path.join(dp, f), snd_root).replace(os.sep, '/')[:-4]
+            if f.lower().endswith(('.wav', '.ogg')):   # keys: the path without .wav (an .ogg keeps its extension)
+                rel = os.path.relpath(os.path.join(dp, f), snd_root).replace(os.sep, '/')
+                if rel.lower().endswith('.wav'): rel = rel[:-4]
                 top = rel.split('/')[0] if '/' in rel else 'common'
                 groups.setdefault(top, []).append(rel)
     for g, rels in sorted(groups.items()):
         lines = ['window.PACKED_SOUNDS = window.PACKED_SOUNDS || {};']
         for rel in rels:
-            data = base64.b64encode(open(os.path.join(snd_root, rel + '.wav'), 'rb').read()).decode()
+            data = base64.b64encode(open(os.path.join(snd_root, rel if rel.endswith('.ogg') else rel + '.wav'), 'rb').read()).decode()
             lines.append('window.PACKED_SOUNDS[%r] = %r;' % (rel, data))
         js = 'sounds/' + re.sub(r'[^A-Za-z0-9._-]', '-', g) + '.js'
         open(os.path.join(out, js), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
         tags.append('<script src="%s"></script>' % js)
         published.append(js)
+# Textures (textures/*.png): one script, window.PACKED_TEXTURES[path] = a data URL (core/util.js texUrl reads it)
+tex_root = os.path.join(here, 'textures')
+if os.path.isdir(tex_root):
+    lines = ['window.PACKED_TEXTURES = window.PACKED_TEXTURES || {};']
+    for f in sorted(os.listdir(tex_root)):
+        if f.lower().endswith('.png'):
+            data = base64.b64encode(open(os.path.join(tex_root, f), 'rb').read()).decode()
+            lines.append('window.PACKED_TEXTURES[%r] = %r;' % ('textures/' + f, 'data:image/png;base64,' + data))
+    os.makedirs(os.path.join(out, 'textures'), exist_ok=True)
+    open(os.path.join(out, 'textures', 'pack.js'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    tags.append('<script src="textures/pack.js"></script>')
+    published.append('textures/pack.js')
 anchor = '<script type="importmap">\n'
 assert s.count(anchor) == 1
 s = s.replace(anchor, ''.join(t + '\n' for t in tags) + anchor)

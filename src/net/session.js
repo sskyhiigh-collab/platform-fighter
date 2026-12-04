@@ -16,7 +16,8 @@ import { resimMute } from '../core/audio.js';
 import { setQuiet } from '../core/particles.js';
 import { S } from '../state.js';
 
-export const DELAY = 2, MAX_RB = 8, RING = 32, SEND_MAX = 24, HASH_EVERY = 120;
+export let DELAY = 2;   // input delay in frames; 3 in rooms of more than 8 (re-simulating 30 fighters costs more, so roll back less)
+export const MAX_RB = 8, RING = 32, SEND_MAX = 24, HASH_EVERY = 120;
 export const RB = { on: false, frame: 0, stalls: 0, rollbacks: 0, resimmed: 0, maxRb: 0, desync: -1, adv: 0 };
 // Input frames travel as [x, z, held, press, aim, lock, quit, ay, ap, tpx, tpy, tpz]: the last five are arena mode's
 // crosshair (yaw and pitch in milliradians, the world point under it in centimetres), whole numbers so every machine
@@ -37,9 +38,9 @@ let rbTo = Infinity;
 const pendH = new Map(), myH = new Map(), theirH = new Map();
 
 export function rbStart(active) {
-  slots = active.slice(); RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1; RB.syncs = 0; RB.corr = 0;
+  slots = active.slice(); DELAY = slots.length > 8 ? 3 : 2; RB.on = true; RB.frame = 0; RB.stalls = RB.rollbacks = RB.resimmed = RB.maxRb = 0; RB.desync = -1; RB.syncs = 0; RB.corr = 0;
   rbTo = Infinity; states = []; stateF.length = 0; pendH.clear(); myH.clear(); theirH.clear(); pendSync.clear(); lastSyncG = -1;
-  for (let s = 0; s < 4; s++) { IN[s] = []; used[s] = []; conf[s] = -1; gone[s] = Infinity; ack[s] = -1; lastFr[s] = 0; theirAdv[s] = 0; }
+  for (let s = 0; s < 32; s++) { IN[s] = []; used[s] = []; conf[s] = -1; gone[s] = Infinity; ack[s] = -1; lastFr[s] = 0; theirAdv[s] = 0; }
   for (const s of slots) { for (let f = 0; f < DELAY; f++) IN[s][f] = NEUTRAL; conf[s] = DELAY - 1; }   // everyone starts with DELAY empty frames
 }
 export function rbStop() { RB.on = false; }
@@ -101,7 +102,7 @@ function accept(s, f, a) {
 export function rbOnInput(m) {
   const s = m.from;
   if (!RB.on || s === NET.me || gone[s] !== Infinity || !slots.includes(s)) return;
-  if (m.ak) ack[s] = m.ak[NET.me];
+  if (m.ak) ack[s] = m.ak[slots.indexOf(NET.me)] ?? -1;
   if (m.fr != null) { lastFr[s] = m.fr; theirAdv[s] = m.adv || 0; }
   for (let k = 0, f = m.f; k + N - 1 < m.i.length; k += N, f++) {
     if (f <= conf[s]) continue;
@@ -114,7 +115,7 @@ function sendInputs() {
   from = Math.max(0, from);
   const to = Math.min(conf[me], from + SEND_MAX - 1), flat = [];
   for (let f = from; f <= to; f++) flat.push(...IN[me][f]);
-  const ak = [0, 1, 2, 3].map(s => gone[s] === Infinity ? conf[s] : -1);
+  const ak = slots.map(s => gone[s] === Infinity ? conf[s] : -1);   // indexed by position in slots
   NET.send({ t: 'in', f: from, i: flat, ak, fr: RB.frame, adv: RB.adv }, true);
 }
 // Frame advantage: how far ahead of the others I run. Both sides see each other's frame late by the same latency,

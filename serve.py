@@ -20,7 +20,7 @@ PUBLIC = '--public' in sys.argv                       # --public: listen on ever
 PORT = int(ARGS[0]) if ARGS else 8765
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # What the server will hand out: the game and its assets (never .git, the work folder, settings or docs)
-ALLOWED = ('/index.html', '/css/', '/src/', '/models/', '/sounds/', '/favicon.ico', '/tools/', '/previews/')
+ALLOWED = ('/index.html', '/css/', '/src/', '/models/', '/sounds/', '/favicon.ico', '/tools/', '/previews/', '/textures/')
 
 
 # ---------- WebSocket relay: rooms by peer id, messages passed between peers ----------
@@ -104,7 +104,7 @@ def relay(handler):
 class Handler(http.server.SimpleHTTPRequestHandler):
     # Windows can map .js to text/plain in the registry, which stops ES modules from loading: set the types here
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
-                      '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+                      '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf',
                       '.glb': 'model/gltf-binary', '.wav': 'audio/wav', '.json': 'application/json'}
 
     def __init__(self, *a, **k):

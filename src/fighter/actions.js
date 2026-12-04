@@ -1,4 +1,5 @@
 // Fighter actions: dash, jump, shield, roll, spot dodge, attacks, aerials, wavedash, air dodge, drift, gravity
+import { resetEvents } from './events.js';
 import { S } from '../state.js';
 import { rnd, v1, v2, wrap } from '../core/util.js';
 import { emit, matDust, matSpark } from '../core/particles.js';
@@ -47,6 +48,7 @@ export function startMove(n) {
   let m = S.MOVES[n];
   if (m.angled) { n = pickAngle(m.angled); m = S.MOVES[n]; }
   if (m.pick) { n = m.pick(); m = S.MOVES[n]; }   // a move that picks its variant as it starts (a held direction, a charge level)
+  resetEvents();
   FT.move = m; FT.moveName = n; FT.hf = false; FT.ubRev = false; FT.hit.clear(); FT.charge = 0; FT.swish = false; FT.rmF = -1;
   if (m.throw) { const T = GRIP.P || (DM.held ? DM : null); if (T) for (let g = 0; g < 16; g++) FT.hit.add(g + (T.k || 0) * 100); }   // a throw's hitboxes are for bystanders
   if (m.storable && FT.stored > 0) { FT.charge = FT.stored; FT.stored = 0; }
@@ -120,7 +122,7 @@ export function startRoll() {
   CUR.spin += wrap(FT.yaw - face); FT.yaw = face;        // turn the body smoothly into the roll
   setState('roll'); sfxScuff();
 }
-// Holding an item (Boy From Pluto's bomb, FT.bomb > 0): any attack, special or grab throws it instead, toward the stick,
+// Holding an item (Link's bomb, FT.bomb > 0): any attack, special or grab throws it instead, toward the stick,
 // the lock-on target or straight ahead; up (E) throws it up, down (C) throws it down (on the ground: sets it at his feet)
 const THROW_KEYS = ['atk', 'smash', 'spec', 'specUp', 'specDown', 'grab', 'up', 'down', 'usmash', 'dsmash'];
 function tryItemThrow(ground) {
@@ -181,7 +183,9 @@ function tryAerial() {
   startMove(n); return true;
 }
 export function doubleJump() {
-  FT.vel.y = S.FA.djump; FT.vel.x = IN.x * S.FA.djumpH; FT.vel.z = IN.z * S.FA.djumpH;
+  // multi-jumps (S.FA.djumps, Jigglypuff's five): each mid-air jump has its own take-off speed, in order (Melee)
+  const J = S.FA.djumps, k = J ? Math.min(J.length, Math.max(1, S.FA.maxJumps - FT.jumps)) : 1;
+  FT.vel.y = J ? J[k - 1] : S.FA.djump; FT.vel.x = IN.x * S.FA.djumpH; FT.vel.z = IN.z * S.FA.djumpH; FT.djN = k;
   FT.jumps--; FT.ff = false; setState('air'); FT.airAnim = 'djump'; FT.airF = 0;
   dustRing(10, 2); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.12)) sfxHop(1.35); voice('djump', 0.5);
 }

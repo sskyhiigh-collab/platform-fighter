@@ -1,0 +1,4 @@
+// Character index 9 (skin9): attributes and grabs/throws, generated from "attributes_skin9.json" and "throws_skin9.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const FALCO_ATTR = {"weight":80.0,"gravity":0.17000000178813934,"fallSpeed":3.0999999046325684,"fastFallSpeed":3.5,"walkSpeed":1.399999976158142,"runSpeed":1.5,"initialDash":1.899999976158142,"initialDashSpeed":1.899999976158142,"dashFrames":11,"traction":0.07999999821186066,"airFriction":0.019999999552965164,"airSpeed":0.8299999833106995,"airAccelerationBase":0.05000000074505806,"airAccelerationAdditional":0.019999999552965164,"jumpSquat":5,"jumpHeight":49.441173650504865,"shortHopHeight":10.617646680674344,"doubleJumpHeight":43.68622081597745,"emptyLandingLag":4,"canWallJump":true,"jumpHInitial":0.699999988079071,"jumpHMax":1.7000000476837158,"maxJumps":2};
+export const FALCO_THROWS = {};
