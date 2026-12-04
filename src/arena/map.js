@@ -3,10 +3,12 @@
 // Layout (local metres, floor at y 0, walls at +-32): a raised centre plateau with ramps north and south and a launch
 // pad on top; four corner towers reached by jump pads; catwalks along the east and west walls (launch pads beside the
 // plateau throw you up onto them); two floating mid platforms; cover pillars; health packs on the high ground.
+import { whispyReset } from './whispy.js';
 import * as THREE from 'three';
 import { scene } from '../core/renderer.js';
 import { addMeshCollider, buildCollision } from '../world/collision.js';
 import { MESA, buildMesa, mesaFrame } from './mesa.js';
+import { MELEE_MAPS } from './melee-maps.js';
 
 const O = new THREE.Vector3(600, 0, 600);
 // ARENA: the map in play (its fields are swapped by useMap); Foundry is built here, Red Mesa (mesa.js) on first use
@@ -101,12 +103,16 @@ function foundryFrame(t) {
 
 // ---------- Maps ----------
 const FOUNDRY = { ...ARENA, frame: foundryFrame };
-export const MAPS = { foundry: FOUNDRY, mesa: MESA };
+export const MAPS = { foundry: FOUNDRY, mesa: MESA, ...MELEE_MAPS };   // the Melee-themed maps: melee-maps.js
 export function useMap(id) {
-  const M = id === 'mesa' ? buildMesa() : FOUNDRY;
+  const M = id === 'mesa' ? buildMesa() : MELEE_MAPS[id] ? MELEE_MAPS[id].build() : FOUNDRY;
   for (const m of Object.values(MAPS)) m.group.visible = false;
   for (const k of Object.keys(ARENA)) delete ARENA[k];
   Object.assign(ARENA, M);
+  if (ARENA.whispy) whispyReset(ARENA.whispy);   // (each match starts him over)
   return ARENA;
 }
-export function arenaMapFrame(t, cam) { if (ARENA.id === 'mesa') mesaFrame(t, cam); else foundryFrame(t); }
+// The stage's song for a match, from r (0-1; online the host's, so every machine plays the same one): Melee's rule
+// (Ground_801C28CC, behaviour 6) takes the alternate when chance > a roll of 0-99
+export function pickMusic(M, r) { const m = M.music; return !m ? null : m.alt && Math.floor(r * 100) < m.chance ? m.alt : m.main; }
+export function arenaMapFrame(t, cam) { if (ARENA.id === 'mesa') mesaFrame(t, cam); else if (ARENA.frame) ARENA.frame(t); }

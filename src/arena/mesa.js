@@ -112,6 +112,7 @@ function loadTextures() {
 // A converted HL2 prop (models/arena/<name>.glb), static: at local (x, y, z), turned ry, scaled s. collide: its own mesh
 // joins the collision world (once every prop has loaded, the grid is rebuilt)
 let propsPending = 0;
+export const mesaReady = () => MESA.built && propsPending === 0;
 function prop(name, x, y, z, ry = 0, s = 1, collide = true) {
   propsPending++;
   loadGlb('models/arena/' + name + '.glb', g => {
@@ -353,11 +354,12 @@ export function buildMesa() {
   for (const [x, z] of [[40, 50], [-48, 52], [-52, -20], [32, -28], [-30, 40], [80, -60], [-82, -50], [70, 78]]) prop(hash(x, z) < 0.5 ? 'rock-a' : 'rock-e', x, H(x, z) + 1.2 * 0.55, z, hash(z, x) * 6, 0.55);
 
   // ---- pickups (world.js places their models) ----
-  MESA.runes.push({ id: 'king', at: W3(9, 22.4, 6), respawn: 5400 });           // 90 s: the rarest
-  MESA.runes.push({ id: 'crit', at: W3(25, 15.6, -80), respawn: 2700 });
-  MESA.runes.push({ id: 'strength', at: W3(-30, 6.2, -88), respawn: 2700 });
-  MESA.runes.push({ id: 'reflect', at: W3(62, 1, 0), respawn: 2700 });
-  MESA.runes.push({ id: 'agility', at: W3(0, 17, 92), respawn: 2700 });
+  // first: frames until the first one appears (none at the start, then one after another); respawn: after it's taken
+  MESA.runes.push({ id: 'crit', at: W3(25, 15.6, -80), first: 1200, respawn: 2700 });       // 20 s, then every 45 s
+  MESA.runes.push({ id: 'agility', at: W3(0, 17, 92), first: 1800, respawn: 2700 });
+  MESA.runes.push({ id: 'strength', at: W3(-30, 6.2, -88), first: 2400, respawn: 2700 });
+  MESA.runes.push({ id: 'reflect', at: W3(62, 1, 0), first: 3000, respawn: 2700 });
+  MESA.runes.push({ id: 'king', at: W3(9, 22.4, 6), first: 7200, respawn: 9000 });          // 2 min, then every 2.5 min: the rarest
   MESA.weapons.push({ id: 'rocket', at: W3(-6, 12, -9), respawn: 1800 });
   MESA.weapons.push({ id: 'rocket', at: W3(-62, H(-62, -40), -40), respawn: 1800 });
   MESA.weapons.push({ id: 'ham', at: W3(0, 7.35, -51), respawn: 3600, chance: 0.5 });   // on a rooftop in town; spawns less often

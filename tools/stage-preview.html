@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stage preview</title>
+<style>html, body { margin: 0; height: 100%; background: #20242c; overflow: hidden; } canvas { display: block; }
+#l { position: fixed; left: 6px; top: 6px; color: #fff; font: 12px monospace; text-shadow: 0 0 3px #000; }</style>
+</head>
+<body>
+<div id="l"></div>
+<!-- Renders a ripped stage model (tools/melee-rip/mstage.py): four views (front, top, two three-quarter) of the nodes picked.
+     Usage: serve the game folder, open tools/stage-preview.html?model=../models/arena/melee-battlefield.glb&only=g6&hide=g6_j12
+     only / hide: comma-separated node name prefixes. labels=1 writes each node's name at its centre. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search), path = q.get('model');
+  const only = (q.get('only') || '').split(',').filter(Boolean), hide = (q.get('hide') || '').split(',').filter(Boolean);
+  const W = innerWidth, H = innerHeight;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(W, H); renderer.outputEncoding = THREE.sRGBEncoding; renderer.setClearColor(0x20242c); renderer.setScissorTest(true);
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x666677, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.6); sun.position.set(1, 2, 1.5); scene.add(sun);
+  new THREE.GLTFLoader().load(path, g => {
+    const root = g.scene; scene.add(root); const box = new THREE.Box3(), names = [];
+    root.traverse(o => { if (!o.isMesh) return; const n = o.name || o.parent.name;
+      o.visible = (!only.length || only.some(p => n.startsWith(p))) && !hide.some(p => n.startsWith(p));
+      if (o.visible) { box.expandByObject(o); names.push(n); } });
+    const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+    document.getElementById('l').textContent = names.join(' ') + '  centre ' + c.toArray().map(v => v.toFixed(0)) + ' r ' + r.toFixed(0);
+    const views = [[0, 0.15, 1], [0, 1, 0.001], [1, 0.5, 1], [-1, 0.4, -0.6]];
+    views.forEach((d, i) => {
+      const cam = new THREE.PerspectiveCamera(40, (W / 2) / (H / 2), r / 100, r * 20), v = new THREE.Vector3(...d).normalize();
+      cam.position.copy(c).addScaledVector(v, r * 2.6); cam.lookAt(c);
+      const x = (i % 2) * W / 2, y = (i < 2 ? 1 : 0) * H / 2;
+      renderer.setViewport(x, y, W / 2, H / 2); renderer.setScissor(x, y, W / 2, H / 2); renderer.render(scene, cam);
+    });
+    document.title = 'ready';
+  });
+})();
+</script>
+</body>
+</html>

@@ -7,12 +7,12 @@
 </head>
 <body>
 <!-- Renders a fighter model on its own: front and three-quarter views side by side.
-     Usage: serve the game folder, open tools/model-preview.html?model=../models/dave.glb&name=Dave -->
+     Usage: serve the game folder, open tools/model-preview.html?model=../models/luigi.glb&name=Luigi -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
 (() => {
-  const q = new URLSearchParams(location.search), path = q.get('model') || '../models/dave.glb';
+  const q = new URLSearchParams(location.search), path = q.get('model') || '../models/luigi.glb';
   const W = innerWidth, H = innerHeight;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(1); renderer.setSize(W, H); renderer.outputEncoding = THREE.sRGBEncoding;

@@ -1,38 +1,39 @@
 // Fighter sounds: which files each fighter's moves, voice and steps play
 import { S } from '../state.js';
-import { SOUNDS_COMMON, ac, sfx, sfxStop, sfxWhoosh } from '../core/audio.js';
+import { SOUNDS_COMMON, ac, sfx, sfxCue, sfxStop, sfxWhoosh } from '../core/audio.js';
 import { FT } from './state.js';
 import { CHARS } from './registry.js';
 
 // Every file any table names, so they can be loaded (and packed for the Artifact) up front
 export const SOUND_FILES = () => {
   const out = new Set(Object.values(SOUNDS_COMMON).flat());
+  for (const c of Object.values(CHARS)) { if (c.victory) out.add(c.victory); if (c.announce) out.add('narrator/' + c.announce); }   // fanfares, the narrator's names
   for (const t of Object.values(CHARS).map(c => c.sounds).filter(t => t && t.dir)) {
     const add = f => out.add(t.dir + '/' + f);
-    for (const k of ['grunt', 'damage', 'damageFly', 'die', 'dodge', 'djump']) (t[k] || []).forEach(add);
+    for (const k of ['grunt', 'damage', 'damageFly', 'die', 'dodge', 'djump', 'jump', 'smash', 'ledge', 'tech', 'charge']) (t[k] || []).forEach(add);
     Object.values(t.moveVoice || {}).flat().forEach(add);
-    for (const ev of Object.values(t.moves || {})) ev.forEach(e => add(e[1]));
+    for (const ev of Object.values(t.moves || {})) ev.forEach(e => Array.isArray(e[1]) ? e[1].forEach(add) : e[1] !== 'smash' && add(e[1]));
     for (const k of ['hold', 'onHit']) Object.values(t[k] || {}).forEach(add);
     for (const k of ['rapid', 'bolt']) if (t[k]) add(t[k]);
+    (t.extra || []).forEach(add);   // sounds a move's code plays itself (charSfx)
   }
   return [...out];
 };
 export const CH_SND = () => CHARS[S.charId].sounds || {};
 export function charSfx(file, vol = 0.55) { const t = CH_SND(); return file ? sfx([t.dir + '/' + file], vol) : null; }
-let voiceH = null;
-// A voice line: 'grunt', 'damage', 'damageFly', 'die', 'dodge' or 'djump' (the double jump), or a list of files
-// (moveVoice). Only one plays at a time.
-export function voice(kind, vol = 0.6) {
+// A voice line: 'grunt', 'damage', 'damageFly', 'die', 'dodge', 'djump' (the double jump), 'jump', 'smash', 'ledge', 'tech', or a list of files
+// (moveVoice). Only one plays at a time per fighter (FT.voiceH): fighters' voices overlap each other.
+export function voice(kind, vol = 0.6, cue = false) {   // cue: on the arena's cue bus, beside the kill sound, not dipped under it
   const t = CH_SND(), list = Array.isArray(kind) ? kind : t[kind] || (kind === 'damageFly' ? t.damage : null);
   if (!list) return;
-  const h = sfx(list.map(f => t.dir + '/' + f), vol);
-  if (h) { sfxStop(voiceH); voiceH = h; }
+  const h = cue ? sfxCue(list.map(f => t.dir + '/' + f), vol, 1) : sfx(list.map(f => t.dir + '/' + f), vol);
+  if (h) { sfxStop(FT.voiceH); FT.voiceH = h; }
 }
 // For when fighters can be hit (multiplayer): a hard launch gets the "flying" cry
 function fighterHurt(launch) { voice(launch > 0.25 ? 'damageFly' : 'damage'); }
 export function swingSfx(hb) {
   const k = hb.snd || 'punch', d = hb.dmg;
-  if (FT.move && FT.move.loop && CH_SND().rapid) return;   // the rapid jab has its own sound
+  if (CH_SND().melee || (FT.move && FT.move.loop && CH_SND().rapid)) return;   // Melee scripts play their own swings; the rapid jab has its own sound
   const key = k === 'kick' ? (d < 9 ? 'kick swing light' : 'kick swing medium') : k === 'sword' ? 'sword swing ' + (d < 6 ? 'light' : d < 13 ? 'medium' : 'strong') : 'swing';
   if (!sfx(SOUNDS_COMMON[key], 0.35 + Math.min(0.3, d / 40), k === 'punch' ? 1.1 - Math.min(0.25, d / 60) : 1)) sfxWhoosh(d / 15);
 }
@@ -49,9 +50,17 @@ let rapidT = -9;
 export function moveSoundStart(n, m) {
   sfxStop(FT.cutSnd); FT.cutSnd = null; FT.sndKey = null;
   m.onHitSnd = (CH_SND().onHit || {})[n.replace(/Air$/, '')] || null;
+  if (CH_SND().melee) return;   // Melee sounds: only what the move's script plays (fighterSounds)
   if (m.loop) { const t = CH_SND(); if (t.rapid && ac && ac.currentTime - rapidT > 0.55) { rapidT = ac.currentTime; charSfx(t.rapid, 0.5); } return; }
   const mv = (CH_SND().moveVoice || {})[n] || (CH_SND().moveVoice || {})[n.replace(/Air$/, '')];   // a move's own line, every time
   if (mv) voice(mv, 0.6); else if (Math.random() < gruntChance(n, m)) voice('grunt', 0.55);
+}
+// A Melee script sound (melee-sounds.js): behavior 2 / 6 is the voice, 1 / 3 / 4 / 5 a channel whose last sound it stops, 0 free
+function meleeSfx(files, beh) {
+  if (files === 'smash') return voice('smash');
+  if (beh === 2 || beh === 6) return voice(files);
+  const t = CH_SND(), h = sfx(files.map(f => t.dir + '/' + f), 0.6);
+  if (beh && h) { const slot = FT.sndSlot || (FT.sndSlot = {}); sfxStop(slot[beh]); slot[beh] = h; }   // per fighter, like the voice
 }
 // Runs every tick: frame-timed move sounds, smash charge, held-move loops, footsteps
 export function fighterSounds() {
@@ -69,8 +78,9 @@ export function fighterSounds() {
     if (FT.sndKey !== key) {
       FT.sndKey = key;
       if (m.charge && FT.f === m.charge && FT.hold) sfx(SOUNDS_COMMON.smashStart, 0.4);
-      const evs = (t.moves || {})[n] || (t.moves || {})[base] || [];
+      const evs = (t.moves || {})[n] || (t.moves || {})[base] || (m.sndAs && (t.moves || {})[m.sndAs]) || [];   // sndAs: a move playing another's script sounds
       for (const [f, file, cut] of evs) if (f === FT.f) {
+        if (t.melee) { meleeSfx(file, cut); continue; }
         if (FT.cutSnd) { sfxStop(FT.cutSnd); FT.cutSnd = null; }
         const h = charSfx(file, 0.6);
         if (cut) FT.cutSnd = h;

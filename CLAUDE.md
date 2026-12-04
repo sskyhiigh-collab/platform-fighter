@@ -9,4 +9,4 @@ Key rules:
 - **three.js version.** The game uses three.js **r128**. The clone in `../three.js` is a newer version and is for reference only.
 - **Debug copies.** Delete any `_test-debug.html` you create.
 - **Layout.** The game is ES modules: `index.html` plus `css/` and `src/`, served through the local server (see `README.md`).
-- **The shared Artifact.** After changes, rebuild with `python build-artifact.py` and publish `artifact-build/index.html` to https://claude.ai/artifact/8PyNhdRW9ftSZroq6J9APp, passing the printed files through `files`. The old link, https://claude.ai/artifact/SBjYfEiU2jQr88dnfwTLGq, is the pre-split build; leave it alone.
+- **Runs locally.** The user plays the game on their own computer through the local server (`run server.bat` / `py serve.py`). The shared Artifact is retired: don't rebuild or publish it unless they ask.

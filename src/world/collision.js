@@ -102,6 +102,26 @@ export function groundAt(x, z, yTop, yBot, noSoft) {
   if (best === -Infinity) return null;
   gHit.y = best; gHit.soft = soft; return gHit;
 }
+// Inside something solid? Up the column from just above the feet, the first surface met faces up (a top seen from below
+// it, inside the block) rather than down (a ceiling over open space). Returns that top's height, or null. Only up to
+// `reach` metres: a floor further above is somewhere else (the stage over someone recovering under it).
+export function insideSolid(x, z, y, reach = 2.5) {
+  trisInBox(x, x, z, z, triBuf);
+  let best = Infinity, up = false;
+  for (let i = 0; i < triBuf.length; i++) {
+    const o = triBuf[i] * 12, ny = TA[o + 10];
+    if (Math.abs(ny) < 0.55) continue;
+    const ax = TA[o], az = TA[o + 2], bx = TA[o + 3], bz = TA[o + 5], cx = TA[o + 6], cz = TA[o + 8];
+    const d1 = (x - bx) * (az - bz) - (ax - bx) * (z - bz);
+    const d2 = (x - cx) * (bz - cz) - (bx - cx) * (z - cz);
+    const d3 = (x - ax) * (cz - az) - (cx - ax) * (z - az);
+    if ((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)) continue;
+    const ty = TA[o + 1] - ((x - ax) * TA[o + 9] + (z - az) * TA[o + 11]) / ny;
+    if (ty <= y + 0.1 || ty > y + reach) continue;
+    if (ty < best - 1e-4 || Math.abs(ty - best) <= 1e-4 && ny < 0) { best = ty; up = ny > 0; }   // (a tie: a ceiling wins, the safe answer)
+  }
+  return up ? best : null;
+}
 // Sphere against the world: calls onHit(nx, ny, nz, depth) per touching triangle; the callback moves c
 export function sphereVsWorld(c, r, onHit) {
   trisInBox(c.x - r, c.x + r, c.z - r, c.z + r, triBuf);

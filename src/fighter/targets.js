@@ -9,6 +9,7 @@ import { S } from '../state.js';
 import { say } from './state.js';
 
 export const COLORS = ['#ff5a4a', '#4aa3ff', '#ffd23f', '#5fdc7a'];   // player colours by slot (tags, lobby, cards)
+for (let i = 4; i < 32; i++) COLORS.push(`hsl(${(i * 137.5 + 20) % 360}, ${i % 2 ? 70 : 85}%, ${i % 3 ? 62 : 52}%)`);   // Arena slots 5-32
 // The other fighters count unless they're intangible (dodging, respawning) or out; the dummy only offline
 export function targets() {
   const out = NET.on || S.arena ? [] : [DM];

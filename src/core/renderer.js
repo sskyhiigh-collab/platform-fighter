@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 // ---------- Renderer / scene ----------
 export const canvas = document.getElementById('game');
-export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });   // (alpha: the main menu's grid shows through)
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
+renderer.localClippingEnabled = true;   // (per-material clip planes: a stage backdrop mirrored to close its open side, melee-maps.js part())
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 export const scene = new THREE.Scene();

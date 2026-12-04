@@ -240,7 +240,7 @@ function fighterRagdolls() {
       Cf._ragOn = true;
       let G = null, id = null; withFighter(Cf, () => { G = S.GLB; id = S.charId; });
       if (!G || !G.ready || !G.model || !G.bones) continue;
-      const R = makeRagdoll(G.model, RIGS[id] || RIGS.donny, { kind: 'fighter', vel: F.vel, drive: () => Cf.ft.dying > 0 ? { bones: G.bones } : null });
+      const R = makeRagdoll(G.model, RIGS[id] || RIGS.falcon, { kind: 'fighter', vel: F.vel, drive: () => Cf.ft.dying > 0 ? { bones: G.bones } : null });
       if (R) { Cf._rag = R; Cf._ragM = G.model; }
     }
     if (Cf._rag && Cf._rag.drive) Cf._ragM.visible = false;

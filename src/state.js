@@ -1,6 +1,7 @@
 // Shared mutable game state. Modules import S and read or assign its fields (S.playing, S.charId, S.FA, ...);
 // each field notes the module that owns it
 export const S = {
+  view: null,   // the pose viewer's state (viewer.js), when index.html?viewer
   stampId: 0,   // world/collision.js
   muted: false,   // core/audio.js
   camYaw: 0,   // core/input.js
@@ -17,7 +18,7 @@ export const S = {
   GLB: { ready: false, rig: [], mats: [], fist: 1 },   // fighter/rig.js
   WIN: null,   // fighter/registry.js: the active fighter's victory animation
   MOVES: null,   // fighter/registry.js: set by setCharacter() at boot
-  charId: 'donny',   // fighter/registry.js
+  charId: 'falcon',   // fighter/registry.js
   skin: 0,   // fighter/registry.js: the bound fighter's skin (index into CHARS[id].skins)
   lockOn: false,   // fighter/state.js
   arena: false,   // arena/arena.js: arena mode is on

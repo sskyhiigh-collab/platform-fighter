@@ -10,7 +10,7 @@ import { BUF, IN, NO_AIM, applyInput, captureInput } from '../core/input.js';
 import { CUR, FT, fwdX, fwdZ, lockEl, say, setState } from './state.js';
 import { M_SKIN, fEyes, fRoot, fieldMesh, shieldMesh } from './body.js';
 import { STAND, applyPose, computePose } from './poses.js';
-import { plantFeet, plantHands } from './rig.js';
+import { applyFace, plantFeet, plantHands, setPartState } from './rig.js';
 import { boltsTick, orbsTick, gearTick, renderBolts, renderOrbs, renderGear } from './projectiles.js';
 import { grabTick } from './grabs.js';
 import { fighterSounds, voice } from './sounds.js';
@@ -27,6 +27,8 @@ import { ACTIVE, FIGHTERS, LOCAL, addFighter, bindFighter, primaryFighter, remov
 import { GRIP } from './grabs.js';
 import { CHARS, CHAR_IDS } from './registry.js';
 import { clearHitboxViews } from './hitboxes.js';
+import { reflectorRender } from './reflector.js';
+import { moveEvents } from './events.js';
 import { flushHits } from './takeHit.js';
 import { animTick } from './clips.js';
 import { KB_DECAY, applyDI } from './melee.js';
@@ -46,6 +48,14 @@ export function simTick(frames) {
   if (!FIGHTERS.some(C => (C === ACTIVE ? S.hitstop : C.hitstop) > 0)) clearHitboxViews();
   try { for (let i = 0; i < FIGHTERS.length; i++) { bindFighter(FIGHTERS[i]); fighterTick(frames && frames[i]); } flushHits(); }
   finally { bindFighter(P); }
+}
+// fRoot.updateMatrixWorld(true) without the meshes: the simulation only reads bones and joints, and meshes are most of a
+// fighter's nodes (32 fighters online made this half the tick). The renderer updates the meshes before drawing.
+function simMatrices(o) {
+  if (o.matrixAutoUpdate) o.updateMatrix();
+  if (o.parent === null) o.matrixWorld.copy(o.matrix); else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix);
+  o.matrixWorldNeedsUpdate = false;
+  for (const c of o.children) if (!c.isMesh || c.children.length) simMatrices(c);
 }
 export function fighterTick(F) {
   const main = ACTIVE === LOCAL;
@@ -76,8 +86,9 @@ export function fighterTick(F) {
   if (FT.state !== 'shield') FT.shield = Math.min(60, FT.shield + 0.08);
   // shots and hooks read the hands before this tick re-poses the model: put it back where the last tick left it, not
   // where the renderer last drew it (an in-between spot that differs from machine to machine: a desync online)
-  fRoot.position.copy(FT.prev); fRoot.rotation.y = FT.yaw; onLedgeTop(); fRoot.updateMatrixWorld(true);
+  fRoot.position.copy(FT.prev); fRoot.rotation.y = FT.yaw; onLedgeTop(); simMatrices(fRoot);
   if (S.arena) arenaTick();
+  moveEvents();   // Melee's script events for this frame (flags, body state, model state, invisibility)
   stateLogic();
   fighterSounds();
   fighterPhysics();
@@ -85,13 +96,18 @@ export function fighterTick(F) {
   for (const k in BUF) if (BUF[k] > 0) BUF[k]--;
   fRoot.position.copy(FT.pos); fRoot.rotation.y = FT.yaw; onLedgeTop();
   computePose(); applyPose(CUR); animTick();
-  fRoot.updateMatrixWorld(true);
+  { const G = S.GLB, m = (FT.state === 'attack' || FT.state === 'aerial') && FT.move;   // a move's own bone changes on top of its clip (Rollout's spin); G.posed undoes them after
+    if (G.posed) { G.posed(); G.posed = null; } if (m && m.pose && G.ready && G.model) m.pose(G); }
+  simMatrices(fRoot);
   plantFeet();
   plantHands();
   if (S.arena) arenaHoldGun();
   grabTick();
+  applyFace();
   if (!NET.on && main && !S.arena) dummyTick();
   boltsTick(); orbsTick(); gearTick();
+  const C = CHARS[S.charId]; if (C.partStates) setPartState(S.GLB, FT.evMs || 0, C.partStates);   // model part states from the scripts (Samus's morph ball)
+  if (fRoot.userData.ssBall && (FT.moveName !== 'nspecialCharge' || !FT.move)) fRoot.userData.ssBall.visible = false;   // Samus's held Charge Shot: only while charging
   processHitboxes();
   if (S.arena) { if (FT.pos.y < ARENA.killY && !FT.dying) arenaFall(); }
   else if (outsideBlast(FT.pos)) { koBurst(FT.pos); voice('die', 0.7); if (NET.on) matchKO(); else if (!main) sparringKO(); else fighterRespawn(); }
@@ -104,19 +120,23 @@ function onPlane() {
 // Draw the bound fighter between its last two ticks
 // Hanging on its own clip, the model is drawn from the ledge top: the clip hangs below its origin (recovery.js)
 function onLedgeTop() { if (FT.state === 'ledge' && S.GLB.clips && S.GLB.clips.ledge_hang) fRoot.position.y = 0; }
-// A tether grab's claw and chain (Boy From Pluto's hookshot): from the right hand straight out ahead, at the claw's
+// A tether grab's claw and chain (Link's hookshot): from the right hand straight out ahead, at the claw's
 // grab height; it's drawn in the fighter's own space (+z ahead). While a caught target is reeled in, it's on them.
+const HOOK_LOOK = { chain: 0x9aa0a8, claw: 0x19337f, r: 0.012 };   // Link's hookshot
 const ZAX = new THREE.Vector3(0, 0, 1), hookA = new THREE.Vector3(), hookB = new THREE.Vector3();
 function renderHook() {
   const m = FT.move, act = FT.state === 'attack' || FT.state === 'aerial';
   const d = act && m && m.hook ? hookOut(m, FT.f) : FT.state === 'hold' && FT.reel > 0 ? FT.reel + 0.75 - HOOK_GUN : 0;
   let c = fRoot.userData.hook;
   if (!(d > 0) || !S.GLB.ready) { if (c) c.visible = false; return; }
+  const L = (m && m.hook && m.hook.look) || (FT.state === 'hold' && c && c.userData.look) || HOOK_LOOK;   // hook.look: Samus's Grapple Beam glows
+  if (c && c.userData.look !== L) { fRoot.remove(c); c = null; }
   if (!c) {
-    c = new THREE.Group();
-    const chainGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 4); chainGeo.rotateX(Math.PI / 2); chainGeo.translate(0, 0, 0.5);
+    c = new THREE.Group(); c.userData.look = L;
+    const chainGeo = new THREE.CylinderGeometry(L.r, L.r, 1, 6); chainGeo.rotateX(Math.PI / 2); chainGeo.translate(0, 0, 0.5);
     const clawGeo = new THREE.ConeGeometry(0.07, 0.16, 6); clawGeo.rotateX(Math.PI / 2);
-    c.add(new THREE.Mesh(chainGeo, new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })), new THREE.Mesh(clawGeo, new THREE.MeshLambertMaterial({ color: 0x19337f })));
+    const mat = col => L.glow ? new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }) : new THREE.MeshLambertMaterial({ color: col });
+    c.add(new THREE.Mesh(chainGeo, mat(L.chain)), new THREE.Mesh(clawGeo, mat(L.claw)));
     c.children.forEach(o => { o.castShadow = true; });
     fRoot.add(c); fRoot.userData.hook = c;
   }
@@ -130,6 +150,8 @@ function renderHook() {
 }
 function renderOne(alpha, dt) {
   if (NET.on) fRoot.visible = !FT.dead;
+  { const hd = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && (FT.evHide || FT.move.hide && FT.move.hide(FT.f));   // a move that hides the fighter (Sheik's Vanish)
+    if (hd) fRoot.visible = false; else if (fRoot.userData.hid) fRoot.visible = !(NET.on && FT.dead); fRoot.userData.hid = !!hd; }
   fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw; onLedgeTop();
   { const r = FT.state === 'wallrun' ? FT.wrRoll || 0 : 0; fRoot.rotation.z += (r - fRoot.rotation.z) * 0.25; }   // wall-running: tipped toward the wall
   const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
@@ -138,8 +160,7 @@ function renderOne(alpha, dt) {
   if (S.GLB.outline) S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff');   // the see-through outline in the player's colour
   if (S.GLB.props) for (const p of S.GLB.props) p.o.visible = p.show(FT);   // held props (sword, shield, bow...)
   shieldMesh.visible = FT.state === 'shield' || !!FT.blocking;
-  fieldMesh.visible = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && FT.move.tick === fieldMesh.userData.tick && FT.f < 20 && /^dspecial(Air)?$/.test(FT.moveName);   // one pulse as it comes up (not again each loop)
-  if (fieldMesh.visible) fieldMesh.rotation.y += dt * 6;
+  reflectorRender(dt);   // Fox's / Falco's Reflector: Melee's model effects (reflector.js)
   renderBolts(alpha); renderOrbs(alpha); renderGear(alpha); renderHook();
   if (S.arena) arenaRenderWeapon();
   if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / 60);
@@ -157,6 +178,9 @@ function renderOne(alpha, dt) {
     if (S.arena) {   // a green-to-red health bar over the name
       if (!tag.hpBar) { tag.textContent = ''; tag.hpName = document.createElement('span'); tag.hpBar = document.createElement('i'); const b = document.createElement('b'); b.className = 'hpb'; b.append(tag.hpBar); tag.append(tag.hpName, b); }
       const fr = Math.max(0, Math.min(1, (FT.hp || 0) / (FT.hpMax || 1)));
+      // dominating you (TF2's icon over their head): only you see it, over the one who dominates you
+      const dom = LOCAL && ACTIVE !== LOCAL && (FT['domK' + LOCAL.slot] || 0) >= 4;
+      if (dom !== !!tag.domOn) { tag.domOn = dom; tag.classList.toggle('dom', dom); if (dom) tag.style.setProperty('--emb', `url("${new URL(CHARS[S.charId].emblem || 'textures/emblem-dk.png', location.href).href}")`); }   // (their series emblem)
       tag.hpName.textContent = ACTIVE.label; tag.hpBar.style.width = (fr * 100).toFixed(1) + '%'; tag.hpBar.style.background = `hsl(${Math.round(fr * 120)}, 85%, 48%)`;
     } else { if (tag.hpBar) tag.hpBar = null; tag.textContent = `${ACTIVE.label} ${Math.round(FT.pct)}%`; }
   }
@@ -185,7 +209,7 @@ export function fighterRender(alpha, dt) {
 
 // Dodges (and the respawn grace period online) can't be hit
 export function isIntangible() {
-  return FT.inv > 0 || recoveryIntangible() || FT.state === 'airdodge' && FT.f >= 4 && FT.f <= 19 || FT.state === 'roll' && FT.f >= (FT.rollClip ? 1 : 3) && FT.f <= (FT.rollClip ? 20 : 15) || FT.state === 'spotdodge' && FT.f >= 2 && FT.f <= 15;
+  return FT.inv > 0 || recoveryIntangible() || FT.evBody > 0 && (FT.state === 'attack' || FT.state === 'aerial') || FT.state === 'airdodge' && FT.f >= 4 && FT.f <= 19 || FT.state === 'roll' && FT.f >= (FT.rollClip ? 1 : 3) && FT.f <= (FT.rollClip ? 20 : 15) || FT.state === 'spotdodge' && FT.f >= 2 && FT.f <= 15;
 }
 export function fighterSpawnAt(x, y, z, yaw = S.camYaw + Math.PI) {
   const g = groundAt(x, z, y + 2, y - 60);

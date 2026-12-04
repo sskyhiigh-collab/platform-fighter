@@ -3,6 +3,7 @@ import { S } from '../state.js';
 import { rnd, v1, v2, wrap } from '../core/util.js';
 import { emit, matSpark } from '../core/particles.js';
 import { SOUNDS_COMMON, sfx, sfxHit, sfxHop, sfxScuff } from '../core/audio.js';
+import { voice } from './sounds.js';
 import { BUF, IN, held, took } from '../core/input.js';
 import { fallWithLaunch, launchVY } from './melee.js';
 import { CUR, FT, faceTarget, friction, fwdX, fwdZ, groundDrive, hsp, rotateVel, say, setState, turnToward } from './state.js';
@@ -17,6 +18,7 @@ import { clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
 import { arenaStunDrift, arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
+const SH_WINDOW = 4;   // frames to let go of jump for a short hop on every fighter: Captain Falcon's (his 4-frame jump squat)
 
 function pummel() {
   pummelHit(S.MOVES.pummel.dmg); S.hitstop = 4; sfxHit(0.25);
@@ -104,15 +106,20 @@ export function stateLogic() {
       if (S.d2 && (BUF.usmash > 0 || BUF.spec > 0 && held('upMod')) && tryGroundAttack('idle')) break;   // 2D: up smash / up special out of a tap jump
       if (f >= S.FA.jumpSquat) {
         FT.vel.y = held('jump') ? S.FA.fullHop : S.FA.shortHop;
+        FT.shWin = held('jump') ? Math.max(0, SH_WINDOW - S.FA.jumpSquat) : 0;   // a jump squat shorter than Falcon's: the rest of his window carries into the air
         FT.vel.x = FT.vel.x * 0.85 + IN.x * S.FA.jumpH; FT.vel.z = FT.vel.z * 0.85 + IN.z * S.FA.jumpH;
         const s = hsp(); if (s > S.FA.jumpHMax) { FT.vel.x *= S.FA.jumpHMax / s; FT.vel.z *= S.FA.jumpHMax / s; }
         FT.grounded = false; FT.jumps = S.FA.maxJumps - 1; FT.ff = false;
         setState('air'); FT.airAnim = 'jump'; FT.airF = 0;
-        dustRing(8, 1.5); if (!sfx(SOUNDS_COMMON.jump, 0.4)) sfxHop(1);
+        dustRing(8, 1.5); if (!sfx(SOUNDS_COMMON.jump, 0.4)) sfxHop(1); voice('jump', 0.5);
       }
       break;
     }
     case 'air': {
+      if (FT.shWin > 0) {   // Space let go inside the window: cut to the short hop's speed at this frame (as if it had been one from the start)
+        FT.shWin--;
+        if (!held('jump') && FT.airAnim === 'jump' && FT.vel.y > 0) { FT.vel.y = Math.min(FT.vel.y, Math.max(0, S.FA.shortHop - S.FA.gravity * (FT.airF - 1))); FT.shWin = 0; }
+      }
       if (tryLedge()) break;
       if (FT.airAnim === 'tumble' && took('shield')) { FT.techAt = FT.t; airDrift(1); gravity(); break; }   // tumbling: shield is a tech
       if (airActions()) break;
@@ -134,17 +141,17 @@ export function stateLogic() {
       if (S.arena) arenaLunge(f);
       if (FT.state === 'aerial' && FT.move === m && f >= m.total) {
         const n = m.then && m.then();
-        if (n) startMove(n); else { setState(m.helpless ? 'fallspecial' : 'air'); FT.helpClip = m.helpClip || null; FT.airAnim = 'fall'; FT.airF = 99; }
+        if (n) startMove(n); else { setState(m.helpless ? 'fallspecial' : 'air'); FT.helpClip = m.helpClip || null; FT.helpLag = m.helpLag || 0; FT.airAnim = 'fall'; FT.airF = 99; }
       }
       break;
     }
     case 'airdodge': {
       if (f > 3) FT.vel.multiplyScalar(0.9);
-      if (f >= 30) { setState('fallspecial'); FT.helpClip = null; }
+      if (f >= 30) { setState('fallspecial'); FT.helpClip = null; FT.helpLag = 0; }
       break;
     }
     case 'fallspecial': {
-      if (FT.grounded) { setState('land'); FT.lag = 10; FT.landClip = 'land'; FT.landFit = false; break; }   // a helpless move that ended on the ground
+      if (FT.grounded) { setState('land'); FT.lag = FT.helpLag || 10; FT.landClip = 'land'; FT.landFit = false; break; }   // a helpless move that ended on the ground
       if (tryLedge()) break;
       airDrift(0.6); gravity();
       break;
@@ -237,10 +244,11 @@ export function stateLogic() {
     case 'downHit': friction(S.FA.friction * 2); if (f >= Math.max(14, clipLen('knockdown_hit' + (FT.downU ? '_up' : '_down')))) setState('getup'); break;   // jolted on the floor, then made to stand
     case 'hitstun': {   // knocked back by another player: no control until the stun runs out
       if (took('shield')) FT.techAt = FT.t;   // a tech, if a surface comes within 20 frames
+      if (FT.sleep && (took('atk') || took('spec') || took('jump') || took('shield'))) FT.stun -= 6;   // asleep (Sing): each mashed press wakes 6 frames sooner (Melee)
       if (S.arena) arenaStunDrift();
       if (FT.grounded) friction(S.FA.friction * 2);
       else { FT.vel.y = fallWithLaunch(FT.vel.y, launchVY(FT.kbDir, FT.kbN), S.FA.gravity, S.FA.terminal); if (!FT.mel) { FT.vel.x *= 0.985; FT.vel.z *= 0.985; } }
-      if (--FT.stun <= 0) { setState(FT.grounded ? 'idle' : 'air'); FT.airAnim = FT.tumble && !S.arena ? 'tumble' : 'fall'; FT.airF = 99; }   // a hard launch leaves you tumbling (arena: free, so no knockdown)
+      if (--FT.stun <= 0) { FT.sleep = false; setState(FT.grounded ? 'idle' : 'air'); FT.airAnim = FT.tumble && !S.arena ? 'tumble' : 'fall'; FT.airF = 99; }   // a hard launch leaves you tumbling (arena: free, so no knockdown)
       break;
     }
     case 'victory': friction(S.FA.friction); break;
@@ -277,7 +285,7 @@ export function stateLogic() {
         if (tryJump() || tryShield() || tryGroundAttack('idle')) break;
         if (IN.mag > 0.25 || held('crouch')) { setState('idle'); break; }
       }
-      if (f >= m.total) { setState(m.helpless ? 'fallspecial' : held('crouch') ? 'crouch' : 'idle'); FT.helpClip = m.helpClip || null; }
+      if (f >= m.total) { setState(m.helpless ? 'fallspecial' : held('crouch') ? 'crouch' : 'idle'); FT.helpClip = m.helpClip || null; FT.helpLag = m.helpLag || 0; }
       break;
     }
   }

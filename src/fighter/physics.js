@@ -1,7 +1,7 @@
 // Fighter physics: body collision, leaving the ground, landing (L-cancel), movement integration
 import * as THREE from 'three';
 import { S } from '../state.js';
-import { groundAt, sphereVsWorld } from '../world/collision.js';
+import { groundAt, insideSolid, sphereVsWorld } from '../world/collision.js';
 import { SOUNDS_COMMON, sfx, sfxLand } from '../core/audio.js';
 import { IN } from '../core/input.js';
 import { FT, hsp, say, setState } from './state.js';
@@ -22,6 +22,7 @@ function resolveBody() {
       const hl = Math.hypot(nx, nz); if (hl < 1e-4) return;
       if (!FT.grounded) wallTech(false);
       const hx = nx / hl, hz = nz / hl, push = Math.min(r, pen / hl);
+      FT.wallHitT = FT.t; FT.wallHx = hx; FT.wallHz = hz;      // the last wall touched (Rollout bounces off it)
       bc.x += hx * push; bc.z += hz * push;
       const vn = FT.vel.x * hx + FT.vel.z * hz;
       if (S.arena) arenaWall(hx, hz, vn);                     // wall jumps, wall splats, bounces
@@ -33,7 +34,7 @@ function resolveBody() {
 }
 function leaveGround() {
   FT.grounded = false; FT.vel.y = 0; FT.jumps = S.FA.maxJumps - 1; FT.ff = false; FT.airAnim = 'fall'; FT.airF = 99;
-  if (FT.state === 'attack' && FT.move && FT.move.offEdge) startMove(FT.move.offEdge);   // e.g. sliding off the edge mid-move
+  if (FT.state === 'attack' && FT.move && FT.move.offEdge) { if (typeof FT.move.offEdge === 'function') FT.move.offEdge(); else startMove(FT.move.offEdge); }   // e.g. sliding off the edge mid-move (a function: its own swap)
   else if (FT.state !== 'airdodge' && FT.state !== 'hitstun') setState('air');
 }
 function landNow() {
@@ -57,7 +58,7 @@ function landNow() {
       if (m.landClip) { clip = m.landClip; fit = true; }
     }
   } else if (s === 'airdodge' || s === 'fallspecial') {
-    lag = 10;
+    lag = s === 'fallspecial' && FT.helpLag || 10;   // helpLag: the move's own FallSpecial landing lag
     if (s === 'airdodge' && hsp() > 0.1) { say('Wavedash'); FT.slideT = 44; FT.slideHold = IN.mag > 0.25; }
   }
   setState('land'); FT.lag = lag; FT.landClip = clip; FT.landFit = fit;
@@ -72,7 +73,7 @@ export function fighterPhysics() {
   for (let k = 1; k < n; k++) { p.x += v.x / n; p.z += v.z / n; resolveBody(); }
   p.x += v.x / n; p.z += v.z / n;
   if (FT.dropT > 0) FT.dropT--;
-  if (FT.grounded && v.y > 0.02 && FT.state === 'attack') FT.grounded = false;   // a move's own clip lifting off (the Baron's and Dave's up specials)
+  if (FT.grounded && v.y > 0.02 && FT.state === 'attack') FT.grounded = false;   // a move's own clip lifting off (Marth's and Luigi's up specials)
   if (FT.grounded) {
     resolveBody();
     const g = groundAt(p.x, p.z, p.y + 0.4, p.y - 0.45, FT.dropT > 0);
@@ -83,4 +84,18 @@ export function fighterPhysics() {
     resolveBody();
     if (v.y <= 0) { const g = groundAt(p.x, p.z, Math.max(y0, p.y) + 0.3, p.y - 0.02, FT.dropT > 0); if (g) { p.y = g.y; landNow(); } }
   }
+  unstick();
+}
+// Stuck inside a block (the body spheres leave a top edge to the ground probe, so a fall past a wall's lip can sink the
+// feet below its top, and inside it they touch nothing): within a metre of its top, stand on it; deeper, step out
+// sideways to the nearest spot that isn't inside anything
+const DIRS = [...Array(8)].map((_, i) => [Math.sin(i * Math.PI / 4), Math.cos(i * Math.PI / 4)]);
+function unstick() {
+  if (!S.arena) return;
+  const p = FT.pos, top = insideSolid(p.x, p.z, p.y);
+  if (top == null) return;
+  if (top - p.y <= 1.0) { p.y = top; if (!FT.grounded) landNow(); else FT.vel.y = 0; return; }
+  for (let d = 0.3; d <= 3.01; d += 0.3) for (const [sx, sz] of DIRS)
+    if (insideSolid(p.x + sx * d, p.z + sz * d, p.y) == null) { p.x += sx * (d + 0.3); p.z += sz * (d + 0.3); FT.vel.x = FT.vel.z = 0; return; }
+  p.y = top; if (!FT.grounded) landNow();   // boxed in all round: out the top
 }

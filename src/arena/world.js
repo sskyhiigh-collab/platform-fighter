@@ -1,9 +1,13 @@
 // Red Mesa's world (arena maps with `world: true`): power-up runes, weapon pickups, rockets, vehicles, citizens.
-// Offline only (the online arena stays on Foundry), so it runs on plain state; it ticks once a frame from the first
-// fighter's arena tick (worldTick), and per fighter for touching, riding and firing (fighterWorld, rideLogic).
-// - Runes (TF2 Mannpower pickups): held until you die, then dropped where you fell (back home after 30 s if nobody
-//   takes it). Crit: extra damage. Reflect: projectiles and bullets bounce back at the shooter. Agility: faster running.
-//   Strength: more knockback. King: all four (on top of the spire; the rarest).
+// It is simulation state, ticked once a frame from the first fighter's arena tick (worldTick), and per fighter for
+// touching, riding and firing (fighterWorld, rideLogic). Online it rolls back with the fighters: saveWorld /
+// loadWorld / hashWorld (net/rollback.js) cover the pickups, vehicles (seats by slot), props, rockets and citizens; the
+// citizens' choices use the simulation RNG (srnd). Ragdolls, gibs and decals are only looks: online they don't stop
+// shots, and a citizen's body is keyed by their life (N.i:N.life) so a re-run death doesn't drop a second one.
+// - Runes (TF2 Mannpower pickups): none at the start; each pedestal's first one appears after its own delay (`first`),
+//   then again `respawn` frames after it's taken (King the longest). A rune lasts 30 s (FT.runeT) and is lost, not
+//   dropped, on a K.O. Crit: extra damage. Reflect: projectiles and bullets bounce back at the shooter. Agility: faster
+//   running. Strength: more knockback. King: all four (on top of the spire).
 // - Weapons (3, or the wheel past 2): Rocket Launcher (4 rockets, no reload: very fast rockets, a huge blast; it
 //   throws you too, so rocket-jump) and the Ham (a joke spawn, rarer: a melee swing with huge knockback, for wall
 //   splats; 4 hits, misses don't count).
@@ -15,7 +19,8 @@ import * as THREE from 'three';
 import { SkeletonUtils } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { S } from '../state.js';
 import { camera, scene } from '../core/renderer.js';
-import { rnd, wrap } from '../core/util.js';
+import { rnd, srnd, texUrl, wrap } from '../core/util.js';
+import { NET } from '../net/net.js';
 import { ac, master, sfxAt, spatial } from '../core/audio.js';
 import { emit, isQuiet, matSpark, spawnRing } from '../core/particles.js';
 import { BUF, IN, held, took } from '../core/input.js';
@@ -31,7 +36,8 @@ import { ARENA } from './map.js';
 import { RAGS, RHIT, makeRagdoll, ragBlast, ragClear, ragHips, ragHurt, ragPoint, ragPush, ragRay, ragRemove } from './ragdoll.js';
 import { arenaDamage, arenaReflect, mapColliders, rayHits, tracer } from './arena.js';
 
-export const W = { on: false, runes: [], weps: [], drops: [], vehicles: [], npcs: [], rockets: [], gibs: [], decals: [], props: [], tick: 0, lastT: 0 };
+export const W = { on: false, runes: [], weps: [], vehicles: [], npcs: [], rockets: [], gibs: [], decals: [], props: [], tick: 0, nid: 0, lastT: 0 };
+const ragSim = () => !NET.on;   // ragdolls block and take shots offline only (online they're looks, not state)
 const G = new THREE.Group(); scene.add(G); G.visible = false;
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const bySlot = s => FIGHTERS.find(C => C.slot === s);
@@ -59,7 +65,7 @@ export const RUNES = {
 export const runeHas = (F, k) => !!F && (F.rune === k || F.rune === 'king');
 const CRIT_MUL = 1.75, STRENGTH_MUL = 1.6;
 export const AGILITY_MUL = 1.35;
-const DROP_LIFE = 1800;   // a dropped rune goes home after 30 s
+export const RUNE_LIFE = 1800;   // a rune lasts 30 s
 // A rune's look: the golden symbol, tinted, standing up and spinning, with a glow
 function runeMesh(id, scale = 1) {
   const g = new THREE.Group(), R = RUNES[id];
@@ -105,11 +111,11 @@ function weaponMesh(id) {
 export function worldStart() {
   worldStop();
   if (!ARENA.world) return;
-  W.on = true; G.visible = true; W.tick = 0;
+  W.on = true; G.visible = true; W.tick = 0; W.nid = 0;
   for (const r of ARENA.runes) {
     const base = emitterBase(RUNES[r.id].color), m = runeMesh(r.id);
     base.position.copy(r.at); m.position.copy(r.at).y += 1.4; G.add(base, m);
-    W.runes.push({ def: r, id: r.id, t: 0, base, m });
+    W.runes.push({ def: r, id: r.id, t: r.first ?? r.respawn, base, m });   // none at the start
   }
   for (const w of ARENA.weapons) {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.85, 0.12, 20), new THREE.MeshLambertMaterial({ color: 0x3a3330 }));
@@ -126,9 +132,9 @@ export function worldStop() {
   W.on = false; G.visible = false;
   for (const o of [...G.children]) G.remove(o);
   for (const V of W.vehicles) if (V.eng) { try { V.eng.o.stop(); } catch (e) {} }
-  W.runes = []; W.weps = []; W.drops = []; W.vehicles = []; W.npcs = []; W.rockets = []; W.gibs = []; W.decals = []; W.props = [];
+  W.runes = []; W.weps = []; W.vehicles = []; W.npcs = []; W.rockets = []; W.gibs = []; W.decals = []; W.props = [];
   ragClear();
-  for (const C of FIGHTERS) { C.ft.rune = null; C.ft.pick = null; if (C.ft.wpn === 2) C.ft.wpn = 0; }
+  for (const C of FIGHTERS) { C.ft.rune = null; C.ft.runeT = 0; C.ft.pick = null; if (C.ft.wpn === 2) C.ft.wpn = 0; withFighter(C, () => setMetal(false)); }
 }
 
 // ---------- once a frame (first fighter's tick) ----------
@@ -136,8 +142,7 @@ export function worldTick() {
   if (!W.on) return;
   W.tick++; W.lastT = performance.now();
   for (const r of W.runes) if (r.t > 0) r.t--;
-  for (const w of W.weps) if (w.t > 0 && --w.t === 0 && w.def.chance && rnd() > w.def.chance) w.t = w.def.respawn;   // the Ham: only sometimes
-  for (let i = W.drops.length - 1; i >= 0; i--) { const d = W.drops[i]; if (--d.t <= 0) { G.remove(d.m); W.drops.splice(i, 1); const home = W.runes.find(r => r.id === d.id && r.t < 0); if (home) home.t = 0; } }
+  for (const w of W.weps) if (w.t > 0 && --w.t === 0 && w.def.chance && srnd() > w.def.chance) w.t = w.def.respawn;   // the Ham: only sometimes
   rocketsTick();
   for (const V of W.vehicles) vehicleTick(V);
   vehiclesBump();
@@ -149,12 +154,12 @@ export function worldTick() {
 export function fighterWorld() {
   if (!W.on) return;
   if (FT.seatV != null && FT.state !== 'ride') freeSeat();   // knocked out of the seat
+  if (FT.rune && --FT.runeT <= 0) { FT.rune = null; FT.runeT = 0; if (ACTIVE === LOCAL) say('Power-up worn off'); }
   if (FT.dying) return;
   const p = FT.pos;
   const near = (at, r, dy) => (p.x - at.x) ** 2 + (p.z - at.z) ** 2 < r * r && p.y > at.y - 0.6 && p.y < at.y + dy;
   if (!FT.rune && FT.state !== 'ride') {
-    for (const r of W.runes) if (r.t === 0 && near(r.def.at, 1.5, 2.6)) { takeRune(r.id); r.t = -1; break; }
-    for (let i = 0; i < W.drops.length; i++) { const d = W.drops[i]; if (near(d.at, 1.5, 2.6)) { takeRune(d.id); G.remove(d.m); W.drops.splice(i, 1); break; } }
+    for (const r of W.runes) if (r.t === 0 && near(r.def.at, 1.5, 2.6)) { takeRune(r.id); r.t = r.def.respawn; break; }
   }
   for (const w of W.weps) if (w.t === 0 && FT.state !== 'ride' && !(FT.pick && FT.pick.id === w.id) && near(w.def.at, 1.5, 2.6)) {
     FT.pick = { id: w.id, n: WEAPONS[w.id].uses }; FT.wpn = 2; w.t = w.def.respawn;
@@ -165,19 +170,15 @@ export function fighterWorld() {
   if (FT.state !== 'ride') { for (const V of W.vehicles) pushOut(V); for (const B of W.props) propPush(B); }
 }
 function takeRune(id) {
-  FT.rune = id; sfxAt('aKO', FT.pos, 0.7, id === 'king' ? 0.85 : 1.1);
+  FT.rune = id; FT.runeT = RUNE_LIFE; sfxAt('aKO', FT.pos, 0.7, id === 'king' ? 0.85 : 1.1);
   if (ACTIVE === LOCAL) say(RUNES[id].name + (id === 'king' ? ': every power!' : ''));
   spawnRing(FT.pos, 2);
 }
 export function dropPick() { FT.pick = null; if (FT.wpn === 2) FT.wpn = 0; FT.hamSwing = false; }
-// Dying: the rune falls where you were (the weapon is lost), and you leave any vehicle
+// Dying: the rune and the weapon are lost (nothing drops), and you leave any vehicle
 export function worldDeath() {
   if (!W.on) return;
-  if (FT.rune) {
-    const m = runeMesh(FT.rune, 0.85); m.position.copy(FT.pos).y += 1.1; G.add(m);
-    W.drops.push({ id: FT.rune, at: FT.pos.clone(), t: DROP_LIFE, m });
-    FT.rune = null;
-  }
+  FT.rune = null; FT.runeT = 0;
   dropPick();
   if (FT.seatV != null) freeSeat();
 }
@@ -190,7 +191,7 @@ export function worldHitMod(m) {
   if (AF && A !== ACTIVE) {
     if (AF.hamSwing && AF.wpn === 2 && AF.pick && AF.pick.id === 'ham' && m.mel) {   // the Ham: huge, flat knockback (wall splats)
       m.mel = { ...m.mel, bkb: (m.mel.bkb || 0) + 85, kbg: (m.mel.kbg || 0) * 1.9 + 45 }; m.a = 16; m.dmg = (m.dmg || 0) + 6;
-      if (!AF.hamUsed) { AF.hamUsed = true; AF.pick.n--; sfxAt('hHam', FT.pos, 0.9); }
+      if (!AF.hamUsed) { AF.hamUsed = true; AF.pick = { ...AF.pick, n: AF.pick.n - 1 }; sfxAt('hHam', FT.pos, 0.9); }
     }
     if (runeHas(AF, 'crit') && m.dmg) { m.dmg *= CRIT_MUL; for (let i = 0; i < 12; i++) emit(_v.copy(FT.pos).setY(FT.pos.y + 1.2), _v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).multiplyScalar(7), critMat, 0.35, 0.35, 0.2); }
     if (runeHas(AF, 'strength')) m.kbMul = (m.kbMul || 1) * STRENGTH_MUL;
@@ -203,12 +204,14 @@ const critMat = new THREE.MeshBasicMaterial({ color: 0xff3030 });
 const ROCKET_SPEED = 1.5, ROCKET_R = 7, ROCKET_DMG = 38;   // m/frame (90 m/s), blast radius m, damage at the centre
 const rocketGeo = new THREE.CylinderGeometry(0.07, 0.09, 0.6, 8).rotateX(Math.PI / 2), rocketMat = new THREE.MeshLambertMaterial({ color: 0x6a6f60 });
 const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb040 }), smokeMat = new THREE.MeshLambertMaterial({ color: 0x9a9088, transparent: true, opacity: 0.55 });
-export function fireRocket(o, d, slot) {
+function rocketMesh(o) {
   const g = new THREE.Group();
   model('models/arena/rocket.glb', m => { const r = m.scene.clone(); r.rotation.y = -Math.PI / 2; r.scale.setScalar(0.8); g.add(r); });
   const fl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), flameMat); fl.position.z = -0.35; g.add(fl);
-  g.position.copy(o); G.add(g);
-  W.rockets.push({ pos: o.clone(), vel: d.clone().normalize().multiplyScalar(ROCKET_SPEED), owner: slot, life: 140, age: 0, m: g });
+  g.position.copy(o); G.add(g); return g;
+}
+export function fireRocket(o, d, slot) {
+  W.rockets.push({ id: W.nid++, pos: o.clone(), vel: d.clone().normalize().multiplyScalar(ROCKET_SPEED), owner: slot, life: 140, age: 0, m: rocketMesh(o) });
   sfxAt('aPad', o, 0.8, 0.9); sfxAt('hRocketFly', o, 0.35);
   npcAlarm(o, 20);
 }
@@ -264,7 +267,7 @@ export function explode(at, ownerSlot, R = ROCKET_R, dmg = ROCKET_DMG) {
     if (!owner) withFighter(C, () => arenaDamage(hit.dmg, null));
   }
   for (const N of W.npcs) if (N.alive && N.pos.distanceTo(at) < R + 0.5) killNpc(N, _v.copy(N.pos).sub(at).setY(1).normalize(), 0);
-  ragBlast(at, R + 0.5, dmg * 1.2);   // bodies thrown, corpses' parts torn off
+  if (!isQuiet()) ragBlast(at, R + 0.5, dmg * 1.2);   // bodies thrown, corpses' parts torn off
   for (const B of W.props) if (!B.dead) { const d = _v.subVectors(B.pos, at), l = d.length(); if (l < R + B.r) { const k = 1 - l / (R + B.r); d.y = Math.max(d.y, 0) + 0.6; d.normalize(); kickProp(B, d.x * 0.55 * k, d.y * 0.45 * k, d.z * 0.55 * k, dmg * k, ownerSlot, true); } }
   for (const V of W.vehicles) if (!V.dead) { const dist = V.pos.distanceTo(at); if (dist < R + V.def.hl) damageVehicle(V, dmg * 5 * Math.max(0.2, 1 - dist / (R + V.def.hl)), ownerSlot, _v.copy(V.pos).sub(at).normalize()); }
   npcAlarm(at, 35);
@@ -587,7 +590,7 @@ function vehicleTick(V) {
         const R = killNpc(N, _v.copy(V.vel).normalize().setY(0.5), sp * 90); if (R) ragPush(R, _v.copy(V.vel).setY(Math.max(0, V.vel.y) + sp * 0.3), 1.1);
       }
     }
-    if (sp > 0.05) for (const R of RAGS) {   // bodies on the ground: knocked along (and, fast, torn apart)
+    if (sp > 0.05 && !isQuiet()) for (const R of RAGS) {   // bodies on the ground: knocked along (and, fast, torn apart)
       if (R.hitT > W.tick) continue;
       ragHips(R, _v); const dx = _v.x - V.pos.x, dz = _v.z - V.pos.z;
       if (Math.abs(dx * nlx + dz * nlz) < D.hw + 0.3 && Math.abs(dx * nfx + dz * nfz) < D.hl + 0.3 && Math.abs(_v.y - V.pos.y - 0.5) < 1.5) {
@@ -654,7 +657,7 @@ function vehicleGun(V) {
   }
 }
 function vShot(V, C, o, d, GN, dmg, hitK, thick = 1) {
-  const sx = (rnd() - 0.5) * 2 * GN.spread, sy = (rnd() - 0.5) * 2 * GN.spread, rx = -d.z, rz = d.x;
+  const sx = (srnd() - 0.5) * 2 * GN.spread, sy = (srnd() - 0.5) * 2 * GN.spread, rx = -d.z, rz = d.x;
   const dir = _v3.set(d.x + rx * sx, d.y + sy, d.z + rz * sx).normalize();
   const h = castShot(o, dir, 140, V);
   if (h.T) { const l = Math.hypot(dir.x, dir.z) || 1; withFighter(C, () => gearHit(h.T, { pos: h.at }, { dmg: Math.round(dmg * 10) / 10, ...hitK, el: 'normal', dir: [dir.x / l, dir.z / l], g: 96 })); }
@@ -680,7 +683,7 @@ export function castShot(o, d, max, skipV) {
   for (const N of W.npcs) if (N.alive) { const t = capsuleRay(N.pos, 0.45, 1.8, o, d, best); if (t < best) { best = t; _hit.T = null; _hit.npc = N; } }
   for (const V of W.vehicles) if (V !== skipV && !V.dead) { const t = vehicleRay(V, o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = null; _hit.veh = V; } }
   for (const B of W.props) if (!B.dead) { const t = propRay(B, o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = _hit.veh = null; _hit.prop = B; } }
-  { const t = ragRay(o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = _hit.veh = _hit.prop = null; _hit.rag = RHIT.R; _hit.part = RHIT.part; } }
+  if (ragSim()) { const t = ragRay(o, d, best); if (t < best) { best = t; _hit.T = _hit.npc = _hit.veh = _hit.prop = null; _hit.rag = RHIT.R; _hit.part = RHIT.part; } }
   _hit.at.copy(o).addScaledVector(d, best); return _hit;
 }
 function vehicleRay(V, o, d, max) {   // the body as a sphere round its middle
@@ -824,11 +827,12 @@ let animClips = null;
 function startNpcs() {
   if (!ARENA.npcNodes || !ARENA.npcNodes.length) return;
   model('models/arena/citizen-anims.glb', g => { animClips = g.animations; for (const N of W.npcs) dressNpc(N); });
-  for (let i = 0; i < NPC_N; i++) W.npcs.push(newNpc(i));
+  let s = 7919; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < NPC_N; i++) W.npcs.push(newNpc(i, R));
 }
-function newNpc(i) {
+function newNpc(i, rnd) {   // (rnd: a fixed-seed generator, the same start on every machine)
   const node = (rnd() * ARENA.npcNodes.length) | 0;
-  const N = { i, pos: ARENA.npcNodes[node].clone(), prev: null, yaw: rnd() * 6.28, node, to: node, state: 'idle', t: 30 + (rnd() * 200 | 0), talkT: 120 + (rnd() * 900 | 0), alive: true, respawnT: 0, flee: null, m: null, mixer: null, acts: {}, cur: null, variant: i % CIT_MODELS.length };
+  const N = { i, life: 0, pos: ARENA.npcNodes[node].clone(), prev: null, yaw: rnd() * 6.28, node, to: node, state: 'idle', t: 30 + (rnd() * 200 | 0), talkT: 120 + (rnd() * 900 | 0), alive: true, respawnT: 0, flee: null, m: null, mixer: null, acts: {}, cur: null, variant: i % CIT_MODELS.length };
   N.pos.x += (rnd() - 0.5) * 3; N.pos.z += (rnd() - 0.5) * 3; N.prev = N.pos.clone();
   dressNpc(N); return N;
 }
@@ -840,7 +844,7 @@ function dressNpc(N) {
     N.mixer = new THREE.AnimationMixer(N.m);
     for (const c of animClips) N.acts[c.name] = N.mixer.clipAction(c);
     play(N, N.state === 'walk' ? 'walk' : 'idle');
-    N.mixer.setTime(rnd() * 5);
+    N.mixer.setTime(Math.random() * 5);
   });
 }
 function play(N, name) {
@@ -856,7 +860,7 @@ function npcsTick() {
   for (const N of W.npcs) {
     N.prev.copy(N.pos);
     if (!N.alive) { if (--N.respawnT <= 0) reviveNpc(N); continue; }
-    if (--N.talkT <= 0) { N.talkT = 500 + (rnd() * 900 | 0); if (N.state !== 'flee' && camera.position.distanceTo(N.pos) < 40) sfxAt('cTalk', N.pos, 0.7); }
+    if (--N.talkT <= 0) { N.talkT = 500 + (srnd() * 900 | 0); if (N.state !== 'flee' && camera.position.distanceTo(N.pos) < 40) sfxAt('cTalk', N.pos, 0.7); }
     if (N.state === 'flee') {
       if (--N.t <= 0) { N.state = 'walk'; N.flee = null; N.to = N.node; }
       else if (N.pos.distanceTo(ARENA.npcNodes[N.to]) < 1) {   // keep running: the next node away from the danger
@@ -866,16 +870,16 @@ function npcsTick() {
       }
       moveNpc(N, RUN); play(N, 'panic'); continue;
     }
-    if (N.state === 'fear') { if (--N.t <= 0) { N.state = 'flee'; N.t = 300 + (rnd() * 200 | 0); } continue; }
+    if (N.state === 'fear') { if (--N.t <= 0) { N.state = 'flee'; N.t = 300 + (srnd() * 200 | 0); } continue; }
     if (N.state === 'idle') {
-      if (--N.t <= 0) { const ls = linksOf(N.node); N.to = ls.length ? ls[(rnd() * ls.length) | 0] : N.node; N.state = 'walk'; }
+      if (--N.t <= 0) { const ls = linksOf(N.node); N.to = ls.length ? ls[(srnd() * ls.length) | 0] : N.node; N.state = 'walk'; }
       play(N, N.idleAnim || 'idle'); continue;
     }
     // walking along the graph, now and then stopping (to talk, to wave)
     if (N.pos.distanceTo(ARENA.npcNodes[N.to]) < 0.8) {
       N.node = N.to;
-      if (rnd() < 0.45) { N.state = 'idle'; N.t = 120 + (rnd() * 400 | 0); N.idleAnim = rnd() < 0.15 ? 'wave' : 'idle'; play(N, N.idleAnim); continue; }
-      const ls = linksOf(N.node); N.to = ls.length ? ls[(rnd() * ls.length) | 0] : N.node;
+      if (srnd() < 0.45) { N.state = 'idle'; N.t = 120 + (srnd() * 400 | 0); N.idleAnim = srnd() < 0.15 ? 'wave' : 'idle'; play(N, N.idleAnim); continue; }
+      const ls = linksOf(N.node); N.to = ls.length ? ls[(srnd() * ls.length) | 0] : N.node;
     }
     moveNpc(N, WALK); play(N, 'walk');
   }
@@ -894,7 +898,7 @@ export function npcAlarm(p, r) {
     if (!N.alive || N.pos.distanceTo(p) > r) continue;
     N.flee = p.clone ? p.clone() : new THREE.Vector3(p.x, p.y, p.z);
     if (N.state !== 'flee' && N.state !== 'fear') {
-      N.state = rnd() < 0.5 ? 'fear' : 'flee'; N.t = N.state === 'fear' ? 30 : 300 + (rnd() * 200 | 0);
+      N.state = srnd() < 0.5 ? 'fear' : 'flee'; N.t = N.state === 'fear' ? 30 : 300 + (srnd() * 200 | 0);
       if (N.state === 'fear') play(N, 'fear');
       if (rnd() < 0.6) sfxAt('cPanic', N.pos, 0.8);
       let best = N.node, bd = -1; for (const k of [N.node, ...linksOf(N.node)]) { const d = ARENA.npcNodes[k].distanceTo(N.flee); if (d > bd) { bd = d; best = k; } }
@@ -916,8 +920,8 @@ export function npcRay(o, d, max, kill = true, dmg = 8) {
   let best = max, hit = null, rh = null;
   for (const N of W.npcs) if (N.alive) { const t = capsuleRay(N.pos, 0.45, 1.8, o, d, best); if (t < best) { best = t; hit = N; } }
   let hp = null; for (const B of W.props) if (!B.dead) { const t = propRay(B, o, d, best); if (t < best) { best = t; hp = B; hit = null; } }
-  { const t = ragRay(o, d, best); if (t < best) { best = t; rh = { R: RHIT.R, part: RHIT.part }; hit = hp = null; } }   // a body on the ground
-  if ((hit || rh) && kill) { const hx = o.x + d.x * (best + 0.4), hz = o.z + d.z * (best + 0.4); bloodDecal(hx, hz, o.y + d.y * best, false); }   // sprayed behind the hit
+  if (ragSim()) { const t = ragRay(o, d, best); if (t < best) { best = t; rh = { R: RHIT.R, part: RHIT.part }; hit = hp = null; } }   // a body on the ground
+  if ((hit || rh) && kill && !isQuiet()) { const hx = o.x + d.x * (best + 0.4), hz = o.z + d.z * (best + 0.4); bloodDecal(hx, hz, o.y + d.y * best, false); }   // sprayed behind the hit
   if (hit && kill) killNpc(hit, d, dmg, { o, d });
   if (rh && kill) ragHurt(rh.R, rh.part, dmg, d);
   if (hp && kill) kickProp(hp, d.x * 0.08, 0.02, d.z * 0.08, 6, ACTIVE && ACTIVE.slot);   // a bullet: a nudge and some damage
@@ -939,7 +943,7 @@ export function npcPoint(p, r, dir, dmg = 5) {
     const dx = p.x - N.pos.x, dz = p.z - N.pos.z;
     if (dx * dx + dz * dz < (r + 0.4) ** 2 && p.y > N.pos.y - r && p.y < N.pos.y + 1.85 + r) { killNpc(N, dir ? _v2.copy(dir).normalize() : _v2.set(-dx, 0.5, -dz).normalize().negate(), dmg, { p }); return true; }
   }
-  const R = ragPoint(p, r);   // a body: the part it touches (once per 10 frames)
+  const R = ragSim() && ragPoint(p, r);   // a body: the part it touches (once per 10 frames)
   if (R && R.hitT <= W.tick) { R.hitT = W.tick + 10; ragHurt(R, RHIT.part, dmg, dir ? _v2.copy(dir) : _v2.set(0, -1, 0)); return true; }
   return false;
 }
@@ -977,11 +981,13 @@ function killNpc(N, dir, dmg = 0, hit = null) {
   if (!N.alive) return null;
   N.alive = false; N.respawnT = 1500;
   npcAlarm(N.pos, 18);
-  let R = null;
+  const key = N.i + ':' + N.life;
+  let R = RAGS.find(r => r.key === key);
+  if (R) return R;   // a rollback re-running this death: the body is already down
   if (N.m) {
     N.m.position.copy(N.pos); N.m.updateMatrixWorld(true);
     R = makeRagdoll(N.m, CIT_RIG, { kind: 'npc', life: 1800, parts: true, vel: _v.subVectors(N.pos, N.prev), onGib: npcGib });
-    N.m.visible = false;
+    N.m.visible = false; if (R) R.key = key;
   }
   if (!R) { gibBurst(_v.copy(N.pos).setY(N.pos.y + 1.1), dir, true, GIB_MODELS); return null; }
   sfxAt('cPain', N.pos, 0.8);
@@ -1018,7 +1024,7 @@ function gibBurst(at, dir, big, models) {
 function reviveNpc(N) {   // somewhere along the graph away from everyone
   let best = 0, bd = -1;
   ARENA.npcNodes.forEach((p, k) => { let d = 1e9; for (const C of FIGHTERS) d = Math.min(d, C.pos.distanceTo(p)); if (d > bd) { bd = d; best = k; } });
-  N.node = N.to = best; N.pos.copy(ARENA.npcNodes[best]); N.prev.copy(N.pos); N.alive = true; N.state = 'idle'; N.t = 60; N.flee = null;
+  N.node = N.to = best; N.pos.copy(ARENA.npcNodes[best]); N.prev.copy(N.pos); N.alive = true; N.life++; N.state = 'idle'; N.t = 60; N.flee = null;
   if (N.m) N.m.visible = true; N.cur = null; play(N, 'idle');
 }
 
@@ -1037,8 +1043,8 @@ export function worldFrame(now) {
   const t = now / 1000, a = Math.max(0, Math.min(1, S.facc / SIM));   // the same in-between as the fighters (fighter.js)
   for (const r of W.runes) { const v = r.t === 0; r.m.visible = v; r.m.rotation.y = t * 1.6; r.m.position.y = r.def.at.y + 1.4 + Math.sin(t * 2) * 0.12; r.base.userData.ring && (r.base.userData.ring.material.opacity = v ? 0.5 + 0.3 * Math.sin(t * 4) : 0.15); }
   for (const w of W.weps) { w.m.visible = w.t === 0; w.m.rotation.y = t * 1.4; w.m.position.y = w.def.at.y + 1.1 + Math.sin(t * 2.2) * 0.1; }
-  for (const d of W.drops) { d.m.rotation.y = t * 2.5; d.m.visible = d.t > 240 || (d.t & 8) === 0; }
   for (const V of W.vehicles) {
+    V.root.visible = !V.dead;
     if (V.dead) continue;
     vehMatrix(V, a, V.root.matrix); V.root.matrix.decompose(V.root.position, V.root.quaternion, V.root.scale);
     const P = V.parts; if (!P) continue;
@@ -1061,6 +1067,10 @@ export function worldFrame(now) {
   for (const N of W.npcs) {
     if (!N.m) continue;
     N.m.position.lerpVectors(N.prev, N.pos, a); N.m.rotation.y = N.yaw + Math.PI;   // animated, the citizens face -z (the clips' pelvis track)
+    if (N.alive) {   // (after a rollback: the clip that fits the state, and no body left from a death that was taken back)
+      const R = RAGS.length && RAGS.find(r => r.key === N.i + ':' + N.life); if (R) ragRemove(R);
+      N.m.visible = true; play(N, N.state === 'flee' ? 'panic' : N.state === 'fear' ? 'fear' : N.state === 'walk' ? 'walk' : N.idleAnim || 'idle');
+    } else N.m.visible = false;
     if (N.alive && N.mixer && camera.position.distanceTo(N.pos) < 140) N.mixer.update(dt);
   }
   for (let i = W.gibs.length - 1; i >= 0; i--) {
@@ -1074,9 +1084,36 @@ export function worldFrame(now) {
   }
   for (let i = W.decals.length - 1; i >= 0; i--) { const d = W.decals[i]; d.life -= dt * 60; if (d.life <= 0) { G.remove(d.m); W.decals.splice(i, 1); } }
 }
-// The carrier's look: a ring at the feet and their rune over the head (fighter.js render, fighter bound)
+// Strength's look, like Melee's Metal Box: every mesh of the fighter's model (body, held props) swaps to one chrome
+// material, Melee's metal sphere-map (textures/metal_effect.png, as a matcap: the reflection follows the view) plus a
+// bright rim sheen. The usual materials come back when the rune runs out, on a K.O. or when the arena ends.
+let metalMat = null;
+function metalMaterial() {
+  if (metalMat) return metalMat;
+  const t = new THREE.TextureLoader().load(texUrl('textures/metal_effect.png'));
+  metalMat = new THREE.MeshMatcapMaterial({ matcap: t, color: 0xdfe6f0, skinning: true,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });   // (the player outline's stencil, as the body's own materials)
+  metalMat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+      float rim = 1.0 - abs(dot(normalize(normal), normalize(-vViewPosition)));
+      gl_FragColor.rgb = gl_FragColor.rgb * 1.15 + vec3(0.85, 0.92, 1.0) * (pow(rim, 3.0) * 0.55 + pow(max(gl_FragColor.r, 0.0), 6.0) * 0.6);`);
+  };
+  return metalMat;
+}
+export function setMetal(on) {
+  const G = S.GLB;
+  if (!G || !G.model || !!G.metal === on) return;
+  G.metal = on;
+  G.model.traverse(o => {
+    if (!o.isMesh || o.material === G.outline) return;
+    if (on) { o.userData.mat0 = o.material; o.material = metalMaterial(); }
+    else if (o.userData.mat0) { o.material = o.userData.mat0; delete o.userData.mat0; }
+  });
+}
+// The carrier's look: a ring at the feet and their rune over the head (fighter.js render, fighter bound); Strength: metal
 export function renderCarrier() {
   const U = fRoot.userData;
+  setMetal(W.on && FT.rune === 'strength' && !FT.dying && !FT.dead);
   if (!FT.rune || !W.on) { if (U.rune) U.rune.visible = false; return; }
   if (!U.rune || U.runeId !== FT.rune) {
     if (U.rune) fRoot.remove(U.rune);
@@ -1118,6 +1155,47 @@ function engineSound(V) {
   V.eng.f.frequency.setTargetAtTime(300 + sp * 900, ac.currentTime, 0.1);
   V.eng.g.gain.setTargetAtTime(on ? 0.09 * at.gain * (0.5 + sp) : 0, ac.currentTime, 0.15);
   if (V.eng.pn) V.eng.pn.pan.setTargetAtTime(at.pan, ac.currentTime, 0.05);
+}
+// ---------- rollback (online): the world's part of the saved state ----------
+const VKEYS = ['pos', 'prev', 'vel', 'yaw', 'prevYaw', 'grounded', 'up', 'upVel', 'q', 'prevQ', 'steer', 'hp', 'dead', 'idle', 'ctl', 'aimY', 'aimP', 'tp', 'fire', 'alt',
+  'gunCD', 'charge', 'spin', 'wheel', 'lastDriver', 'lastHit', 'gunner', 'bumpT', 'sndT', 'endT'];
+const PKEYS = ['pos', 'prev', 'vel', 'q', 'prevQ', 'yaw', 'yawV', 'tilt', 'tiltV', 'tdx', 'tdz', 'roll', 'hp', 'burn', 'by', 'hitT', 'dead', 'deadT'];
+const NKEYS = ['pos', 'prev', 'yaw', 'node', 'to', 'state', 't', 'talkT', 'alive', 'respawnT', 'flee', 'idleAnim', 'life'];
+const cp = v => v && (v.isVector3 || v.isQuaternion) ? v.clone() : Array.isArray(v) ? v.slice() : v && typeof v === 'object' ? { ...v } : v;
+const snap = (o, keys) => { const r = {}; for (const k of keys) r[k] = cp(o[k]); return r; };
+function unsnap(o, s, keys) { for (const k of keys) { const v = s[k], d = o[k]; if (v && (v.isVector3 || v.isQuaternion) && d && d.copy) d.copy(v); else o[k] = cp(v); } }
+export function saveWorld() {
+  if (!W.on) return null;
+  return { tick: W.tick, nid: W.nid, runes: W.runes.map(r => r.t), weps: W.weps.map(w => w.t),
+    veh: W.vehicles.map(V => ({ ...snap(V, VKEYS), seats: V.seats.map(C => C ? C.slot : -1), hitCD: [...V.hitCD].map(([C, t]) => [C.slot, t]) })),
+    props: W.props.map(B => snap(B, PKEYS)), npcs: W.npcs.map(N => snap(N, NKEYS)),
+    rockets: W.rockets.map(R => ({ id: R.id, pos: R.pos.clone(), vel: R.vel.clone(), owner: R.owner, life: R.life, age: R.age })) };
+}
+export function loadWorld(s) {
+  if (!s || !W.on) return;
+  W.tick = s.tick; W.nid = s.nid;
+  s.runes.forEach((t, i) => { if (W.runes[i]) W.runes[i].t = t; });
+  s.weps.forEach((t, i) => { if (W.weps[i]) W.weps[i].t = t; });
+  s.veh.forEach((v, i) => {
+    const V = W.vehicles[i]; if (!V) return;
+    unsnap(V, v, VKEYS); V.seats = v.seats.map(sl => sl < 0 ? null : bySlot(sl) || null);
+    V.hitCD = new Map(v.hitCD.map(([sl, t]) => [bySlot(sl), t]).filter(e => e[0]));
+  });
+  s.props.forEach((p, i) => { if (W.props[i]) unsnap(W.props[i], p, PKEYS); });
+  s.npcs.forEach((n, i) => { if (W.npcs[i]) unsnap(W.npcs[i], n, NKEYS); });
+  const old = new Map(W.rockets.map(R => [R.id, R]));   // rockets keep their meshes by id
+  W.rockets = s.rockets.map(r => { const R = old.get(r.id); old.delete(r.id); const m = R ? R.m : rocketMesh(r.pos); m.position.copy(r.pos); return { ...r, pos: r.pos.clone(), vel: r.vel.clone(), m }; });
+  for (const R of old.values()) G.remove(R.m);
+}
+export function hashWorld(add) {
+  if (!W.on) return;
+  add(W.tick); add(W.nid);
+  for (const r of W.runes) add(r.t);
+  for (const w of W.weps) add(w.t);
+  for (const V of W.vehicles) { add(V.pos.x); add(V.pos.y); add(V.pos.z); add(V.yaw); add(V.hp); add(V.dead); for (const C of V.seats) add(C ? C.slot : -1); }
+  for (const B of W.props) { add(B.pos.x); add(B.pos.y); add(B.pos.z); add(B.dead ? 1 : 0); add(B.hp === Infinity ? -1 : B.hp); }
+  for (const N of W.npcs) { add(N.pos.x); add(N.pos.z); add(N.alive ? 1 : 0); add(N.life); }
+  for (const R of W.rockets) { add(R.pos.x); add(R.pos.y); add(R.pos.z); }
 }
 // HUD helpers
 export function vehicleHud(F) {

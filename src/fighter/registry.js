@@ -1,5 +1,6 @@
 // Character registry: CHARS / CHAR_IDS (filled by characters/index.js) and setCharacter()
 import { S } from '../state.js';
+import { texUrl } from '../core/util.js';
 import { FT, setState } from './state.js';
 import { LOOKS } from './poses.js';
 import { GLBS, loadFighterModel, showModel, unloadModel } from './rig.js';
@@ -43,7 +44,10 @@ export const skinHooks = { pick: null };
 function renderSkins() {
   const sk = skinsOf(S.charId); skinEl.textContent = ''; skinEl.hidden = sk.length < 2;
   sk.forEach((s, i) => {
-    const b = document.createElement('button'); b.type = 'button'; b.textContent = s.name; b.setAttribute('aria-pressed', String(i === S.skin));
+    // a compact swatch per costume: its Melee stock icon, else its colour (the name shows on hover and to screen readers)
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'sw'; b.title = s.name; b.setAttribute('aria-label', s.name); b.setAttribute('aria-pressed', String(i === S.skin));
+    if (s.icon) { const im = document.createElement('img'); im.src = texUrl(s.icon); im.alt = ''; b.append(im); b.classList.add('icon'); }
+    else if (s.color != null) b.style.setProperty('--sw', '#' + s.color.toString(16).padStart(6, '0')); else b.textContent = s.name;
     b.addEventListener('click', () => { saveSkin(S.charId, i); if (skinHooks.pick) skinHooks.pick(i); else setCharacter(S.charId, i); });
     skinEl.append(b);
   });

@@ -49,14 +49,14 @@ export function loadGlb(path, onLoad, onFail) {
 export function loadFighterModel(id, path, skin = 0) {
   const SK = (CHARS[id].skins || [])[skin], part = m => SK && SK.parts && SK.parts[m] || m;
   const mine = () => glbs[id] && glbs[id].path === path && glbs[id].skin === skin;
-  const RG = RIGS[id] || RIGS.donny;
+  const RG = RIGS[id] || RIGS.falcon;
   if (!GLTFLoader) return;
   const glbs = GLBS, root = fRoot, owner = ACTIVE;   // the model belongs to whichever fighter asked for it
   glbs[id] = { ready: false, rig: [], mats: [], path, skin };   // path, skin: which skin's model (registry.js swaps skins)
   // Skins can have different meshes (a hat, a coat), so every skin is sized and grounded like the character's usual
   // model (CHARS[id].box: its mesh's lowest and highest point): same scale, same bones, same hitboxes. A skin loaded
   // before the usual model has ever been measured measures it first.
-  const base = CHARS[id].skins && CHARS[id].skins[0] && CHARS[id].skins[0].model;
+  const base = CHARS[id].sizeBy || CHARS[id].skins && CHARS[id].skins[0] && CHARS[id].skins[0].model;   // sizeBy: a model other than the default sets the size
   if (base && path !== base && !CHARS[id].box) {
     const again = () => { if (mine() && !glbs[id].ready) withFighter(owner, () => { delete GLBS[id]; loadFighterModel(id, path, skin); }); };
     loadGlb(base, g => {
@@ -139,6 +139,8 @@ export function loadFighterModel(id, path, skin = 0) {
     model.traverse(o => {
       if (!o.isMesh) return;
       o.castShadow = true; o.frustumCulled = false;
+      // a part Melee maps only by reflection (mrip extras.matcap: Samus's visor): a skinned matcap of that texture
+      const x = o.material; if (!Array.isArray(x) && x.userData && x.userData.matcap && x.map) o.material = new THREE.MeshMatcapMaterial({ name: x.name, matcap: x.map, skinning: true, transparent: x.transparent, opacity: x.opacity });
       for (const m of [].concat(o.material)) { brighten(m); if (m.emissive && !G.mats.includes(m)) G.mats.push(m); }
     });
     model.traverse(o => { o.userData.glb = true; });
@@ -183,10 +185,23 @@ function addOutline(G, model, s) {
     const h = new THREE.SkinnedMesh(m.geometry, mat);
     h.bindMode = m.bindMode; h.bind(m.skeleton, m.bindMatrix);
     h.position.copy(m.position); h.quaternion.copy(m.quaternion); h.scale.copy(m.scale);
-    h.renderOrder = 10; h.frustumCulled = false; h.castShadow = h.receiveShadow = false; h.userData.glb = true;
+    h.renderOrder = 10; h.frustumCulled = false; h.castShadow = h.receiveShadow = false; h.userData.glb = true; h.userData.src = m;
     m.parent.add(h);
   }
   G.outline = mat;
+}
+// Melee's model part states (ftParts, subaction "Change Model State" on group 0): states { k: [DObj numbers] } lists the
+// DObjs each state k > 0 shows on its own; state 0 is the body: everything not in a state. A mesh's DObj is its
+// material's name (mrip: dobj_N), read once (the metal rune swaps materials). Outline copies follow their mesh.
+export function setPartState(G, st, states) {
+  if (!G || !G.model || G.partSt === st) return; G.partSt = st;
+  const extra = new Set(Object.values(states).flat()), show = st ? new Set(states[st]) : null;
+  G.model.traverse(o => {
+    if (!o.isSkinnedMesh || o.userData.src) return;
+    if (o.userData.dobj === undefined) o.userData.dobj = +(([].concat(o.material)[0].name || '').split('_')[1]);
+    o.visible = show ? show.has(o.userData.dobj) : !extra.has(o.userData.dobj);
+  });
+  G.model.traverse(o => { if (o.userData.src) o.visible = o.userData.src.visible; });
 }
 // Drop a fighter's loaded model (switching to another skin of the same character)
 export function unloadModel(id) {
@@ -241,6 +256,12 @@ function legIK(l, tgt) {   // ankles keep their posed rotation; only the hip and
 // Arm IK (arena weapons held in both hands): shoulder and elbow turn so the wrist reaches tgt, the elbow bending
 // toward `pole` (a world direction: out and down for a natural hold). arm: one of S.GLB.arms ({ h, k, a }).
 const _ae = new THREE.Vector3(), _ad = new THREE.Vector3(), _ap = new THREE.Vector3();
+// A fighter's fixed face (RIGS[id].face: joint -> local q / p / s), over whatever its clip does
+export function applyFace() {
+  const R = RIGS[S.charId], G = S.GLB; if (!R || !R.face || !G.ready || !G.model) return;
+  const L = G._face || (G._face = Object.entries(R.face).map(([n, v]) => [G.model.getObjectByName(n), v]).filter(e => e[0]));
+  for (const [b, v] of L) { b.quaternion.fromArray(v.q); b.position.fromArray(v.p); b.scale.fromArray(v.s); }
+}
 export function armIK(arm, tgt, pole) {
   const s = arm.h.getWorldPosition(_p1), e = arm.k.getWorldPosition(_p2), w = arm.a.getWorldPosition(_p3);
   const l1 = s.distanceTo(e), l2 = e.distanceTo(w), d = Math.min(l1 + l2 - 1e-4, Math.max(Math.abs(l1 - l2) + 1e-4, s.distanceTo(tgt)));
@@ -308,8 +329,10 @@ export function plantHands() {
     legIK(a, new THREE.Vector3(W.x + (tx - W.x) * w, W.y + (ty - W.y) * w, W.z + (tz - W.z) * w));
   });
 }
-export function applyGlbPose(p) {
+// only: a Set of rig kinds to pose (the rest, and the hips' height, are left as they are)
+export function applyGlbPose(p, only) {
   for (const r of S.GLB.rig) {
+    if (only && !only.has(r.kind)) continue;
     switch (r.kind) {
       case 'hips': _q1.setFromEuler(_e.set(p.flip, p.twist + p.spin, p.roll, 'YXZ')); break;
       case 'spine': _q1.setFromEuler(_e.set(p.lean * 0.5, p.tY * 0.5, 0, 'YXZ')); break;
@@ -351,5 +374,5 @@ export function applyGlbPose(p) {
     // the delta is expressed in model axes (X left, Y up, Z forward) and applied in the bone's parent frame
     r.b.quaternion.copy(r.rpi).multiply(_q1).multiply(r.rp).multiply(r.rest);
   }
-  S.GLB.hipBone.position.y = S.GLB.hipY + p.y * S.GLB.hipScale;
+  if (!only) S.GLB.hipBone.position.y = S.GLB.hipY + p.y * S.GLB.hipScale;
 }

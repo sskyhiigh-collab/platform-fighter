@@ -43,6 +43,7 @@ export function fromFD(FD, n, o = {}) {
     const a = /bthrow/.test(n) && t.angle < 90 ? 180 - t.angle : t.angle;
     m.throw = { dmg: t.damage, a, bkb: t.baseKb, kbg: t.kbGrowth, wdsk: t.weightDepKb, snd: 'punch' };
   }
+  if (d.ev) m.ev = d.ev;   // Melee's script events (fighter/events.js)
   if (d.projectiles && d.projectiles.length) m.shots = d.projectiles;
   if (d.projectileHitboxes) m.shotHb = d.projectileHitboxes.hitboxes.map(b => ({ st: b.state, dmg: b.damage, size: b.size, a: b.angle, bkb: b.baseKb, kbg: b.kbGrowth, wdsk: b.weightDepKb, el: b.element }));
   return Object.assign(m, o);

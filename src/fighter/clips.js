@@ -19,17 +19,17 @@ const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _qy = new TH
 export function buildClips(G, clips, model, rootV = {}) {
   const an = [], idx = new Map(), out = {};
   const slot = b => {
-    if (!idx.has(b)) { idx.set(b, an.length); an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
+    if (!idx.has(b)) { idx.set(b, an.length); an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), rs: b.scale.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], s: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
     return idx.get(b);
   };
   for (const c of clips) {
     const tr = []; let hip = null;
     for (const t of c.tracks) {
       const dot = t.name.lastIndexOf('.'), bn = t.name.slice(0, dot), prop = t.name.slice(dot + 1);
-      if (prop !== 'quaternion' && prop !== 'position') continue;
+      if (prop !== 'quaternion' && prop !== 'position' && prop !== 'scale') continue;   // (scale: Melee's stretching bones)
       const b = model.getObjectByName(bn); if (!b) continue;
-      const e = { i: slot(b), q: prop === 'quaternion', t: t.times, v: t.values, k: 0 };
-      tr.push(e); if (b === G.hipBone && !e.q) hip = e;
+      const e = { i: slot(b), q: prop === 'quaternion', sc: prop === 'scale', t: t.times, v: t.values, k: 0 };
+      tr.push(e); if (b === G.hipBone && !e.q && !e.sc) hip = e;
     }
     const C = { name: c.name, len: Math.max(1, Math.round(c.duration * 60)), tr, hip, h0: [0, 0, 0], rh: false, rv: rootV[c.name] || null };
     if (hip) {
@@ -38,6 +38,29 @@ export function buildClips(G, clips, model, rootV = {}) {
       C.rh = Math.hypot(v[n - 3] - v[0], v[n - 1] - v[2]) > 3 && !/^victory/.test(c.name);
     }
     out[c.name] = C;
+  }
+  // rootV.center { clip: k }: a locomotion clip whose hips sit back and surge fore and aft far more than the rest (Donkey
+  // Kong's gallop: about 4 model units behind his idle and 7 back and forth, so his body seemed to trail his position)
+  // is re-centred on the idle's hips along the facing (z), keeping k of its surge
+  const idle = out.idle && out.idle.hip;
+  if (rootV.center && idle) {
+    const mz = v => { let t = 0, n = 0; for (let i = 2; i < v.length; i += 3) { t += v[i]; n++; } return t / n; }, iz = mz(idle.v);
+    for (const [n, k] of Object.entries(rootV.center)) {
+      const C = out[n]; if (!C || !C.hip) continue;
+      const v = C.hip.v = Float32Array.from(C.hip.v), m = mz(v);
+      for (let i = 2; i < v.length; i += 3) v[i] = iz + (v[i] - m) * k;
+      C.h0[2] = v[2];
+    }
+  }
+  // A victory's loop clip only follows it if it starts where the victory ends (every bone within 20 degrees); otherwise
+  // the victory holds its last frame (C.endLoop), so the fighter never snaps into an unrelated pose
+  const qEnd = (C, last) => { const m = new Map(); for (const e of C.tr) if (e.q) { const o = last ? e.v.length - 4 : 0; m.set(e.i, new THREE.Quaternion(e.v[o], e.v[o + 1], e.v[o + 2], e.v[o + 3])); } return m; };
+  for (const C of Object.values(out)) {
+    if (!/^victory\d$/.test(C.name)) continue;
+    const lp = out[C.name + '_loop']; if (!lp) { C.endLoop = true; continue; }
+    const a = qEnd(C, true), b = qEnd(lp, false); let worst = 0;
+    for (const [i, q] of a) if (b.has(i)) worst = Math.max(worst, q.angleTo(b.get(i)));
+    C.endLoop = worst > 0.35;
   }
   G.an = an;
   return out;
@@ -59,11 +82,12 @@ function hipAt(C, f, out) {
 }
 // Pose slot s (0 or 1) from clip C at frame f, turned by `off` radians about the vertical
 function poseSlot(G, C, f, s, off) {
-  for (const a of G.an) { a.q[s].copy(a.rq); a.p[s].copy(a.rp); }
+  for (const a of G.an) { a.q[s].copy(a.rq); a.p[s].copy(a.rp); a.s[s].copy(a.rs); }
   const sec = Math.max(0, Math.min(C.len, f)) / 60;
   for (const e of C.tr) {
     const i = seek(e, sec), a = G.an[e.i], v = e.v;
     if (e.q) { const o = i * 4; a.q[s].fromArray(v, o); if (e.u > 0) a.q[s].slerp(_q.fromArray(v, o + 4), e.u); }
+    else if (e.sc) { const o = i * 3; a.s[s].fromArray(v, o); if (e.u > 0) a.s[s].x += (v[o + 3] - v[o]) * e.u, a.s[s].y += (v[o + 4] - v[o + 1]) * e.u, a.s[s].z += (v[o + 5] - v[o + 2]) * e.u; }
     else { const o = i * 3; a.p[s].fromArray(v, o); if (e.u > 0) a.p[s].x += (v[o + 3] - v[o]) * e.u, a.p[s].y += (v[o + 4] - v[o + 1]) * e.u, a.p[s].z += (v[o + 5] - v[o + 2]) * e.u; }
   }
   if (!C.hip) return;
@@ -71,7 +95,12 @@ function poseSlot(G, C, f, s, off) {
   if (C.rh) { h.p[s].x = C.h0[0]; h.p[s].z = C.h0[2]; }
   if (C.rv === 'apply') h.p[s].y = C.h0[1];
   else if (C.rv === 'strip') h.p[s].y = Math.min(h.p[s].y, C.h0[1]);
-  if (off) { _qy.setFromAxisAngle(UP, off); h.q[s].premultiply(_qy); h.p[s].applyQuaternion(_qy); }
+  if (off) {
+    _qy.setFromAxisAngle(UP, off); h.q[s].premultiply(_qy);
+    // the legs' slot (arena: the run turned toward a strafe) turns only the clip's movement of the hips about their rest
+    // spot; turning the whole offset swung a model whose hips sit off its origin (Donkey Kong's, well behind) out to the side
+    if (s === 2) h.p[s].sub(h.rp).applyQuaternion(_qy).add(h.rp); else h.p[s].applyQuaternion(_qy);
+  }
 }
 // Pose the bones from the stored clip state (no state changes: safe to call outside the tick)
 export function animPose() {
@@ -81,8 +110,8 @@ export function animPose() {
   const w = FT.ab > 0 && FT.ap && G.clips[FT.ap] ? 1 - FT.ab / FT.abN : 1;
   if (w < 1) poseSlot(G, G.clips[FT.ap], FT.apt, 1, FT.apY - FT.yaw);
   for (const a of G.an) {
-    if (w < 1) { a.b.quaternion.copy(a.q[1]).slerp(a.q[0], w); a.b.position.copy(a.p[1]).lerp(a.p[0], w); }
-    else { a.b.quaternion.copy(a.q[0]); a.b.position.copy(a.p[0]); }
+    if (w < 1) { a.b.quaternion.copy(a.q[1]).slerp(a.q[0], w); a.b.position.copy(a.p[1]).lerp(a.p[0], w); a.b.scale.copy(a.s[1]).lerp(a.s[0], w); }
+    else { a.b.quaternion.copy(a.q[0]); a.b.position.copy(a.p[0]); a.b.scale.copy(a.s[0]); }
   }
   if (S.arena && FT.legW > 0.01 && FT.legC && G.clips[FT.legC]) legPose(G);
 }
@@ -96,35 +125,54 @@ export function animPose() {
 // takes it all in one joint and pinches. With a weapon out, the same spine bones also lean the upper body to the aim.
 const HIP_W = 0.55;
 const _qa = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion(), _ax = new THREE.Vector3();
+const _qb = new THREE.Quaternion(), _qt = new THREE.Quaternion();
 const _A = [], _B = [], _C = [];
 for (let i = 0; i < 6; i++) { _A.push(new THREE.Quaternion()); _B.push(new THREE.Quaternion()); _C.push(new THREE.Quaternion()); }
 function legSet(G) {
   if (G.legSet) return G.legSet;
-  const hip = G.hipBone, legs = new Set(), path = [];
+  // the split joint: the one both legs and the spine hang from. On Melee's rigs that's HipN, two joints under the
+  // hips bone (XRotN, YRotN), which are posed like the hips (preI); elsewhere it is the hips bone itself
+  let hip = G.hipBone; const legs = new Set(), path = [], pre = new Set();
+  const tor = G.bones && G.bones.torso, hl = G.bones && G.bones.hipL;
+  if (tor && hl) {
+    const up = new Set(); for (let b = tor; b; b = b.parent) up.add(b);
+    let sh = null; for (let b = hl.parent; b; b = b.parent) if (up.has(b)) { sh = b; break; }
+    let under = false; for (let b = sh; b; b = b.parent) if (b === hip) { under = true; break; }
+    if (sh && under && sh !== hip) { for (let b = sh.parent; b !== hip.parent; b = b.parent) pre.add(b); hip = sh; }
+  }
   for (const k of ['hipL', 'hipR']) { const b = G.bones && G.bones[k]; if (!b) continue; b.traverse(o => legs.add(o)); for (let p = b.parent; p && p !== hip; p = p.parent) legs.add(p); }
   for (let b = G.bones && G.bones.torso; b && b !== hip; b = b.parent) path.unshift(b);   // the spine, hips to torso
   if (path.length > 6 || path[0] && path[0].parent !== hip) path.length = 0;
-  const legI = [], rootI = [], upI = []; let hipI = -1;
+  const legI = [], rootI = [], upI = [], preI = []; let hipI = -1;
   G.an.forEach((a, i) => {
     if (a.b === hip) hipI = i;
+    else if (pre.has(a.b)) preI.push(i);   // (sorted top-down below)
     else if (legs.has(a.b)) { legI.push(i); if (a.b.parent === hip) rootI.push(i); }
     else if (a.b.parent === hip && a.b !== path[0]) upI.push(i);
   });
-  return (G.legSet = { legI, rootI, upI, hipI, path });
+  const depth = b => { let d = 0; for (; b; b = b.parent) d++; return d; };
+  preI.sort((i, j) => depth(G.an[i].b) - depth(G.an[j].b));
+  return (G.legSet = { legI, rootI, upI, hipI, preI, path, top: (preI.length ? G.hipBone : hip).parent });
 }
 function legPose(G) {
   const LS = legSet(G); if (LS.hipI < 0) return;
   const w = Math.min(1, FT.legW), h = G.an[LS.hipI], P = LS.path, n = P.length;
   poseSlot(G, G.clips[FT.legC], FT.legT, 2, FT.legY || 0);
-  _qa.copy(h.b.quaternion);                                     // the upper body's hips
-  _qh.copy(h.q[2]);                                             // the legs' hips
-  h.b.quaternion.slerp(_qh, w * HIP_W); h.b.position.lerp(h.p[2], w);
+  // the hips' turn, as one rotation from the top of the hips chain (on Melee rigs XRotN · YRotN · HipN): A = the upper
+  // body's, H = the legs'. The joints above the split take the legs' pose; HipN takes what's left of the blended turn
+  _qa.identity(); _qh.identity();
+  for (const i of LS.preI) { const a = G.an[i]; _qa.multiply(a.b.quaternion); _qh.multiply(a.q[2]); }
+  _qa.multiply(h.b.quaternion); _qh.multiply(h.q[2]);
+  _qb.identity();
+  for (const i of LS.preI) { const a = G.an[i]; a.b.quaternion.slerp(a.q[2], w); a.b.position.lerp(a.p[2], w); _qb.multiply(a.b.quaternion); }
+  _qt.copy(_qa).slerp(_qh, w * HIP_W);                         // the blended hips
+  h.b.quaternion.copy(_qb).invert().multiply(_qt); h.b.position.lerp(h.p[2], w);
   // legs: exactly the legs' clip (their roots re-parented from the legs' hips to the blended hips)
-  _qp.copy(h.b.quaternion).invert().multiply(_qh);
+  _qp.copy(_qt).invert().multiply(_qh);
   for (const i of LS.legI) { const a = G.an[i]; if (a.b.parent === h.b) continue; a.b.quaternion.slerp(a.q[2], w); a.b.position.lerp(a.p[2], w); }
   for (const i of LS.rootI) { const a = G.an[i]; a.b.quaternion.slerp(_qr.copy(_qp).multiply(a.q[2]), w); a.b.position.lerp(a.p[2], w); }
   // other children of the hips (tail, cape roots): keep their world turn
-  _qr.copy(h.b.quaternion).invert().multiply(_qa);
+  _qr.copy(_qt).invert().multiply(_qa);
   for (const i of LS.upI) G.an[i].b.quaternion.premultiply(_qr);
   if (!n) return;
   // the spine: A = its pose on the upper body's hips, B = on the blended hips; bone k ends (k+1)/n of the way to A
@@ -132,16 +180,16 @@ function legPose(G) {
   if (S.arena && FT.wpn === 1 && FT.upC && G.model) {           // aiming: lean the upper body by the crosshair's pitch
     aim = Math.max(-1, Math.min(1, IN.ap || 0)) * 0.85;
     _ax.set(-Math.cos(FT.yaw), 0, Math.sin(FT.yaw));            // the fighter's right, in world space
-    h.b.parent.updateWorldMatrix(true, false); h.b.parent.getWorldQuaternion(_qp).invert(); _ax.applyQuaternion(_qp).normalize();
+    LS.top.updateWorldMatrix(true, false); LS.top.getWorldQuaternion(_qp).invert(); _ax.applyQuaternion(_qp).normalize();
   }
   for (let k = 0; k < n; k++) {
     const q = P[k].quaternion;
-    _A[k].copy(k ? _A[k - 1] : _qa).multiply(q); _B[k].copy(k ? _B[k - 1] : h.b.quaternion).multiply(q);
+    _A[k].copy(k ? _A[k - 1] : _qa).multiply(q); _B[k].copy(k ? _B[k - 1] : _qt).multiply(q);
   }
   for (let k = 0; k < n; k++) {
     _C[k].copy(_B[k]).slerp(_A[k], (k + 1) / n);
     if (aim) _C[k].premultiply(_qr.setFromAxisAngle(_ax, aim * (k + 1) / n));
-    P[k].quaternion.copy(k ? _C[k - 1] : h.b.quaternion).invert().multiply(_C[k]);
+    P[k].quaternion.copy(k ? _C[k - 1] : _qt).invert().multiply(_C[k]);
   }
 }
 // Which clips: the upper body's (sel, or the arena overlay FT.upC) and the legs' (FT.legC / legT, turned by FT.legY)
@@ -195,7 +243,7 @@ export function makePoseClip(G, name, bones) {
   for (const [bn, v] of Object.entries(bones)) {
     const b = G.model.getObjectByName(bn); if (!b) continue;
     let i = G.an.findIndex(a => a.b === b);
-    if (i < 0) { i = G.an.length; G.an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
+    if (i < 0) { i = G.an.length; G.an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), rs: b.scale.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], s: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }); }
     tr.push({ i, q: true, t: [0], v: v.q, k: 0 });
     if (b !== G.hipBone) tr.push({ i, q: false, t: [0], v: v.p, k: 0 });   // (the hips keep the base clip's height)
   }
@@ -217,7 +265,7 @@ const loopT = (n, t) => ((t % L(n)) + L(n)) % L(n);
 // Clips that may finish playing after their state has handed back to idle (a landing, a turn, a dodge)
 const SETTLE = /^(land|turn|skid|spotdodge|crouch_end|shield_end|grab_release|grabbed_release|roll_forward|roll_back|.*_landing|dspecial_end|dspecial_air_end)$/;
 const EXIT = { crouch: 'crouch_end', crouch_start: 'crouch_end', shield: 'shield_end', shield_start: 'shield_end', shield_stun: 'shield_end' };
-function settle() { return FT.ac && SETTLE.test(FT.ac) && FT.at + 1 < L(FT.ac) ? { c: FT.ac, t: FT.at + 1 } : null; }
+function settle() { const c = FT.ac && FT.ac.replace(/_front$/, ''); return c && SETTLE.test(c) && FT.at + 1 < L(c) ? { c, t: FT.at + 1 } : null; }   // (an Arena _front copy settles as its clip)
 function intoLoop(start, loop) {   // a start clip, then its loop
   if (FT.ac === loop) return { c: loop, t: loopT(loop, FT.at + 1) };
   if (FT.ac === start && FT.at + 1 < L(start)) return { c: start, t: FT.at + 1 };
@@ -236,7 +284,8 @@ function airClip() {
   const dj = FT.airAnim === 'djump';
   if (FT.airF <= 1) FT.jb = drift() < -0.03;            // jumped backwards
   if (dj || FT.airAnim === 'jump') {
-    const c = dj ? (FT.jb ? 'double_jump_back' : 'double_jump_forward') : (FT.jb ? 'rise_back' : 'rise_forward');
+    let c = dj ? (FT.jb ? 'double_jump_back' : 'double_jump_forward') : (FT.jb ? 'rise_back' : 'rise_forward');
+    if (dj && FT.djN > 1 && has('double_jump_forward_' + FT.djN)) c = 'double_jump_forward_' + FT.djN;   // a multi-jumper's later jumps
     if (dj ? FT.airF < L(c) : FT.vel.y > 0) return { c, t: Math.min(FT.airF, L(c) - 1), blend: 2 };
   }
   return fallClip(dj ? 'double_jump_fall' : 'fall');
@@ -245,7 +294,7 @@ function moveClip() {
   const m = FT.move, c = m && (has(m.clip) ? m.clip : m.clipAlt && has(m.clipAlt) ? m.clipAlt : m.clip);   // clipAlt: a stand-in clip
   if (!c || !has(c)) return { c: 'idle', t: 0 };
   if (FT.hold && m.chargeClip && has(m.chargeClip)) return { c: m.chargeClip, t: 0, blend: 5 };
-  return { c, t: Math.max(0, FT.f - 1 + (m.clipFrom || 0)), blend: m.blendIn ?? 0 };   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
+  return { c, t: m.clipHold ?? (m.clipLoop ? (FT.f - 1) % L(c) : Math.max(0, FT.f - 1 + (m.clipFrom || 0))), blend: m.blendIn ?? 0 };   // clipHold: a motion held on one frame (Melee's anim rate 0); clipLoop: a motion that loops while its script runs on   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
 }
 function hitClip() {
   if (!FT.tumble) return { c: FT.hitClip || 'hitstun_mid1', t: FT.f, blend: 1 };
@@ -322,7 +371,9 @@ function pickClip() {
     case 'victory': {
       if (f <= 1 || !FT.winN) FT.winN = 1 + (Math.round(FT.pct) + FT.kos + FT.stocks) % 3;
       const c = 'victory' + FT.winN;
-      return f < L(c) ? { c, t: f, blend: 6 } : { c: c + '_loop', t: loopT(c + '_loop', f - L(c)), blend: 6 };
+      if (f < L(c)) return { c, t: f, blend: 6 };
+      if (S.GLB.clips[c].endLoop || !has(c + '_loop')) return { c, t: L(c) - 1, blend: 6 };   // held on its last frame
+      return { c: c + '_loop', t: loopT(c + '_loop', f - L(c)), blend: 6 };
     }
   }
   return { c: 'idle', t: loopT('idle', FT.t) };
@@ -331,8 +382,11 @@ function pickClip() {
 export function animTick() {
   const G = S.GLB; if (!G.ready || !G.clips) return;
   let sel = pickClip();
-  if (S.arena) sel = arenaSel(sel);
+  if (S.view && S.view.clip && has(S.view.clip)) { sel = { c: S.view.clip, t: Math.max(0, Math.min(L(S.view.clip) - 1, S.view.t)) }; FT.legW = 0; }   // the pose viewer's clip, whole body
+  else if (S.arena) sel = arenaSel(sel);
   if (!has(sel.c)) sel = { c: 'idle', t: loopT('idle', FT.t) };
+  if (S.arena && sel.c === 'idle' && has('idle_front')) sel = { ...sel, c: 'idle_front', t: loopT('idle_front', FT.t) };   // a side-on idle remade to face ahead (Jigglypuff)
+  else if (S.arena && has(sel.c + '_front')) sel = { ...sel, c: sel.c + '_front' };   // run / jump clips remade the same way (tools/melee-rip/glb_front.py)
   if (sel.c !== FT.ac) {
     if (FT.ac && has(FT.ac)) { FT.ap = FT.ac; FT.apt = FT.at; FT.apY = FT.aF ? FT.aY : FT.yaw + (FT.aS ? CUR.spin : 0); FT.abN = FT.ab = sel.blend ?? 4; }
     FT.ac = sel.c; FT.aF = !!sel.flip; FT.aY = FT.yaw; FT.aS = FT.state !== 'attack' && FT.state !== 'aerial';

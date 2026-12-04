@@ -1,0 +1,4 @@
+// Character index 8 (skin8): attributes and grabs/throws, generated from "attributes_skin8.json" and "throws_skin8.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const SAMUS_ATTR = {"weight":110.0,"gravity":0.06599999964237213,"fallSpeed":1.399999976158142,"fastFallSpeed":2.299999952316284,"walkSpeed":1.0,"runSpeed":1.399999976158142,"initialDash":1.8600000143051147,"initialDashSpeed":1.8600000143051147,"dashFrames":8,"traction":0.05999999865889549,"airFriction":0.009999999776482582,"airSpeed":0.8899999856948853,"airAccelerationBase":0.012500000186264515,"airAccelerationAdditional":0.019999999552965164,"jumpSquat":3,"jumpHeight":33.40908805570332,"shortHopHeight":21.89394074079093,"doubleJumpHeight":27.061359891357192,"emptyLandingLag":4,"canWallJump":true,"jumpHInitial":1.0,"jumpHMax":1.2999999523162842,"maxJumps":2};
+export const SAMUS_THROWS = {};

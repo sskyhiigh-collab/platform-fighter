@@ -6,6 +6,7 @@
 import { S } from '../state.js';
 import { wrap } from '../core/util.js';
 import { sfxScuff } from '../core/audio.js';
+import { voice } from './sounds.js';
 import { IN, took } from '../core/input.js';
 import { CUR, FT, friction, say, setState } from './state.js';
 import { clipLen, clipStep } from './clips.js';
@@ -48,7 +49,7 @@ export function tryLedge() {
   if (FT.pos.y > -0.15 || FT.pos.y < -h * 1.15) return false;
   for (const C of FIGHTERS) if (C !== ACTIVE && C.ft.state === 'ledge' && Math.abs(C.ft.ledgePhi - e.phi) < 0.01 && Math.abs(C.ft.ledgeT - e.t) < 1.5) return false;
   FT.ledgePhi = e.phi; FT.ledgeT = Math.max(-HALF + 0.5, Math.min(HALF - 0.5, e.t));
-  setState('ledge'); FT.move = null; FT.vel.set(0, 0, 0); FT.kbN = 0; FT.yaw = e.phi + Math.PI;
+  voice('ledge', 0.5); setState('ledge'); FT.move = null; FT.vel.set(0, 0, 0); FT.kbN = 0; FT.yaw = e.phi + Math.PI;
   FT.jumps = S.FA.maxJumps; FT.sideUsed = false; FT.ff = false;
   FT.ledgeInv = FT.ledgeFresh === false ? 0 : 30; FT.ledgeFresh = false;
   ledgePos(0); sfxScuff(); say('Ledge');
@@ -136,7 +137,7 @@ export function hitGround(vy) {
   FT.kbN = 0; FT.jumps = S.FA.maxJumps; FT.ledgeFresh = true;
   if (teched()) {
     FT.grounded = true; FT.vel.set(0, 0, 0); FT.techAt = -999; say('Tech!');
-    if (IN.mag > 0.5) { if (!clipRoll('tech_roll_')) startRoll(); } else setState('tech');
+    voice('tech', 0.5); if (IN.mag > 0.5) { if (!clipRoll('tech_roll_')) startRoll(); } else setState('tech');
     return true;
   }
   if (FT.tumble || -vy > 0.12) {

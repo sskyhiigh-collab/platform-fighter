@@ -23,7 +23,7 @@ export const HOLD = pose({ y: -0.06, lean: 0.22, hP: -0.15, aLf: 1.25, aRf: 1.25
 const PUMMEL = { ...HOLD, lRf: 1.35, lRk: 2.0, lean: 0.38, y: 0.0, lLk: 0.3 };
 const SPOT = pose({ y: -0.14, lean: 0.45, hP: -0.3, tY: 0.7, twist: -0.4, roll: 0.2, aLf: 1.1, aRf: 1.1, aLe: 1.9, aRe: 1.9, lLf: 0.8, lLk: 1.4, lRf: -0.4, lRk: 0.9 });
 const HELPLESS = pose({ lean: 0.3, hP: 0.5, aLf: -0.3, aLo: 0.6, aLe: 0.1, aRf: -0.3, aRo: 0.6, aRe: 0.1, lLf: 0.2, lLk: 0.7, lRf: 0.4, lRk: 0.9 });
-// Locomotion looks per fighter: 'base' is the original set, 'donny' and 'spark' the energetic ones.
+// Locomotion looks per fighter: 'base' is the original set, 'falcon' and 'fox' the energetic ones.
 // b: how fast poses blend; ab: attack blend; pk: how many stride cycles the legs make per cycle of travel
 export const LOOKS = {
   base: { b: 0.35, stand: STAND, crouch: CROUCH, squat: SQUAT, rise: RISE, fall: FALL, land: SQUAT, skid: SKID,
