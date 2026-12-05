@@ -362,6 +362,12 @@ body.menu .hud { z-index: 6; }
 .vol label { display: grid; grid-template-columns: 130px 1fr 40px; align-items: center; gap: 12px; font-style: italic; font-weight: 700; text-transform: uppercase; font-size: 14px; color: #eef2ff; }
 .vol b { text-align: right; color: #ffe03a; font-variant-numeric: tabular-nums; }
 .vol input[type=range] { accent-color: #ffe03a; width: 100%; cursor: pointer; }
+.vol .ctrl-h { margin: 8px 0 0; font-size: 15px; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; color: #8ea4ff; border-top: 1px solid rgba(142, 164, 255, 0.35); padding-top: 10px; }
+.vol .binds { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 12px; font-style: italic; font-weight: 700; text-transform: uppercase; font-size: 14px; color: #eef2ff; }
+.vol .binds button { justify-self: start; min-width: 140px; padding: 5px 12px; font: inherit; font-size: 13px; color: #ffe03a; background: #05081a; border: 2px solid #2a3570; border-radius: 6px; cursor: pointer; }
+.vol .binds button:hover { border-color: #8ea4ff; }
+.vol .binds button.wait { border-color: #ffe03a; color: #fff; animation: bindBlink 0.8s steps(2) infinite; }
+@keyframes bindBlink { 50% { border-color: #2a3570; } }
 .vol label.opt input { justify-self: start; width: 20px; height: 20px; accent-color: #ffe03a; cursor: pointer; }
 
 /* Training's CPU picker (pause menu, arena/cpupick.js) */

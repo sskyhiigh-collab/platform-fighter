@@ -586,6 +586,10 @@ function actions(ground) {
     if (go(!ground && S.MOVES[ab + 'Air'] ? ab + 'Air' : ab)) return true;
   }
   if (ground && took('grab')) return go(hsp() > runMax() * 0.7 && S.MOVES.dashgrab ? 'dashgrab' : 'grab');
+  if (!ground) {   // the aerial binds (Options > Controls; input.js arenaAir): an aerial each, whatever the aim
+    const n = took('airF') ? 'fair' : took('airU') ? 'uair' : took('airD') ? 'dair' : null;
+    if (n) return go(S.MOVES[n] ? n : 'nair');
+  }
   if (took('smash')) return go(ground ? (IN.ap > 0.5 ? 'usmash' : IN.ap < -0.55 ? 'dsmash' : 'fsmash') : (IN.ap > 0.45 ? 'uair' : IN.ap < -0.45 ? 'dair' : 'fair'));
   if (FT.wpn === 2 && FT.pick && FT.pick.id === 'ham' && took('atk')) {   // the Ham: one big swing (a one-hit string for the cooldown)
     if (FT.jabOn || FT.meleeCD > 0) return false;

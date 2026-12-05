@@ -247,3 +247,11 @@ Done (details at the end of HANDOFF.md): Jigglypuff air control, Rollout cancel 
 - **Mario:** Fireball and Cape models, Tornado slope rotation.
 - **Rapier:** `RAPIER-PLAN.md` waits for the user's go-ahead. Step 1 is a spike (load, snapshot cost, two-tab determinism).
 - Untested: the new fighters online.
+
+## Controls: aerial binds (done)
+- Options > Controls (main and pause menu; menu.js): "Aimed aerials" on/off, and a key or mouse button for forward, up
+  and down air (none by default). Saved in localStorage `airCtrl` (input.js `AIR_CTRL`).
+- input.js `arenaAir`: in the air, a bound key presses only its aerial (new ACTS `airF`/`airU`/`airD`); on the ground it
+  keeps its usual action. With aimed aerials off, Q in the air presses `airF`. Decided on the input side, so online frames
+  carry it. arena.js `actions()` starts the aerial from those presses.
+- Mario, Ganondorf, Peach and Ness are hidden on the CSS (`hidden` on their index.html buttons) until they're finished.

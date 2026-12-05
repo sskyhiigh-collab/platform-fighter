@@ -28,6 +28,7 @@ addEventListener('keydown', e => {
     if (k === 'tab') S.board = true;   // hold Tab: the full scoreboard (arena.js drawScores)
     if (k === 'o' && !e.repeat && arenaHooks.keys) arenaHooks.keys();   // show / hide the controls
     if (k === 'k' && !e.repeat && arenaHooks.swap) arenaHooks.swap();   // the next fighter (Training and online)
+    if (!e.repeat && arenaAir(k)) return;
     const a = ARENA_KEYMAP[k];
     if (a && !e.repeat) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
     return;
@@ -61,7 +62,7 @@ canvas.addEventListener('mousedown', e => {
   if (!S.playing) return;
   if (!S.d2 && document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
   keys.add('mouse' + e.button);
-  if (S.arena) { if (e.button === 0) fPress('atk'); else if (e.button === 2) fPress('block'); return; }
+  if (S.arena) { if (arenaAir('mouse' + e.button)) return; if (e.button === 0) fPress('atk'); else if (e.button === 2) fPress('block'); return; }
   if (e.button === 0) fPress('atk');
   else if (e.button === 2) fPress('spec');
   else if (e.button === 1 && !S.d2) { e.preventDefault(); lockCycle(1); }
@@ -133,9 +134,28 @@ document.getElementById('atkBtn').addEventListener('touchstart', e => { e.preven
 // Rollback netcode sends and replays these frames, so every machine simulates from exactly the same inputs.
 // pad: held while the attack button in play came from a controller (its aerial directions are on the C-stick)
 export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'dsmash', 'spec', 'specUp', 'specDown', 'shield', 'crouch', 'upMod', 'downMod', 'walk', 'pad',
-  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2', 'hopMode'];   // the last twelve: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon; hopMode: Z in the air, short / full auto-hops)
+  'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2', 'hopMode', 'airF', 'airU', 'airD'];   // the last twelve: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon; hopMode: Z in the air, short / full auto-hops)
 // Arena mode keys: Shift dodge, E / R / X / V the four abilities (neutral, side, up, down special), C crouch (fast fall,
 // hitfall), 1 / 2 (or the wheel) melee / weapon
+// Aerial controls (Options > Controls, saved): `aim` (default on): Q in the air picks forward, up or down air by the
+// camera's pitch; off, Q is always forward air. `bind`: a key (or mouse0-2) for each of forward / up / down air, none by
+// default. In the air a bound key does only its aerial (Shield's and Grab's buttons are free there); on the ground it
+// keeps its usual action. Decided here, on this machine's own fighter, so the frames carry it (airF / airU / airD) and
+// every machine simulates the same aerial.
+const air0 = (() => { try { return JSON.parse(localStorage.getItem('airCtrl')) || {}; } catch (e) { return {}; } })();
+export const AIR_CTRL = { aim: air0.aim !== false, bind: { fair: '', uair: '', dair: '', ...(air0.bind || {}) } };
+export function setAirCtrl(aim, bind) {
+  if (aim != null) AIR_CTRL.aim = aim;
+  if (bind) Object.assign(AIR_CTRL.bind, bind);
+  localStorage.setItem('airCtrl', JSON.stringify(AIR_CTRL));
+}
+const AIR_ACT = { fair: 'airF', uair: 'airU', dair: 'airD' };
+function arenaAir(k) {
+  if (FT.grounded) return false;
+  for (const n in AIR_ACT) if (AIR_CTRL.bind[n] === k) { fPress(AIR_ACT[n]); return true; }
+  if (!AIR_CTRL.aim && ARENA_KEYMAP[k] === 'smash') { fPress('airF'); return true; }   // (aimed aerials off: Q is forward air)
+  return false;
+}
 const ARENA_KEYMAP = { ' ': 'jump', f: 'grab', q: 'smash', shift: 'dodge', e: 'ab1', r: 'ab2', x: 'ab3', v: 'ab4', c: 'crouch', '1': 'wpn0', '2': 'wpn1', '3': 'wpn2', t: 'reload', g: 'use', z: 'hopMode' };
 export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)
 const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
