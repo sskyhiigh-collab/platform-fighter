@@ -20,7 +20,7 @@ import { MU } from '../fighter/melee.js';
 
 // Melee's own rig (joint_NN = the JObj index, as the frame data's bones), from PlCo.dat's parts table for kind 22:
 // HipN 4, BustN 18, HeadN 38, arms 22 / 24 / 26 and 48 / 50 / 52 (shoulder, hand, first knuckle as Fox's), legs 6-10 and 12-16
-RIGS.falco = { hips: 'joint_02', spine: ['joint_18'], torso: 'joint_18', head: 'joint_38', shL: 'joint_22', elL: 'joint_24', fistL: 'joint_26', shR: 'joint_48', elR: 'joint_50', fistR: 'joint_52', hipL: 'joint_06', knL: 'joint_07', footL: 'joint_09', toeL: 'joint_10', hipR: 'joint_12', knR: 'joint_13', footR: 'joint_15', toeR: 'joint_16' };
+RIGS.falco = { legTail: ['joint_17'], hips: 'joint_02', spine: ['joint_18'], torso: 'joint_18', head: 'joint_38', shL: 'joint_22', elL: 'joint_24', fistL: 'joint_26', shR: 'joint_48', elR: 'joint_50', fistR: 'joint_52', hipL: 'joint_06', knL: 'joint_07', footL: 'joint_09', toeL: 'joint_10', hipR: 'joint_12', knR: 'joint_13', footR: 'joint_15', toeR: 'joint_16' };
 
 // Movement the attributes file doesn't set (PlFc.dat's common attributes, in metres: walk accel +0x4, jump h +0x3C,
 // max +0x48, air jump h multiplier +0x54; wavedash slide scaled from Fox's by traction, which is the same)

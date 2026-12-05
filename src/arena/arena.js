@@ -30,15 +30,17 @@ import { makePoseClip } from '../fighter/clips.js';
 import { ACTS, BUF, IN, NO_AIM, arenaHooks, held, took } from '../core/input.js';
 import { CUR, FT, friction, hsp, say, setState } from '../fighter/state.js';
 import { dustRing, gravity, kickDust, startMove, startRoll, wavedash } from '../fighter/actions.js';
-import { fireArrow, fireBolt, fireShot, gearHit, gunHit, hitZone } from '../fighter/projectiles.js';
+import { fireArrow, fireBolt, fireShot, flameRedMat, gearHit, gunHit, hitZone } from '../fighter/projectiles.js';
 import { queueHit } from '../fighter/takeHit.js';
 import { jointWorld } from '../fighter/rig.js';
 import { targets, COLORS } from '../fighter/targets.js';
 import { isQuiet } from '../core/particles.js';
 import { matCyan } from '../core/materials.js';
-import { ACTIVE, FIGHTERS, LOCAL, addFighter, primaryFighter, removeFighter, removeOthers, withFighter } from '../fighter/context.js';
+import { ACTIVE, FIGHTERS, LOCAL, addFighter, primaryFighter, removeFighter, removeOthers, resetFighter, withFighter } from '../fighter/context.js';
 import { addTag, fighterSpawnAt } from '../fighter/fighter.js';
-import { CHARS, CHAR_IDS, setCharacter } from '../fighter/registry.js';
+import { myName } from '../core/username.js';
+import { botName } from './botnames.js';
+import { CHARS, CHAR_IDS, WIP_IDS, savedSkin, setCharacter } from '../fighter/registry.js';
 import { dRoot, dmgEl } from '../fighter/dummy.js';
 import { fRoot } from '../fighter/body.js';
 import { clipLen } from '../fighter/clips.js';
@@ -50,6 +52,7 @@ import { ARENA, MAPS, arenaMapFrame, pickMusic, useMap } from './map.js';
 import { mesaReady } from './mesa.js';
 import { glyphs, staminaTint } from '../hud-glyphs.js';
 import { whispyTick, whispyWind } from './whispy.js';
+import { randallTick, randallCarry } from './randall.js';
 import { ragFrame } from './ragdoll.js';
 import { AGILITY_MUL, RUNES, WEAPONS, dropPick, fighterWorld, fireRocket, npcAlarm, npcRay, renderCarrier, renderPick, renderRider, rideArmed, rideLogic, ridePose, runeHas, usePrompt, vehicleHud, vehicleOf, worldDeath, worldFrame, worldStart, worldStop, worldTick } from './world.js';
 
@@ -59,6 +62,7 @@ const SPLAT_KB = 0.5;         // ...and the launch itself at least this fast (ab
 const BOUNCE_KB = 0.25;       // in hitstun, a launch this fast (about kb 72) bounces off a surface it misses the tech on
 const BOUNCE_MUL = 1.25;      // ...and the first bounce sends it further
 const BOW_CD = 34;           // frames after an arrow before the next draw
+const BOW_REST = 26;         // Link's bow pose: nspecial_start_air frame 26
 const BOW_FULL = 30;         // frames to a full bow draw in arena mode           // m/frame into a wall while launched: a wall splat
 // Each fighter's secondary weapon (1 / 2 or the wheel). scan: hitscan rounds (pellets per shot, spread in radians,
 // range in m, falloff from `near` m down to 40% at range), burst: flame bolts. mag / reload: rounds, frames; cd: frames
@@ -74,15 +78,17 @@ export const GUNS = {
   // Fox: held, it autofires every `cd` frames; each fresh click fires as soon as `tapCd` frames have passed (mashing is faster)
   // Fox: a projectile laser (projectiles.js kind 6: a fast, thick red bolt, damage only). The trigger plays the gun's click
   // (tsnd), and the bolt leaves `delay` frames later with the laser sound (snd)
-  fox: { name: 'Laser gun', kind: 'proj', hand: 'fistR', mag: 24, cd: 18, tapCd: 9, fall: [15, 40, 0.5], head: 1.5, reload: 90, delay: 4, speed: 3.2, life: 22, shot: 6, dmg: 3.6, model: 'models/fox-blaster.glb', bone: 'joint_67', snd: 'aLaser', tsnd: 'aLaserGun', rsnd: 'aLaserReload' },
+  fox: { name: 'Blaster', kind: 'proj', hand: 'fistR', mag: 24, cd: 18, tapCd: 9, fall: [15, 40, 0.5], head: 1.5, reload: 90, delay: 4, speed: 3.2, life: 22, shot: 6, dmg: 3.6, model: 'models/fox-blaster.glb', bone: 'joint_67', boneScl: 0.85, snd: 'aLaser', tsnd: 'aLaserGun', rsnd: 'aLaserReload' },
   pluto: { name: 'Bow', fall: [25, 60, 0.65], head: 1.8 },
-  falcon: { name: 'Shotgun', kind: 'scan', hand: 'fistR', mag: 6, cd: 36, reload: 100, pellets: 8, spread: 0.04, range: 16, near: 5, dmg: 3, head: 1.5, hit: { bkb: 34, kbg: 55, a: 28 }, tracer: 0xffc46b, snd: 'aShotgun', rsnd: 'aShotgunReload', pump: true, model: 'models/falcon-shotgun.glb',
+  falcon: { name: 'Super Scope', kind: 'scan', hand: 'fistR', mag: 6, cd: 36, reload: 100, pellets: 8, spread: 0.04, range: 16, near: 5, dmg: 3, head: 1.5, hit: { bkb: 34, kbg: 55, a: 28 }, tracer: 0xffc46b, snd: 'aShotgun', rsnd: 'aShotgunReload', pump: true, model: 'models/falcon-shotgun.glb',
     hold: { at: [-0.16, 0.25, 0.31], grip: [0, -0.05, 0], front: [0.01, -0.01, 0.17], muzzle: [0, 0.02, 0.64], pitch: 1, posed: true } },   // shouldered on the right
   marth: { name: 'Revolver', kind: 'scan', hand: 'fistL', mag: 6, cd: 14, reload: 80, pellets: 1, spread: 0.006, range: 70, near: 30, dmg: 7, head: 2.0, hit: { bkb: 12, kbg: 30, a: 361 }, tracer: 0xfff0b0, kick: 0.28, snd: 'aRevolver', rsnd: 'aRevolverReload',
     hold: { at: [-0.06, 0.24, 0.45], grip: [0, -0.03, -0.02], front: [0.03, -0.045, 0.0], muzzle: [0, 0.05, 0.2], pitch: 1, stance: { lean: 0.2, tY: -0.4 }, hide: ['joint_75', 'joint_76'] } },   // out in both hands,
   // Donkey Kong: the Coconut Gun, a slow, heavy slug shotgun: three rounds, each one coconut (projectiles.js kind 10)
-  dk: { name: 'Coconut Gun', kind: 'proj', hand: 'fistR', mag: 3, cd: 42, reload: 120, delay: 1, speed: 1.3, life: 40, shot: 10, dmg: 25, fall: [10, 30, 0.6], head: 1.5, snd: 'aShotgun', rate: 0.75, rsnd: 'aShotgunReload', model: 'models/dk-coconut-gun.glb',
+  dk: { name: 'Coconut Gun', kind: 'proj', hand: 'fistR', mag: 3, cd: 42, reload: 120, delay: 1, speed: 1.3, life: 40, shot: 10, dmg: 25, fall: [10, 30, 0.6], head: 1.5, snd: 'aCoconut', rsnd: 'aShotgunReload', model: 'models/dk-coconut-gun.glb',
     hold: { muzzle: [0, 0.08, 0.9], pitch: 1, posed: true } },   // shouldered (in the rifle's own scale),
+  // Mario: Luigi's flame as one big red shot (12 dmg, a little under three of Luigi's 4.5s) and slightly faster (54 vs 62 frames)
+  mario: { name: 'Red flame', kind: 'burst', burst: 1, gap: 4, cd: 54, fall: [10, 30, 0.6], head: 1.3, speed: 1.4, life: 45, dmg: 12, shot: 12, glow: true, snd: 'aFlame' },
   luigi: { name: 'Green flame', kind: 'burst', burst: 3, gap: 4, cd: 62, fall: [10, 30, 0.6], head: 1.3, speed: 1.4, life: 45, dmg: 4.5, snd: 'aFlame' },   // flames home in a little (projectiles.js)
   // Jigglypuff's Echo Notes: a three-note burst sung from Sing's pose. Slow, homing notes (projectiles.js kind 3) that pop
   // the target upward for her aerials, short range and low damage; singing in the air holds her fall to a slow drift
@@ -90,13 +96,15 @@ export const GUNS = {
   // Themed guns (models built in gunModel). rate: the shot sound's playback rate; el: the hit's element.
   // Falco: a deagle-style hand cannon in his blue and gold, slow and heavy-hitting
   // (it fires Fox's red laser, slower and heavier: kind 6, with the same click-then-laser sound)
-  falco: { name: 'Hand Cannon', kind: 'proj', hand: 'fistR', mag: 7, cd: 22, reload: 85, delay: 4, speed: 2.3, life: 30, shot: 6, dmg: 11, fall: [20, 50, 0.6], head: 1.75, snd: 'aLaser', tsnd: 'aLaserGun', rsnd: 'aRevolverReload' },
+  falco: { name: 'Heavy Blaster', kind: 'proj', hand: 'fistR', mag: 7, cd: 22, reload: 85, delay: 4, speed: 2.3, life: 30, shot: 6, dmg: 11, fall: [20, 50, 0.6], head: 1.75, snd: 'aLaser', tsnd: 'aLaserGun', rsnd: 'aRevolverReload',
+    model: 'models/falco-blaster.glb', bone: 'joint_61', boneScl: 0.85 },   // his own blaster (PlFc article 1, tools/melee-rip/mitem.py), on RThumbNb as Melee holds it
   // Sheik: a needle SMG (her needles as the rounds: fast, light, a little spread)
   sheik: { name: 'Needle SMG', kind: 'scan', hand: 'fistR', mag: 30, cd: 4, reload: 75, pellets: 1, spread: 0.03, range: 35, near: 14, dmg: 1.6, head: 1.5, hit: { bkb: 6, kbg: 10, a: 361 }, tracer: 0xdfe8f2, snd: 'aRevolver', rate: 1.8, vol: 0.35, rsnd: 'aReload' },
   // Pikachu: a lightning SMG (electric rounds)
   pikachu: { name: 'Volt SMG', kind: 'scan', hand: 'fistR', mag: 30, cd: 5, reload: 80, pellets: 1, spread: 0.035, range: 32, near: 12, dmg: 1.8, head: 1.5, hit: { bkb: 6, kbg: 10, a: 361 }, el: 'electric', tracer: 0xffe04a, snd: 'aLaser', rate: 1.6, vol: 0.35, rsnd: 'aReload' },
-  // Jigglypuff: a two-shot double-barrel shotgun (both barrels, then a reload)
-  jigglypuff: { name: 'Double-barrel', kind: 'scan', hand: 'fistR', mag: 2, cd: 18, reload: 90, pellets: 10, spread: 0.05, range: 14, near: 4, dmg: 2.6, head: 1.5, hit: { bkb: 40, kbg: 60, a: 30 }, tracer: 0xffb0d8, snd: 'aShotgun', rsnd: 'aShotgunReload' },
+  // Jigglypuff: a two-shot double-barrel shotgun (both barrels, then a reload). Heavy close up (10 x 4.5 = 45 a barrel),
+  // with fat pellets (`pr`: +0.3 m on the target capsule's radius and height, rayHits)
+  jigglypuff: { name: 'Double-barrel', kind: 'scan', hand: 'fistR', mag: 2, cd: 18, reload: 90, pellets: 10, spread: 0.05, range: 16, near: 6, dmg: 4.5, pr: 0.3, head: 1.5, hit: { bkb: 40, kbg: 60, a: 30 }, tracer: 0xffb0d8, snd: 'aJigglyShot', rsnd: 'aShotgunReload' },
   // Samus's arm cannon, one weapon two ways: tap (let go within `tap` frames) for a three-round burst that homes a little
   // like Luigi's flames (projectiles.js kind 4), or hold to charge one shot that homes hard (kind 5), full after `full`
   // more frames; damage cDmg[0] -> cDmg[1] with the charge. Fired on release.
@@ -107,13 +115,23 @@ const BIT = a => 1 << ACTS.indexOf(a);
 
 // ---------- Health ----------
 export const hpFor = FA => Math.round(120 + 55 * (FA.weight || 1));
+// The main menu's fighter display box (menu.js): the bound fighter's arena health, top run speed (m/s, melee out) and secondary
+export function fighterStats() {
+  const G = GUNS[S.charId] || {};
+  return { hp: hpFor(S.FA), speed: S.FA.runMax * RUN * (SPEED_K[S.charId] || 1) * 60, gun: G.name || '' };
+}
+// ...and its secondary held up to look at (S.wpnPreview): out, with the upper body in its aim pose, as standing in a match
+export function previewWeapon() {
+  const G = GUNS[S.charId] || {}; FT.wpn = 1; FT.upC = null;
+  if ((G.kind || S.charId === 'pluto') && LOCO.has(FT.state)) { const a = aimPose(G); FT.upC = a.c; FT.upT = a.t; }   // (Link's bow has no kind: his pose is aimPose's)
+}
 // Effective percent for knockback and hitstun: 0 at full health, 110 at none
 export const arenaPct = () => FT.hpMax ? (1 - FT.hp / FT.hpMax) * 110 : 0;
 function initFT() {
   FT.hpMax = FT.hp = hpFor(S.FA); FT.kills = FT.kills || 0; FT.deaths = FT.deaths || 0; FT.wpn = 0; FT.shield = 60;
   FT.dying = 0; FT.bow = 0; FT.shotT = -99; FT.wallT = -99; FT.wallJ = 0; FT.padT = 0; FT.gunCD = 0; FT.legW = 0; FT.legY = 0; FT.upC = null;
 }
-const nameOf = C => !C ? '?' : C === LOCAL ? 'You' : (C.label || 'CPU') + ' ' + (CHARS[C.charId] || {}).name;
+const nameOf = C => !C ? '?' : C === LOCAL ? myName() || 'You' : (C.label || 'CPU') + ' ' + (CHARS[C.charId] || {}).name;
 const bySlot = s => FIGHTERS.find(C => C.slot === s);
 // A hit's damage comes off health, times DMG_MUL (the bound fighter is the one hit; from: the attacker's slot).
 // Knockback still uses the hit's own damage, so the multiplier only speeds up kills.
@@ -288,9 +306,10 @@ function withLaunch(fn) {
 }
 // ---------- Movement ----------
 const GUN_SLOW = 0.7;   // with the ranged weapon out, everyone moves slower (switching back to melee is faster)...
-const NO_GUN_SLOW = new Set(['luigi', 'samus']);   // ...but these two, already slow
-const SPEED_K = { pluto: 1.4 };   // per fighter: Link's own run is the game's slowest
-const runMax = () => S.FA.runMax * RUN * (SPEED_K[S.charId] || 1) * (FT.wpn === 1 && !NO_GUN_SLOW.has(S.charId) ? GUN_SLOW : 1) * (runeHas(FT, 'agility') ? AGILITY_MUL : 1);
+const NO_GUN_SLOW = new Set(['luigi', 'mario', 'samus']);   // ...but these two, already slow
+const GUN_SLOW_K = { falco: 0.85 };   // per fighter: a lighter slow with the gun out (Falco: 8.3 -> 11.3 m/s)
+const SPEED_K = { pluto: 1.4, falco: 1.12 };   // per fighter: Link's own run is the game's slowest; Falco's (Melee run 1.5) felt sluggish
+const runMax = () => S.FA.runMax * RUN * (SPEED_K[S.charId] || 1) * (FT.wpn === 1 && !NO_GUN_SLOW.has(S.charId) ? GUN_SLOW_K[S.charId] || GUN_SLOW : 1) * (runeHas(FT, 'agility') ? AGILITY_MUL : 1);
 // Wavedashes work as in the 3D Brawler (the fighter's wdSpeed and traction), scaled to the arena's run (WD_K)
 const WD_K = () => RUN * (SPEED_K[S.charId] || 1);
 function slide() {   // after a wavedash: keep sliding (standing) while the stick stays on its direction or is let go
@@ -319,23 +338,28 @@ const BHOP_CAP = 5;   // strafing (circling) can build speed up to this many tim
 // so turning while strafing builds speed). No air friction.
 export function arenaAirMove() { if (IN.mag >= 0.2) withLaunch(airMove); }
 function airMove() {
-  const wx = IN.x / IN.mag, wz = IN.z / IN.mag, max = runMax() * (FT.blocking ? 0.6 : 1), sp = hsp();
+  const k = S.FA.airCtl || 1;   // a fighter's extra air control (Jigglypuff): a higher drift speed, reached sooner
+  const wx = IN.x / IN.mag, wz = IN.z / IN.mag, base = runMax() * (FT.blocking ? 0.6 : 1), max = base * k, sp = hsp();
   if (sp < max) {
-    const tx = wx * max, tz = wz * max, dx = tx - FT.vel.x, dz = tz - FT.vel.z, dl = Math.hypot(dx, dz), a = max / 14;
+    const tx = wx * max, tz = wz * max, dx = tx - FT.vel.x, dz = tz - FT.vel.z, dl = Math.hypot(dx, dz), a = max / 14 * k;
     if (dl > a) { FT.vel.x += dx / dl * a; FT.vel.z += dz / dl * a; } else { FT.vel.x = tx; FT.vel.z = tz; }
   } else {
     const add = max * 0.14 - (FT.vel.x * wx + FT.vel.z * wz);
     if (add > 0) { const a = Math.min(add, max * 0.1); FT.vel.x += wx * a; FT.vel.z += wz * a; }
   }
-  const s2 = hsp(), cap = max * BHOP_CAP; if (s2 > cap) { FT.vel.x *= cap / s2; FT.vel.z *= cap / s2; }
+  const s2 = hsp(), cap = base * BHOP_CAP; if (s2 > cap) { FT.vel.x *= cap / s2; FT.vel.z *= cap / s2; }
 }
 // Jumps: a short jump squat (keeps the speed you had). Space still held when it ends: a full hop, else a short hop;
 // letting go early in the rise also cuts it to a short hop. A dodge during the squat is a wavedash.
 const JSQ = () => Math.min(4, S.FA.jumpSquat || 3);
-function jump() { setState('jumpsquat'); }
+// Q + Space together (Q pressed with Space or during the squat): a short hop with the aerial buffered (as in newer
+// games). Bunny-hops off a landing keep the Z hop mode's height.
+function jump() { FT.qHop = !FT.autoHop && BUF.smash > 0; setState('jumpsquat'); }
 function hop() {
   const auto = FT.autoHop; FT.autoHop = false;   // a hop off a landing with Space held: its height is the hop mode's (Z in the air)
-  const full = auto ? !FT.bhopShort : held('jump');
+  const q = !auto && FT.qHop; FT.qHop = false;
+  if (q) BUF.smash = Math.max(BUF.smash, 2);    // keep the Q press live for the first air frame: the aerial comes out of the hop
+  const full = auto ? !FT.bhopShort : !q && held('jump');
   FT.vel.y = full ? S.FA.fullHop : S.FA.shortHop; FT.shCut = !auto && !held('jump'); FT.grounded = false; FT.jumps = S.FA.maxJumps - 1; FT.ff = false;
   setState('air'); FT.airAnim = 'jump'; FT.airF = 0;
   dustRing(8, 1.5); if (!sfx(SOUNDS_COMMON.jump, 0.4)) sfxHop(1);
@@ -639,6 +663,7 @@ export function arenaLogic() {
     case 'jumpsquat': {                                  // keeps its speed; a dodge now is a wavedash
       FT.yaw = IN.ay;
       if (took('dodge')) { wavedash(); FT.vel.x *= WD_K(); FT.vel.z *= WD_K(); return true; }
+      if (BUF.smash > 0 && !FT.autoHop) FT.qHop = true;   // Q a frame or two after Space still counts as together (left buffered for the aerial)
       if (FT.f >= JSQ()) hop();
       return true;
     }
@@ -659,8 +684,9 @@ export function arenaLogic() {
 // ---------- Per-fighter tick (fighter.js, before the state machine) ----------
 export function arenaTick() {
   if (!FT.hpMax) initFT();
-  if (ACTIVE === FIGHTERS[0]) { worldTick(); if (ARENA.whispy) whispyTick(ARENA.whispy); }   // Red Mesa's pickups, rockets, vehicles, citizens; Dreamland's Whispy (once a frame)
-  if (ARENA.whispy && !FT.dying) FT.pos.z += whispyWind(ARENA.whispy, FT.pos);   // his wind carries you (the body's collision follows)
+  if (ACTIVE === FIGHTERS[0]) { worldTick(); if (ARENA.whispy) whispyTick(ARENA.whispy); if (ARENA.randall) randallTick(ARENA.randall); }   // Red Mesa's pickups, rockets, vehicles, citizens; Dreamland's Whispy (once a frame)
+  if (ARENA.whispy && !FT.dying) FT.pos.z += whispyWind(ARENA.whispy, FT.pos);
+  if (ARENA.randall && !FT.dying) randallCarry(ARENA.randall, FT);   // Yoshi's Story's Randall carries whoever stands on him   // his wind carries you (the body's collision follows)
   fighterWorld();
   if (FT.dying > 0) {
     FT.inv = Math.max(FT.inv, 2);
@@ -745,15 +771,17 @@ function weapon(loco) {
     const c = cl('nspecialLoop');
     if (c) { FT.upC = c; FT.upT = FT.t - FT.shotT < 20 ? (FT.t - FT.shotT) % Math.max(1, clipLen(c)) : 0; }   // held up, aimed
   } else if (S.charId === 'pluto') {
-    const BOW_HOLD = 10;
-    const c0 = cl('nspecial'), c1 = cl('nspecialLoop'), c2 = cl('nspecialEnd'), n0 = clipLen(c0);
+    // the air bow (nspecial_start_air / loop_air / end_air): held up on the start's BOW_REST frame between shots; a draw
+    // plays the start on from there (FT.bowT, uncapped; FT.bow, the power, caps at BOW_FULL), then loops the pull
+    const c0 = cl('nspecialAir'), c1 = cl('nspecialLoopAir'), c2 = cl('nspecialEndAir'), n0 = clipLen(c0);
     if (held('atk') && (FT.bow > 0 || FT.gunCD <= 0)) {   // a short draw: full in half a second, a new arrow every 10 frames at most
-      FT.bow = Math.min(BOW_FULL, (FT.bow || 0) + 1);
+      FT.bow = Math.min(BOW_FULL, (FT.bow || 0) + 1); FT.bowT = (FT.bowT || 0) + 1;
       if (FT.bow === 1) sfxAt('aBowPull', FT.pos, 0.45);
-      if (FT.bow < n0) { FT.upC = c0; FT.upT = FT.bow; } else { FT.upC = c1; FT.upT = (FT.bow - n0) % Math.max(1, clipLen(c1)); }
-    } else if (FT.bow > 0) { fireArrow(Math.min(1, FT.bow / BOW_FULL)); FT.bow = 0; FT.shotT = FT.t; FT.gunCD = BOW_CD; }
+      const t = BOW_REST + FT.bowT;
+      if (t < n0) { FT.upC = c0; FT.upT = t; } else { FT.upC = c1; FT.upT = (t - n0) % Math.max(1, clipLen(c1)); }
+    } else if (FT.bow > 0) { fireArrow(Math.min(1, FT.bow / BOW_FULL)); FT.bow = 0; FT.bowT = 0; FT.shotT = FT.t; FT.gunCD = BOW_CD; }
     if (!FT.bow && c2 && FT.t - FT.shotT < clipLen(c2)) { FT.upC = c2; FT.upT = FT.t - FT.shotT; }
-    else if (!FT.bow && c0) { FT.upC = c0; FT.upT = Math.min(BOW_HOLD, n0 - 1); }   // between shots: the bow held up, undrawn (early in the draw)
+    else if (!FT.bow && c0) { FT.upC = c0; FT.upT = BOW_REST; }   // between shots: the bow held up (the user's pick: start_air frame 26)
   }
 }
 // The picked-up weapon (world.js). The Rocket Launcher: click fires (4 rockets, then it's gone). The Ham swings in actions().
@@ -786,9 +814,12 @@ function aimPose(G) {
   }
   if (G.hold) return { c: 'idle', t: FT.t % Math.max(1, clipLen('idle')) };   // held in both hands: the arms are placed by arenaHoldGun
   if ((S.charId === 'fox' || S.charId === 'falco') && S.MOVES.nspecialLoop) {   // the blaster pose (Falco: his hand cannon held the same way), flickering on each shot
-    const c = S.MOVES.nspecialLoop.clip; return { c, t: FT.t - FT.shotT < 12 ? (FT.t - FT.shotT) % Math.max(1, clipLen(c)) : 0 };
+    const c = S.MOVES.nspecialLoop.clip, rest = S.charId === 'fox' ? 3 : 0;   // Fox rests on nspecial_loop frame 3 (the user's pick); Falco on frame 0
+    return { c, t: FT.t - FT.shotT < 12 ? (rest + FT.t - FT.shotT) % Math.max(1, clipLen(c)) : rest };
   }
-  const m = S.charId === 'luigi' && S.MOVES.nspecial ? S.MOVES.nspecial : S.MOVES.jab1;
+  if (S.charId === 'pluto' && S.MOVES.nspecialAir) return { c: S.MOVES.nspecialAir.clip, t: BOW_REST };   // his bow pose (see the bow in arenaWeapon)
+  if (S.charId === 'samus' && S.MOVES.nspecialShoot) return { c: S.MOVES.nspecialShoot.clip, t: 0 };   // her cannon pose: Charge Shot's first frame (nspecial_shoot)
+  const m = (S.charId === 'luigi' || S.charId === 'mario') && S.MOVES.nspecial ? S.MOVES.nspecial : S.MOVES.jab1;
   const c = m && m.clip, f = m ? (m.shots && m.shots[0]) || (m.hb && m.hb[0] && m.hb[0].f[0]) || 4 : 0;
   const kick = FT.t - FT.shotT < 6 ? 2 - (FT.t - FT.shotT) / 3 : 0;   // a little recoil
   return { c, t: Math.max(0, f - 1 - kick) };
@@ -828,11 +859,21 @@ function heldKick(G) {
   const r = FT.reloadT > 0 ? 0.5 * Math.sin(Math.PI * (1 - FT.reloadT / G.reload)) : 0;
   return k - r;
 }
+// The bones a hold turns that no clip keys (Marth's shoulders, joint_27 / joint_69) join the clip player's list, so
+// each tick's pose puts them back to rest: otherwise they kept the hold's turn after the gun went away, and every melee
+// clip played on twisted shoulders (once per model)
+function heldReset(GL) {
+  if (GL._heldReset || !GL.an) return; GL._heldReset = true;
+  const bs = new Set([GL.bones.torso, GL.bones.head, ...[...UPPER].map(k => GL.bones[k]), ...GL.arms.flatMap(a => [a.h, a.k, a.a])]);
+  for (const b of bs) if (b && !GL.an.some(a => a.b === b)) GL.an.push({ b, rq: b.quaternion.clone(), rp: b.position.clone(), rs: b.scale.clone(), q: [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()], p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], s: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] });
+  GL._upper = null; GL.legSet = null;
+}
 export function arenaHoldGun() {
   ridePose();   // in a vehicle: into the seat first (world.js)
   const G = GUNS[S.charId]; gunKick = G && G.hold ? heldKick(G) : 0;
   if (!G || !G.hold || FT.wpn !== 1 || !(LOCO.has(FT.state) || rideArmed()) || FT.dying || !S.GLB.ready || !S.GLB.arms) return;
   const MH = HOLDS[S.charId], GL = S.GLB;
+  heldReset(GL);
   if (G.hold.posed && MH) { posedHold(G, MH); return; }
   if (G.hold.stance) {   // the upper body's stance, from the bind pose (the hips and legs keep their clip, so it bobs as one piece)
     for (const a of upperOf(S.GLB)) { a.b.quaternion.copy(a.rq); a.b.position.copy(a.rp); }
@@ -913,14 +954,14 @@ function aimAssist(o, d) {
   if (best) d.lerp(best, 0.75).normalize();
 }
 // Where a ray from o along d meets a fighter's body (a vertical capsule), or Infinity
-export function rayHits(T, o, d, max) {
-  const h = ((CHARS[T.charId] || {}).height || 1.72), r = 0.75;   // generous: a bullet's "size"
+export function rayHits(T, o, d, max, pr = 0) {
+  const h = ((CHARS[T.charId] || {}).height || 1.72), r = 0.75 + pr;   // generous: a bullet's "size" (pr: a gun's bigger pellets)
   const wx = o.x - T.pos.x, wz = o.z - T.pos.z, dh = d.x * d.x + d.z * d.z;
   if (dh < 1e-6) return Infinity;
   const t = -(wx * d.x + wz * d.z) / dh, cx = wx + d.x * t, cz = wz + d.z * t, q = cx * cx + cz * cz;
   if (q > r * r || t < 0) return Infinity;
   const te = Math.max(0, t - Math.sqrt(r * r - q) / Math.sqrt(dh)), y = o.y + d.y * te;
-  return te < max && y > T.pos.y + 0.15 && y < T.pos.y + h ? te : Infinity;
+  return te < max && y > T.pos.y + 0.15 - pr && y < T.pos.y + h + pr ? te : Infinity;
 }
 function fireScan(G) {
   aimFrom(handOf(G));
@@ -932,7 +973,7 @@ function fireScan(G) {
     scanRay.set(_o, d); scanRay.far = G.range;
     const w = scanRay.intersectObjects(colliders, false)[0];
     let best = w ? w.distance : G.range, hitT = null;
-    for (const T of ts) { const t = rayHits(T, _o, d, best); if (t < best) { best = t; hitT = T; } }
+    for (const T of ts) { const t = rayHits(T, _o, d, best, G.pr || 0); if (t < best) { best = t; hitT = T; } }
     { const t = npcRay(_o, d, best, true, G.dmg * 2); if (t < best) { best = t; hitT = null; } }   // a citizen (or a body) in the way
     if (hitT) {
       const k = best <= G.near ? 1 : Math.max(0.4, 1 - 0.6 * (best - G.near) / Math.max(1, G.range - G.near));
@@ -1064,6 +1105,7 @@ function gunModel(id) {
 }
 // Luigi's burning green hands
 const glowMat = new THREE.MeshBasicMaterial({ color: 0x7dff4a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+const glowRed = new THREE.MeshBasicMaterial({ color: 0xff4a2a, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });   // Mario's hands
 const glowGeo = new THREE.IcosahedronGeometry(0.13, 1);
 // the meshes mostly weighted to these joints (a fighter's own weapon, hidden while a gun is out), cached per model
 function heldParts(GL, joints) {
@@ -1078,6 +1120,14 @@ function heldParts(GL, joints) {
   return GL.held;
 }
 // Each frame (fighter.js renderOne, the fighter bound): the weapon in the hand, aimed with the crosshair
+// the menu's fighter box, back from the weapon preview: the held weapon away, and any part it hid (Marth's Falchion) back
+export function hideWeapon() {
+  const U = fRoot.userData, G = GUNS[S.charId] || {};
+  for (const k in U.guns || {}) U.guns[k].visible = false;
+  if (S.GLB.heldGun) S.GLB.heldGun.visible = false;
+  if (U.glow) U.glow.forEach(m => { m.visible = false; });
+  if (G.hold && G.hold.hide && S.GLB.ready) for (const m of heldParts(S.GLB, G.hold.hide)) m.visible = true;
+}
 export function arenaRenderWeapon() {
   renderCarrier(); renderPick(jointWorld); renderRider();
   const U = fRoot.userData, G = GUNS[S.charId] || {}, out = FT.wpn === 1 && (LOCO.has(FT.state) || rideArmed()) && !FT.dying && S.GLB.ready;
@@ -1088,10 +1138,10 @@ export function arenaRenderWeapon() {
   if (G.hold && G.hold.hide && S.GLB.ready) for (const m of heldParts(S.GLB, G.hold.hide)) m.visible = !out;   // (Marth's Falchion, away while the revolver is out)
   if (!out || !G.kind) return;
   if (G.kind === 'burst') {
-    if (G.shot) return;   // (Jigglypuff's notes: no glowing hands)
+    if (G.shot && !G.glow) return;   // (Jigglypuff's notes: no glowing hands; Mario's hands glow red)
     if (!U.glow) { U.glow = [new THREE.Mesh(glowGeo, glowMat), new THREE.Mesh(glowGeo, glowMat)]; U.glow.forEach(m => fRoot.add(m)); }
     ['fistL', 'fistR'].forEach((h, i) => {
-      const m = U.glow[i]; jointWorld(h, _end); if (rnd() < 0.35 && !isQuiet()) emit(_end, new THREE.Vector3((rnd() - 0.5) * 0.6, 1 + rnd(), (rnd() - 0.5) * 0.6), matCyan, 0.12, 0.5, -0.5);
+      const m = U.glow[i]; m.material = G.shot === 12 ? glowRed : glowMat; jointWorld(h, _end); if (rnd() < 0.35 && !isQuiet()) emit(_end, new THREE.Vector3((rnd() - 0.5) * 0.6, 1 + rnd(), (rnd() - 0.5) * 0.6), G.shot === 12 ? flameRedMat : matCyan, 0.12, 0.5, -0.5);
       fRoot.worldToLocal(_end); m.position.copy(_end); m.scale.setScalar(0.8 + 0.5 * Math.random()); m.visible = true;
     });
     return;
@@ -1101,7 +1151,13 @@ export function arenaRenderWeapon() {
     if (!M.heldGun) {
       M.heldGun = new THREE.Group(); M.heldGun.visible = false;
       const hb = M.model.getObjectByName(G.bone); if (hb) hb.add(M.heldGun);
-      loadGlb(G.model, gg => { gg.scene.traverse(o => { o.userData.glb = true; if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } }); M.heldGun.add(gg.scene); }, () => console.info(G.model + ' not loaded'));
+      // Melee (it_802742F4 / it_80274F48) pins the article's bone_attach_id joint (1 for the blasters: joint_01, under the
+      // root) to the hand joint's position and rotation, which cancels the root's offset (0, -1.6, -2.3: the grip had hung
+      // below the hand); the root keeps the item's own scale (ftfoxspecialn.c: 0.85 x the item's scale attr, 1.0)
+      loadGlb(G.model, gg => {
+        const r = gg.scene.getObjectByName('joint_00'); if (r) { r.position.set(0, 0, 0); r.scale.setScalar(G.boneScl || 1); }
+        gg.scene.traverse(o => { o.userData.glb = true; if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } }); M.heldGun.add(gg.scene);
+      }, () => console.info(G.model + ' not loaded'));
     }
     M.heldGun.visible = true;
     return;
@@ -1153,7 +1209,7 @@ export function arenaAimDir(from, out) {
 // Off the stage it heads for the nearest safe floor: double jumps at the right height, air dodge and side special for
 // distance, up special last.
 const botRay = new THREE.Raycaster(), _be = new THREE.Vector3(), _bt = new THREE.Vector3();
-const BOT_SHOT = { fox: 3.2, falco: 2.3, luigi: 1.4, samus: 2.0, pluto: 2.8, dk: 1.3 };   // projectile speeds (m/frame) to lead with; hitscan: none
+const BOT_SHOT = { fox: 3.2, falco: 2.3, luigi: 1.4, mario: 1.4, samus: 2.0, pluto: 2.8, dk: 1.3 };   // projectile speeds (m/frame) to lead with; hitscan: none
 function botSees(eye, T, ty = 0.6) {   // a clear line from the bot's eye to the target's chest
   const h = (CHARS[T.charId] || {}).height || 1.72;
   _bt.set(T.pos.x, T.pos.y + h * ty, T.pos.z).sub(eye); const d = _bt.length(); if (d < 0.5) return true;
@@ -1168,14 +1224,14 @@ function lineClear(ax, ay, az, bx, by, bz) {
 const voidAt = (x, z, y) => groundAt(x, z, y + 1, Math.max(ARENA.killY, y - 8)) == null;   // nothing to land on below
 const NO_SLOW = c => c === 'samus';   // keeps her cannon out on the run (Luigi runs with melee out: it looks better)
 // per fighter: how tight its aim is (slow shots need it: Donkey Kong's coconuts most)
-const BOT_AIM = { dk: 0.5, luigi: 0.75, samus: 0.8, pluto: 0.8, falco: 0.85 };
+const BOT_AIM = { dk: 0.5, luigi: 0.75, mario: 0.75, samus: 0.8, pluto: 0.8, falco: 0.85 };
 // Where a fight wants to be, by weapon: [nearest, preferred, furthest] in metres
 function bands(cid, G, want) {
   if (want === 2) return [8, 16, 30];
   if (!G) return [0, 1.3, 3];
   if (G.kind === 'scan') return G.pellets > 1 ? [2.5, Math.max(4, G.near + 1), G.range * 0.8] : [6, Math.min(20, G.range * 0.4), G.range * 0.8];
   if (cid === 'pluto') return [8, 16, 30];
-  if (cid === 'luigi') return [5, 10, 18];
+  if (cid === 'luigi' || cid === 'mario') return [5, 10, 18];
   if (cid === 'dk') return [3, 6, 11];
   return [6, 12, 24];
 }
@@ -1423,20 +1479,26 @@ export function botInput() {
 
 // ---------- Mode on / off, bots, swap ----------
 const hudEl = document.getElementById('arenaHud'), keysF = document.getElementById('keysFighter'), keysA = document.getElementById('keysArena');
-// Training's CPUs (up to three): the pause menu's CPU picker (arena/cpupick.js) chooses each one's fighter and skin;
+export const MAX_CPUS = 7;   // Training: up to 8 players, you and 7 CPUs (a full lobby)
+// Training's CPUs (up to MAX_CPUS): the pause menu's CPU picker (arena/cpupick.js) chooses each one's fighter and skin;
 // B adds one as the picker is set. CPU_PICK: { id, skin }, null for random.
 export const CPU_PICK = { id: null, skin: null };
-export const cpuList = () => FIGHTERS.filter(C => C !== LOCAL).map(C => ({ slot: C.slot, id: C.charId, skin: C.cpuSkin | 0 }));
+export const cpuList = () => FIGHTERS.filter(C => C !== LOCAL).map(C => ({ slot: C.slot, id: C.charId, skin: C.cpuSkin | 0, name: C.botName }));
 export function addBot(id = CPU_PICK.id, skin = CPU_PICK.skin) {
-  const slot = [1, 2, 3].find(s => !bySlot(s)); if (slot == null) return null;
+  const slot = [1, 2, 3, 4, 5, 6, 7].slice(0, MAX_CPUS).find(s => !bySlot(s)); if (slot == null) return null;
   clearDom(slot);   // (a new CPU in an old one's slot starts clean)
-  if (!id || !CHARS[id]) { const others = CHAR_IDS.filter(c => c !== S.charId); id = others[(Math.random() * others.length) | 0]; }
+  if (!id || !CHARS[id]) { const others = CHAR_IDS.filter(c => !WIP_IDS.has(c)); id = others[(Math.random() * others.length) | 0]; }
   const n = Math.max(1, (CHARS[id].skins || []).length);
   if (skin == null || skin >= n) skin = (Math.random() * n) | 0;   // random: any of its skins
-  const C = addFighter(slot, id, skin); C.cpuSkin = skin; addTag(C, 'CPU ' + slot);
+  const C = addFighter(slot, id, skin); C.cpuSkin = skin; C.botName = botName(FIGHTERS.map(F => F.botName), id, (CHARS[id].skins[skin] || {}).name); addTag(C, C.botName + ' (CPU)');   // a TF2-style bot name (botnames.js)
   withFighter(C, () => { initFT(); respawn(true); fRoot.visible = true; });
   return C;
 }
+// Online bots (net/online.js, net/session.js): the host's machine runs their AI (botIn) and sends the inputs like a player's.
+// A bot added mid-match waits out of play (dead, hidden) until every machine has its model, then joins on the same frame
+// everywhere (botActivate, inside the simulation, so a rollback past that frame takes it out again).
+function botActivate(C) { withFighter(C, () => { resetFighter(); initFT(); FT.kills = FT.deaths = 0; respawn(true); fRoot.visible = true; }); }
+export function botDormant(C) { withFighter(C, () => { FT.dead = true; FT.pos.set(0, -50, 0); FT.prev.copy(FT.pos); fRoot.visible = false; }); }
 export function removeBot(slot) { const C = bySlot(slot); if (C && C !== LOCAL) { removeFighter(C); clearDom(slot); } }
 // Sky, fog, view distance and light per place
 const hemi = scene.children.find(o => o.isHemisphereLight);
@@ -1454,7 +1516,23 @@ function enterView() {
   setLook(ARENA.look || FOUNDRY_LOOK);
   hudEl.hidden = false; hudEl.classList.toggle('net', NET.on); keysF.hidden = true; keysA.hidden = true; document.body.classList.add('arena');
   arenaHooks.keys = () => { keysA.hidden = !keysA.hidden; }; document.getElementById('fStat').hidden = true;
+  // K: the next fighter. Training: now, at full health. Online: every machine switches at the same frame (net/session.js
+  // rbSwap), keeping the share of health left (no healing by switching)
+  arenaHooks.swap = () => {
+    const ids = CHAR_IDS.filter(c => !WIP_IDS.has(c)), id = ids[(ids.indexOf(S.charId) + 1) % ids.length];
+    if (!NET.on) { swapNow(LOCAL, id); FT.hp = FT.hpMax; return; }
+    const f = arenaHooks.swapFrame ? arenaHooks.swapFrame() : -1;   // (net/session.js: -1 outside a match)
+    if (f >= 0 && !FT.dead) NET.send({ t: 'swap', f, char: id, skin: savedSkin(id) });
+  };
+  arenaHooks.swapNow = swapNow;
   feedEl.textContent = ''; seenDeaths.clear();
+}
+function swapNow(C, id, skin) {
+  withFighter(C, () => {
+    const part = FT.hpMax ? FT.hp / FT.hpMax : 1;
+    setCharacter(id, skin); FT.hpMax = hpFor(S.FA); FT.hp = Math.max(1, Math.round(FT.hpMax * part)); FT.wpn = 0;
+    if (C === LOCAL) say(CHARS[id].name);
+  });
 }
 // Back to the platform stage (leaving an online arena match)
 export function arenaExit() {
@@ -1463,7 +1541,7 @@ export function arenaExit() {
   setLook(STAGE_LOOK);
   hudEl.hidden = true; keysF.hidden = false; keysA.hidden = true; fRoot.visible = true; document.body.classList.remove('arena');
 }
-// Offline: you alone (B adds bots, up to three)
+// Offline: you alone (B adds bots, up to MAX_CPUS)
 export function startArena(mapId = 'foundry') {
   useMap(mapId); colliders = null; stageMusic(pickMusic(ARENA, Math.random()));
   primaryFighter();
@@ -1472,8 +1550,7 @@ export function startArena(mapId = 'foundry') {
   initFT(); FT.kills = FT.deaths = 0; clearDom(); respawn(true); fRoot.visible = true;
   // (no bots to start: B adds them)
   arenaHooks.reset = () => { if (NET.on) return; FT.kills = FT.deaths = 0; clearDom(); respawn(false); };
-  arenaHooks.bot = () => { if (NET.on) return; if (cpuList().length >= 3) { removeOthers(); clearDom(); say('Bots gone'); } else { addBot(); say('Bots: ' + cpuList().length); } };
-  arenaHooks.swap = () => { if (NET.on) return; setCharacter(CHAR_IDS[(CHAR_IDS.indexOf(S.charId) + 1) % CHAR_IDS.length]); FT.hpMax = FT.hp = hpFor(S.FA); FT.wpn = 0; say(CHARS[S.charId].name); };
+  arenaHooks.bot = () => { if (NET.on) { if (arenaHooks.netBot) arenaHooks.netBot(); return; } if (cpuList().length >= MAX_CPUS) { removeOthers(); clearDom(); say('Bots gone'); } else { addBot(); say('Bots: ' + cpuList().length); } };
   worldStart();
   say('Arena: ' + ARENA.name);
 }
@@ -1492,6 +1569,8 @@ export function arenaOnlineStart(mapId = 'foundry', music = 0.5) {   // music: t
     if (C === LOCAL) { S.camYaw = yaw + Math.PI; S.camPitch = 0.08; }
   });
   say(`Arena: first to ${ARENA_KILLS} K.O.s`);
+  arenaHooks.bot = () => { if (arenaHooks.netBot) arenaHooks.netBot(); };   // online: the host adds a bot (net/online.js)
+  arenaHooks.botIn = C => withFighter(C, botInput); arenaHooks.botActivate = botActivate;   // (set here: input.js isn't loaded yet when this module runs)
 }
 // The match is over: the winner on the centre plateau, seen with the orbit camera
 export function arenaWinSpot(out) {
@@ -1651,5 +1730,26 @@ export function updateArenaHud() {
     ammoEl.textContent = rl ? 'Reloading' : `${a} / ${G.mag}`; ammoEl.classList.toggle('low', !rl && a <= Math.max(1, Math.floor(G.mag / 4)));
     ammoEl.classList.toggle('rl', rl);
   }
-  scoreEl.textContent = FIGHTERS.map(C => `${C === P ? 'You' : C.label}  ${C.ft.kills || 0}/${C.ft.deaths || 0}`).join('   ·   ');
+  drawScores(P);
+}
+// The scoreboard: the top bar shows you and whoever leads (or, while you lead, the runner-up), kills only;
+// holding Tab opens the full board (S.board, input.js): everyone's kills and deaths, ordered by score
+const boardEl = document.getElementById('aboard'), boardRows = document.getElementById('aboardRows');
+const ESC = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const ORD = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+let scoreKey = '', boardKey = '';
+function drawScores(P) {
+  const rows = FIGHTERS.map(C => {
+    const cid = C === ACTIVE ? S.charId : C.charId, skin = C === ACTIVE ? S.skin : C.skin, sk = (CHARS[cid] || {}).skins || [];
+    return { me: C === P, name: C === P ? myName() || 'You' : C.label, k: C.ft.kills || 0, d: C.ft.deaths || 0, icon: (sk[skin | 0] || sk[0] || {}).icon || '' };
+  }).sort((a, b) => b.k - a.k || a.d - b.d || b.me - a.me);   // (ties: fewer deaths first, then you)
+  rows.forEach((r, i) => { r.place = i && r.k === rows[i - 1].k && r.d === rows[i - 1].d ? rows[i - 1].place : i + 1; });
+  const mi = rows.findIndex(r => r.me), top = mi === 0 ? rows.slice(0, 2) : [rows[0], rows[mi]].filter(Boolean);
+  const pill = r => `<span class="as-p${r.me ? ' me' : ''}"><b class="as-pl">${ORD(r.place)}</b>${r.icon ? `<img src="${ESC(r.icon)}" alt="">` : ''}<span class="as-n">${ESC(r.name)}</span><b class="as-k">${r.k}</b></span>`;
+  const sk = top.map(pill).join('');
+  if (sk !== scoreKey) { scoreKey = sk; scoreEl.innerHTML = sk; }
+  boardEl.hidden = !S.board;
+  if (!S.board) return;
+  const bk = rows.map(r => `<tr class="${r.me ? 'me' : ''}"><td class="ab-pl">${ORD(r.place)}</td><td class="ab-ic">${r.icon ? `<img src="${ESC(r.icon)}" alt="">` : ''}</td><td class="ab-n">${ESC(r.name)}</td><td>${r.k}</td><td>${r.d}</td></tr>`).join('');
+  if (bk !== boardKey) { boardKey = bk; boardRows.innerHTML = bk; }
 }

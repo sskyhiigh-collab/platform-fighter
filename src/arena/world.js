@@ -1091,8 +1091,7 @@ let metalMat = null;
 function metalMaterial() {
   if (metalMat) return metalMat;
   const t = new THREE.TextureLoader().load(texUrl('textures/metal_effect.png'));
-  metalMat = new THREE.MeshMatcapMaterial({ matcap: t, color: 0xdfe6f0, skinning: true,
-    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });   // (the player outline's stencil, as the body's own materials)
+  metalMat = new THREE.MeshMatcapMaterial({ matcap: t, color: 0xdfe6f0, skinning: true });
   metalMat.onBeforeCompile = sh => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
       float rim = 1.0 - abs(dot(normalize(normal), normalize(-vViewPosition)));
@@ -1105,7 +1104,7 @@ export function setMetal(on) {
   if (!G || !G.model || !!G.metal === on) return;
   G.metal = on;
   G.model.traverse(o => {
-    if (!o.isMesh || o.material === G.outline) return;
+    if (!o.isMesh) return;
     if (on) { o.userData.mat0 = o.material; o.material = metalMaterial(); }
     else if (o.userData.mat0) { o.material = o.userData.mat0; delete o.userData.mat0; }
   });

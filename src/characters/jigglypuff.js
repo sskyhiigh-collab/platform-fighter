@@ -6,8 +6,8 @@
 //   Rollout: ported from ftpurinspecialn.c (see its section below).
 //   Pound, Sing, Rest: ported from ftpurinspecials.c / specialhi.c / speciallw.c (see their section below).
 import { S } from '../state.js';
-import { IN, held } from '../core/input.js';
-import { FT, friction, fwdX, fwdZ, turnToward } from '../fighter/state.js';
+import { IN, held, took } from '../core/input.js';
+import { FT, friction, fwdX, fwdZ, turnToward, setState } from '../fighter/state.js';
 import * as THREE from 'three';
 import { tryLedge } from '../fighter/recovery.js';
 import { charSfx } from '../fighter/sounds.js';
@@ -30,6 +30,7 @@ RIGS.jigglypuff = { hips: 'joint_02', spine: ['joint_05'], torso: 'joint_05', he
 export const JIGGLYPUFF_FA = {
   walkAccel: 0.1 * MU, runAccel: 0.085 * MU, wdSpeed: 0.15, jumpH: 0.7 * MU, jumpHMax: 1.35 * MU, djumpH: 0.5 * MU,
   maxJumps: 6, djumps: [1.65, 1.59, 1.47, 1.36, 1.25].map(v => v * MU),
+  airCtl: 1.35,   // rebalance (not Melee): more air control. Arena: drift speed and acceleration x this; platform: airAccel / airMax (index.js)
 };
 
 const fromFD = (n, o) => buildMove(FD, n, o);
@@ -149,8 +150,20 @@ for (const s of ['', 'Air']) {
   };
 }
 M.nspecialCharge.offEdge = () => keepF('nspecialChargeAir'); M.nspecialChargeAir.onLand = () => keepF('nspecialCharge');
+// Rebalance (not Melee): from a quarter of the roll on (x34 / 4 = frame 23), any action cancels it (the state machine's
+// IASA: jump, attack, special, shield / dodge, grab; the stick alone keeps steering). A jump out of a fully charged roll
+// keeps all its speed (the ground jump goes straight up, skipping the jump squat's friction; the air jump keeps it).
+const RO_CANCEL = Math.round(PR.x34 * 0.25);
+function rollJump() {
+  if (!FT.prFull || FT.f < RO_CANCEL || !took('jump')) return false;
+  const vx = FT.vel.x, vz = FT.vel.z;
+  FT.vel.y = S.FA.fullHop; FT.vel.x = vx; FT.vel.z = vz; FT.grounded = false; FT.jumps = S.FA.maxJumps - 1; FT.ff = false;
+  setState('air'); FT.airAnim = 'jump'; FT.airF = 0;
+  return true;
+}
 // Release (ground): Anim, IASA, Phys and Coll in Melee's order
 M.nspecialRoll.tick = () => {
+  if (rollJump()) return true;
   if (FT.prPh === 1) return turnTick(false);
   rollSfx(false); squash(); rollHit();
   if (rollSpin(FT.prChg * D2R * 0.2 * PR.x98, false)) return true;
@@ -263,6 +276,7 @@ for (const n of ['nspecialEnd', 'nspecialEndAir']) M[n].pose = G => rollPose(G, 
 // The roll states never end on their own (their code ends them). Only hitbox 0 hits fighters (the script sets 1 and 2
 // to clank only, Set Hitbox Interaction), and it lasts the whole roll.
 for (const n of ['nspecialCharge', 'nspecialChargeAir', 'nspecialRoll', 'nspecialRollAir', 'nspecialHit']) M[n].total = M[n].iasa = 1e9;
+for (const n of ['nspecialRoll', 'nspecialRollAir']) { M[n].iasa = RO_CANCEL; M[n].keepStick = true; }   // the rebalance's cancel (above)
 for (const n of ['nspecialRoll', 'nspecialRollAir']) M[n].hb.forEach((h, i) => { h.f = [1, 1e9]; if (i) h.off = true; });
 
 // ---------- Pound, Sing, Rest: ported from ftpurinspecials.c, ftpurinspecialhi.c, ftpurinspeciallw.c ----------

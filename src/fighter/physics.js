@@ -44,7 +44,7 @@ function landNow() {
     if (hitGround(vy)) return;
     if (s === 'hitstun') { FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; return; }   // reeling: stays stunned on its feet
   }
-  FT.ledgeFresh = true;
+  FT.ledgeFresh = true; FT.landN = (FT.landN || 0) + 1;   // (landings counted: a once-per-air-trip move compares against it)
   if (S.arena && (s === 'air' || s === 'airdodge' || s === 'wallrun' || s === 'wallclimb')) { arenaLand(); return; }   // arena: no landing lag
   FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; FT.kbN = 0;
   let lag = S.FA.landLag, clip = 'land', fit = false;
@@ -78,7 +78,9 @@ export function fighterPhysics() {
     resolveBody();
     const g = groundAt(p.x, p.z, p.y + 0.4, p.y - 0.45, FT.dropT > 0);
     if (g && g.soft && FT.state === 'crouch' && FT.f >= 3) { FT.dropT = 14; p.y -= 0.05; leaveGround(); }   // crouch on a soft platform: fall through it
-    else if (g) { p.y = g.y; v.y = 0; } else leaveGround();
+    else if (g) { p.y = g.y; v.y = 0; }
+    else if (FT.state === 'attack' && FT.move && FT.move.edgeStop && FT.move.edgeStop()) { p.x -= v.x; p.z -= v.z; v.x = v.z = 0; }   // a move that stops at the ledge (Melee's ft_80084104)
+    else leaveGround();
   } else {
     const y0 = p.y; p.y += v.y;
     resolveBody();

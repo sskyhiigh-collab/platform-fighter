@@ -10,7 +10,7 @@ from PIL import Image
 F = r'C:/Users/shaya/Documents/Games/melee/melee ace filesystem/files/'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'textures')
 # image index in the texture animation -> series (0 F-Zero, 1 DK, 2 Star Fox, 6 Mario, 7 Fire Emblem, 9 Pokemon, 10 Metroid, 13 Zelda)
-SERIES = {0: 'fzero', 1: 'dk', 2: 'starfox', 6: 'mario', 7: 'fireemblem', 9: 'pokemon', 10: 'metroid', 13: 'zelda'}
+SERIES = {0: 'fzero', 1: 'dk', 2: 'starfox', 6: 'mario', 7: 'fireemblem', 8: 'mother', 9: 'pokemon', 10: 'metroid', 13: 'zelda'}
 a = Archive(open(F + 'IfAll.usd', 'rb').read())
 ma = a.ptr(dict(a.roots)['Eblm_matanim_joint'] + 8)   # MatAnimJoint -> MatAnim
 ta = a.ptr(ma + 8)                                     # MatAnim -> TexAnim

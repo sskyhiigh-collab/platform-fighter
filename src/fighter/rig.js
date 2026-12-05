@@ -10,6 +10,8 @@ import { J, M_DARK, M_SKIN, SWORD_MESHES, fRoot, fieldMesh, shieldMesh } from '.
 import { applyPose } from './poses.js';
 import { CHARS } from './registry.js';
 import { ACTIVE, withFighter } from './context.js';
+import { OUTLINED, outlineMaterials } from '../core/outline.js';
+import { camera } from '../core/renderer.js';
 import { animPose, buildClips } from './clips.js';
 // Fighter materials: the renderer outputs linear colour, so sRGB-tagged textures came out much too dark; show them
 // as authored. With no environment map, metal reflects nothing and goes black, so keep it mostly matte.
@@ -104,6 +106,7 @@ export function loadFighterModel(id, path, skin = 0) {
     for (const r of G.rig) r.hdi.copy(r.hd).invert();
     G.hipBone = bone(RG.hips); G.hipY = G.hipBone.position.y;
     G.bones = {}; for (const k of RIG_JOINTS) G.bones[k] = bone(RG[k]);
+    G.legTail = (RG.legTail || []).map(n => bone(n)).filter(Boolean);   // chains that follow the legs' clip in the arena's split pose (Fox's tail)
     if (RG.sword && CHARS[id].swordModel && bone(RG.sword)) loadGlb(part(CHARS[id].swordModel), sg => {
       const sw = sg.scene;
       sw.traverse(o => { o.userData.glb = true; if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; [].concat(o.material).forEach(brighten); } });
@@ -112,12 +115,18 @@ export function loadFighterModel(id, path, skin = 0) {
       bone(RG.sword).add(sw); G.bones.tipR = tip;
     }, () => console.info(CHARS[id].swordModel + ' not loaded'));
     // held props (CHARS[id].props: [{ model, bone, show(FT) }]): each model is authored in its bone's own space;
-    // fighter.js shows or hides them every frame
+    // fighter.js shows or hides them every frame. article: a Melee article held as Melee holds it (it_80274F48 pins its
+    // bone_attach_id joint, `attach`, default 1, to the bone: every joint from the root down to it loses its own offset
+    // and turn; article = the root's scale relative to the bone)
     G.props = [];
     for (const p of CHARS[id].props || []) if (bone(p.bone)) loadGlb(part(p.model), pg => {
       const o = pg.scene;
+      if (p.article) {
+        for (let k = 0; k <= (p.attach ?? 1); k++) { const j = o.getObjectByName('joint_' + String(k).padStart(2, '0')); if (j) { j.position.set(0, 0, 0); j.quaternion.identity(); } }
+        const r = o.getObjectByName('joint_00'); if (r) r.scale.setScalar(p.article);
+      }
       o.traverse(m => { m.userData.glb = true; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; [].concat(m.material).forEach(brighten); } });
-      o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show });
+      o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show, anim: p.anim, joints: {} });
     }, () => console.info(p.model + ' not loaded'));
     G.hipScale = G.hipBone.getWorldPosition(new THREE.Vector3()).y / 0.62;   // Feebling's hip height is 0.62 m
     model.scale.setScalar(s); model.position.y = -y0 * s;
@@ -136,20 +145,18 @@ export function loadFighterModel(id, path, skin = 0) {
       a.hh = Math.max(0.05, wp.distanceTo(fp) * 0.55); a.prevLift = 0;
       return a;
     });
-    model.traverse(o => {
-      if (!o.isMesh) return;
-      o.castShadow = true; o.frustumCulled = false;
-      // a part Melee maps only by reflection (mrip extras.matcap: Samus's visor): a skinned matcap of that texture
-      const x = o.material; if (!Array.isArray(x) && x.userData && x.userData.matcap && x.map) o.material = new THREE.MeshMatcapMaterial({ name: x.name, matcap: x.map, skinning: true, transparent: x.transparent, opacity: x.opacity });
-      for (const m of [].concat(o.material)) { brighten(m); if (m.emissive && !G.mats.includes(m)) G.mats.push(m); }
-    });
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; prepMesh(G, o); } });
     model.traverse(o => { o.userData.glb = true; });
-    addOutline(G, model, s);
+    shareSkeleton(model);
+    cullSphere(model, s);
+    addOutline(G);
+    addLod(G, model, path);
     G.byIdx = []; model.traverse(o => { const mm = /^joint_(\d+)$/.exec(o.name); if (mm && o.isBone) G.byIdx[+mm[1]] = o; });   // hitboxes name bones by index
     const done = () => {
       if (!mine()) return;
       root.add(model);
       G.model = model; G.ready = true; G.path = path; G.skin = skin; glbs[id] = G;
+      if (CHARS[id].partGroups) setPartGroups(G, CHARS[id].partGroups, SK && SK.code, () => undefined);   // Melee's model sets at spawn (menus too)
       if (owner) withFighter(owner, () => showModel(S.charId)); else showModel(S.charId);
     };
     // an animation set: the model only counts as loaded once its clips are in, since the hitboxes ride on them
@@ -164,48 +171,136 @@ export function loadFighterModel(id, path, skin = 0) {
   // Served pages load models/fighter.glb; browsers block this for pages opened straight from disk, so Feebling's body is used then
   loadGlb(path, onModel, () => console.info(path + ' not loaded; using the stand-in body'));
 }
-// ---------- Player outline: a coloured halo drawn over all scenery, hidden wherever the fighter's own body shows ----------
-// Each skinned mesh gets a copy pushed out along its normals (OUTLINE metres) in the player's colour (fighter.js sets it
-// each frame from the slot). The body marks the pixels where it's visible in the stencil buffer; the copy is drawn
-// after the scenery, ignoring depth, everywhere but those pixels: a thin rim while the fighter is in view, the whole
-// silhouette when a platform is in the way.
-const OUTLINE = 0.035;
-function addOutline(G, model, s) {
-  const meshes = []; model.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
-  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false, skinning: true,
-    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp });
-  const k = { value: OUTLINE / s };   // in model units (the model is scaled by s)
-  mat.onBeforeCompile = sh => {
-    sh.uniforms.uOut = k;
-    // pushed out in the rest pose, before skinning (this material doesn't skin normals): the bones carry it along
-    sh.vertexShader = 'uniform float uOut;\n' + sh.vertexShader.replace('#include <skinning_vertex>', '\ttransformed += normalize(normal) * uOut;\n#include <skinning_vertex>');
-  };
-  for (const m of meshes) {
-    for (const bm of [].concat(m.material)) { bm.stencilWrite = true; bm.stencilRef = 1; bm.stencilFunc = THREE.AlwaysStencilFunc; bm.stencilZPass = THREE.ReplaceStencilOp; }
-    const h = new THREE.SkinnedMesh(m.geometry, mat);
-    h.bindMode = m.bindMode; h.bind(m.skeleton, m.bindMatrix);
-    h.position.copy(m.position); h.quaternion.copy(m.quaternion); h.scale.copy(m.scale);
-    h.renderOrder = 10; h.frustumCulled = false; h.castShadow = h.receiveShadow = false; h.userData.glb = true; h.userData.src = m;
-    m.parent.add(h);
+// a fighter mesh's materials: a part Melee maps only by reflection (mrip extras.matcap: Samus's visor) becomes a skinned
+// matcap of that texture; all are brightened, and the ones that glow join G.mats (hit flashes)
+function prepMesh(G, o) {
+  const x = o.material; if (!Array.isArray(x) && x.userData && x.userData.matcap && x.map) o.material = new THREE.MeshMatcapMaterial({ name: x.name, matcap: x.map, skinning: true, transparent: x.transparent, opacity: x.opacity });
+  for (const m of [].concat(o.material)) { brighten(m); if (m.emissive && !G.mats.includes(m)) G.mats.push(m); }
+}
+// ---------- Melee's low-poly model (LOD): <model>-lo.glb (mrip MLOD=1), on the same bones ----------
+// Melee draws distant fighters with a low-poly model kept in each costume file. Its meshes are bound to the fighter's own
+// bones (the same skeleton, shared) and sorted by three.js layers, so part states (.visible) still work as they did:
+//   - the shadow pass always draws the low-poly set (LAYER_SHADOW: the sun's shadow camera sees it; the hi set casts none)
+//   - the view draws the hi set up close and the low-poly one past LOD_FAR metres from the camera (back under LOD_NEAR)
+// A fighter in a part state (Samus's morph ball) stays hi: the low-poly set has no copies of those parts.
+export const LAYER_SHADOW = 1;
+const LAYER_OFF = 2, LOD_FAR = 24, LOD_NEAR = 21;
+function addLod(G, model, path) {
+  // the body's own meshes, taken now: held props (Link's bow) join the model before the low-poly set loads, and the set
+  // must not hang off one of them (it hid with the bow, so far-away Link vanished)
+  const hi = []; model.traverse(o => { if (o.isSkinnedMesh) hi.push(o); });
+  if (!hi.length) return;
+  loadGlb(path.replace(/\.glb$/, '-lo.glb'), lg => {
+    const lo = [], by = n => model.getObjectByName(n);
+    lg.scene.updateMatrixWorld(true);
+    lg.scene.traverse(o => {
+      if (!o.isSkinnedMesh) return;
+      const bones = o.skeleton.bones.map(b => by(b.name)); if (bones.some(b => !b)) return;
+      prepMesh(G, o);
+      const m = new THREE.SkinnedMesh(o.geometry, o.material);
+      m.name = o.name; m.position.copy(o.position); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale);
+      m.bind(new THREE.Skeleton(bones, o.skeleton.boneInverses), o.bindMatrix);
+      m.castShadow = true; m.userData.glb = true; m.userData.lod = true; m.layers.set(LAYER_SHADOW);
+      hi[0].parent.add(m); lo.push(m);
+      // the fighter's culling sphere, into this mesh's own frame (as cullSphere does)
+      const sph = model.userData.cull; m.frustumCulled = !!sph;
+      if (sph) { model.updateMatrixWorld(true); m.geometry.boundingSphere = sph.clone().applyMatrix4(new THREE.Matrix4().copy(model.matrixWorld).invert().multiply(m.matrixWorld).invert()); }
+    });
+    if (!lo.length) return;
+    for (const o of hi) o.castShadow = false;
+    shareSkeleton(model);
+    G.lod = { hi, lo, far: false };
+  }, () => {});   // (no low-poly model: the hi one does everything)
+}
+const _lv = new THREE.Vector3();
+export function lodFrame(G) {
+  const L = G.lod; if (!L || !G.model) return;
+  const d = G.model.getWorldPosition(_lv).distanceTo(camera.position);
+  const far = !G.partSt && (L.far ? d > LOD_NEAR : d > LOD_FAR);
+  if (far === L.far) return; L.far = far;
+  for (const o of L.hi) o.layers.set(far ? LAYER_OFF : 0);
+  for (const o of L.lo) if (far) o.layers.enable(0); else o.layers.disable(0);
+}
+// Culling: a skinned mesh's own bounds are its bind pose, which its bones carry far from, so every mesh of the fighter
+// gets one sphere round the whole body instead (the bind-pose bounds, half as large again, plus CULL_M for big swings),
+// and three.js skips the fighter wherever that misses the view: the main camera, the shadow camera and the outline
+// mask each test it. (Before, culling was off: every fighter was drawn three times a frame wherever it was.)
+const CULL_M = 1.5;
+// GLTFLoader gives every skinned mesh its own Skeleton, even when they all bind the same joints; three.js recomputes and
+// uploads each one's bone matrices on every render call (the view, the outline mask). Meshes binding the same bones
+// with the same inverse binds share one, so a fighter's bones are worked out once a pass, not once per mesh.
+export function shareSkeleton(model) {
+  const pool = [];
+  model.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    const k = o.skeleton, hit = pool.find(p => p.bones.length === k.bones.length && p.bones.every((b, i) => b === k.bones[i]) && p.boneInverses.every((m, i) => m.equals(k.boneInverses[i])));
+    if (hit) o.skeleton = hit; else pool.push(k);
+  });
+}
+function cullSphere(model, s) {
+  model.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(model.matrixWorld).invert(), box = new THREE.Box3(), b = new THREE.Box3(), rel = new THREE.Matrix4(), meshes = [];
+  model.traverse(o => { if (!o.isMesh) return; meshes.push(o); if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); box.union(b.copy(o.geometry.boundingBox).applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld))); });
+  if (box.isEmpty()) return;
+  const sph = box.getBoundingSphere(new THREE.Sphere()); sph.radius = sph.radius * 1.5 + CULL_M / s;   // (model units)
+  model.userData.cull = sph;   // (the outline pass bounds its work by it too)
+  for (const o of meshes) {
+    o.geometry.boundingSphere = sph.clone().applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld).invert());   // into the mesh's own frame
+    o.frustumCulled = true;
   }
-  G.outline = mat;
+}
+// ---------- Player outline: a line around the fighter's silhouette, through walls (core/outline.js draws it) ----------
+// G.outline: the skinned mask material (fighter.js sets its colour and visibility each frame); G.outlineR: the rigid one
+function addOutline(G) {
+  const m = outlineMaterials(); G.outline = m.skin; G.outlineR = m.rigid; OUTLINED.add(G);
 }
 // Melee's model part states (ftParts, subaction "Change Model State" on group 0): states { k: [DObj numbers] } lists the
 // DObjs each state k > 0 shows on its own; state 0 is the body: everything not in a state. A mesh's DObj is its
-// material's name (mrip: dobj_N), read once (the metal rune swaps materials). Outline copies follow their mesh.
+// material's name (mrip: dobj_N), read once (the metal rune swaps materials).
+// a held article's own animation (prop.anim(FT) -> [state, frame] or null for its rest pose): sets the joints the
+// item's state AnimJoints track, each track replacing that part of the joint's rest TRS, as HSD's AObj does
+const _eu = new THREE.Euler(0, 0, 0, 'ZYX');
+export function poseArticle(p, at) {
+  const A = p.anim.data, st = at && A.states[at[0]];
+  for (const k in A.bind) {
+    const j = p.joints[k] || (p.joints[k] = p.o.getObjectByName('joint_' + String(k).padStart(2, '0'))); if (!j) continue;
+    const [t, r, s] = A.bind[k], tr = st && st.joints[k];
+    const v = (ty, b) => { const x = tr && tr[ty]; return x == null ? b : typeof x === 'number' ? x : x[Math.min(at[1], x.length - 1)]; };
+    j.position.set(v(5, t[0]), v(6, t[1]), v(7, t[2]));
+    j.quaternion.setFromEuler(_eu.set(v(1, r[0]), v(2, r[1]), v(3, r[2])));
+    j.scale.set(v(8, s[0]), v(9, s[1]), v(10, s[2]));
+  }
+}
 export function setPartState(G, st, states) {
   if (!G || !G.model || G.partSt === st) return; G.partSt = st;
   const extra = new Set(Object.values(states).flat()), show = st ? new Set(states[st]) : null;
   G.model.traverse(o => {
-    if (!o.isSkinnedMesh || o.userData.src) return;
+    if (!o.isSkinnedMesh) return;
     if (o.userData.dobj === undefined) o.userData.dobj = +(([].concat(o.material)[0].name || '').split('_')[1]);
     o.visible = show ? show.has(o.userData.dobj) : !extra.has(o.userData.dobj);
   });
-  G.model.traverse(o => { if (o.userData.src) o.visible = o.userData.src.visible; });
+}
+// Melee's model sets (FtPartsDesc, decomp ftparts.c ftParts_80074B6C): each group lists its states' DObjs; the state
+// shown is visible and the group's other states hidden (-1 hides them all). P = CHARS[id].partGroups:
+// { def: { group: state }, rows: { _: { group: [[dobj...] per state] }, <skin code>: {...} } } (rows by costume).
+// sel(g): the state the scripts set (FT.evM<g> - 2), or undefined for the default.
+export function setPartGroups(G, P, code, sel) {
+  if (!G || !G.model) return;
+  const R = P.rows[code] || P.rows._, st = {};
+  for (const g in R) { const v = sel(g); st[g] = v === undefined ? P.def[g] : v; }
+  const key = JSON.stringify(st); if (G.partGr === key) return; G.partGr = key;
+  const vis = new Map();
+  for (const g in R) R[g].forEach((L, j) => L.forEach(d => vis.set(d, vis.get(d) || j === st[g])));
+  G.model.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    if (o.userData.dobj === undefined) o.userData.dobj = +(([].concat(o.material)[0].name || '').split('_')[1]);
+    if (vis.has(o.userData.dobj)) o.visible = vis.get(o.userData.dobj);
+  });
 }
 // Drop a fighter's loaded model (switching to another skin of the same character)
 export function unloadModel(id) {
   const G = GLBS[id]; if (!G) return;
+  OUTLINED.delete(G);
   if (G.model && G.model.parent) G.model.parent.remove(G.model);
   delete GLBS[id];
 }

@@ -6,8 +6,9 @@
 // shared collision world; arena/map.js swaps it in. The blockout collides at once (only decoration waits on a model).
 //   Battlefield (2-8): a floating ruin deck. A raised dais in the middle under Melee's three platforms, a bunker with a
 //     roof at each end, cover walls and pillars on the flanks, jump pads up to the top platform.
-//   Final Destination (2-4): a small octagon, almost flat: a low centre step, four cover walls, a ledge each side.
-//   Yoshi's Story (2): a papercraft duel board: a hill in the middle under three platforms, cardboard crates.
+//   Final Destination (2-4): a small octagon, flat but for a raised ledge each side (with a health pack).
+//   Yoshi's Story (2): a papercraft duel board: a hill in the middle under three platforms, cardboard crates, Randall the
+//     cloud looping round it (randall.js).
 //   Dreamland 64 (8-16, teams): floating islands in Dreamland's own textures, under an original Kirby-style sky. A base island at each end (a fort), a middle
 //     island with Whispy Woods (whispy.js: he blows toward the busier side) between scaffold platforms, two lanes of
 //     small islands between, flank islands reached by jump pads.
@@ -20,22 +21,33 @@ import { addMeshCollider, addPlatform, buildCollision } from '../world/collision
 import { brighten, loadGlb } from '../fighter/rig.js';
 import { loadBg, battlefieldBg, finalDestinationBg } from './melee-bg.js';
 import { whispy, whispyFrame } from './whispy.js';
+import { randall, randallFrame } from './randall.js';
 
 // ---------- materials: a stage texture by name, tinted, tile metres per repeat (mapped in world space) ----------
 const lam = (color, tex, tile = 4) => { const m = new THREE.MeshLambertMaterial({ color }); m.userData.tex = tex; m.userData.tile = tile; return m; };
+// a band: the texture once over a face h metres tall whose top edge is at local y `top`, repeating sideways every h * aspect
+// metres (the texture's own width / height), the right way up (glTF textures load with flipY off)
+const band = (tex, h, top, aspect = 1, color = 0xffffff) => { const m = lam(color, tex, 1); m.userData.rep = [1 / (h * aspect), -1 / h]; m.userData.off = [0, top / h]; return m; };
 const glow = (color, tex, tile = 2) => { const m = new THREE.MeshBasicMaterial({ color }); m.userData.tex = tex; m.userData.tile = tile; return m; };
 // World-space box mapping (as Red Mesa's): each triangle takes the two axes across its facing
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3();
 function worldUV(m, tile) {
   let g = m.geometry; if (g.index) { g = g.toNonIndexed(); m.geometry = g; }
-  m.updateMatrix(); const S = 1 / tile, p = g.attributes.position, uv = new Float32Array(p.count * 2), w = [];
-  for (let i = 0; i < p.count; i += 3) {
-    for (let k = 0; k < 3; k++) w[k] = new THREE.Vector3().fromBufferAttribute(p, i + k).applyMatrix4(m.matrix);
-    _n.crossVectors(_a.subVectors(w[1], w[0]), _b.subVectors(w[2], w[0]));
-    const ax = Math.abs(_n.x), ay = Math.abs(_n.y), az = Math.abs(_n.z);
-    for (let k = 0; k < 3; k++) {
-      const v = w[k], j = (i + k) * 2;
-      if (ay >= ax && ay >= az) { uv[j] = v.x * S; uv[j + 1] = v.z * S; } else if (ax >= az) { uv[j] = v.z * S; uv[j + 1] = v.y * S; } else { uv[j] = v.x * S; uv[j + 1] = v.y * S; }
+  m.updateMatrix(); const S = 1 / tile, p = g.attributes.position, uv = new Float32Array(p.count * 2), w = [], l = [];
+  const mats = [].concat(m.material), groups = g.groups.length ? g.groups : [{ start: 0, count: p.count, materialIndex: 0 }];
+  g.computeBoundingBox(); const bb = g.boundingBox;
+  for (const gr of groups) {
+    const f = (mats[gr.materialIndex] || mats[0]).userData.uvf;
+    for (let i = gr.start; i < gr.start + gr.count; i += 3) {
+      for (let k = 0; k < 3; k++) { l[k] = new THREE.Vector3().fromBufferAttribute(p, i + k); w[k] = l[k].clone().applyMatrix4(m.matrix); }
+      const q = f ? l : w;   // (a material's own mapping works in the mesh's local space; the default in world space)
+      _n.crossVectors(_a.subVectors(q[1], q[0]), _b.subVectors(q[2], q[0]));
+      const ax = Math.abs(_n.x), ay = Math.abs(_n.y), az = Math.abs(_n.z), face = ay >= ax && ay >= az ? 'y' : ax >= az ? 'x' : 'z';
+      for (let k = 0; k < 3; k++) {
+        const v = q[k], j = (i + k) * 2;
+        if (f) { const t = f(v, face, bb); uv[j] = t[0]; uv[j + 1] = t[1]; }
+        else if (face === 'y') { uv[j] = v.x * S; uv[j + 1] = v.z * S; } else if (face === 'x') { uv[j] = v.z * S; uv[j + 1] = v.y * S; } else { uv[j] = v.x * S; uv[j + 1] = v.y * S; }
+      }
     }
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -46,7 +58,8 @@ function loadTextures(M, file) {
     const maps = {}; g.scene.traverse(o => { if (o.isMesh && o.material.map) { const t = o.material.map; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; brighten(o.material); maps[o.name] = t; } });
     M.group.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (m.userData.tex && maps[m.userData.tex] && !m.map) {
       let t = maps[m.userData.tex];
-      if (m.userData.rep) { t = t.clone(); t.repeat.set(...m.userData.rep); if (m.userData.mirror) t.wrapS = THREE.MirroredRepeatWrapping; t.needsUpdate = true; }   // its own repeat (a side band fitted to its height; -y: the right way up)
+      if (m.userData.rep) { t = t.clone(); t.repeat.set(...m.userData.rep); if (m.userData.off) t.offset.set(...m.userData.off); if (m.userData.mirror) t.wrapS = THREE.MirroredRepeatWrapping; t.needsUpdate = true; }   // its own repeat (a side band fitted to its height; -y: the right way up)
+      if (m.userData.wrap) { t = t.clone(); t.wrapS = t.wrapT = m.userData.wrap === 'clamp' ? THREE.ClampToEdgeWrapping : THREE.MirroredRepeatWrapping; t.needsUpdate = true; }   // (Melee's own wrap: mirrored, or clamped to one copy)
       m.map = t; m.needsUpdate = true;
     } });
   }, () => console.info(file + ' not loaded'));
@@ -208,6 +221,7 @@ function frame(M, t) {
   if (M.bgFrame) M.bgFrame(t);   // the animated background (melee-bg.js)
   if (M.whispy) whispyFrame(M.whispy);
   if (M.skyFrame) M.skyFrame(t);
+  if (M.randall) randallFrame(M.randall, t);
 }
 // A map: o (world offset); def { stage (file name stem), killY, look, padColor, build(M) (the blockout), parts (from the stage model),
 //   bg (its animated background: k, copies or at, make(bg) -> the frame step; melee-bg.js),
@@ -235,35 +249,75 @@ function meleeMap(id, name, o, def) {
 export const BATTLEFIELD = meleeMap('battlefield', 'Battlefield', [1400, 0, 0], {
   stage: 'battlefield', killY: -30,
   music: { main: 'sp_zako', alt: 'hyaku', chance: 12 },
-  look: { bg: 0x241d4a, fog: 0x2c2556, near: 140, far: 700, camFar: 2600, sun: 0xffffff, sunI: 1.0, hemiSky: 0xd8d0ff, hemiGround: 0x3a3050, hemiI: 0.85 },
+  look: { bg: 0x241d4a, fog: 0x2c2556, near: 140, far: 700, camFar: 2600, sun: 0xffffff, sunI: 0.85, hemiSky: 0xd8d0ff, hemiGround: 0x3a3050, hemiI: 0.72 },
   // Melee's backgrounds round the map (two copies, back to back), swapping as on the stage (melee-bg.js)
   bg: { k: 1.5, copies: [[0, 0, 0, 0], [0, 0, 0, Math.PI]], make: bg => battlefieldBg(bg) },
   build(M) {
+    // Textured as Melee's stage is (GrNBa g6_j12 and the platforms g6_j13-15: their UVs and wrap modes, measured from
+    // the rip), at 0.15 m per Melee unit:
+    //   GrdBattleYuka, the top: one copy of its gradient stretched front to back across each top (clamped), under an
+    //     untextured 75% dark grey layer (here a dark tint plus that layer's grey as emissive)
+    //   GrdBattleGround, the rim: mirrored, both u and v running along the edge (0.2 and 0.8 a unit): gold and black dashes
+    //   GrdBattleWall0 / Wall1 / Wall2 / Bit, the bands: mirrored, at Melee's density along the face and down from its top
+    //   GrdBattleWall4 / Wall5, the grimy stone: one copy per piece (clamped); large faces mirror them every 4.5 m, so
+    //     they join without seams; Wall7, Core0, Core1: one copy (clamped)
+    const F = 1 / 0.15;
+    const along = (p, face) => face === 'x' ? p.z : p.x;
+    const mat = (c, name, wrap, uvf, basic) => { const m = basic ? glow(c, name) : lam(c, name, 1); m.userData.wrap = wrap; m.userData.uvf = uvf; return m; };
+    const strip = (name, du, dv, c = 0xffffff) => mat(c, name, 'mirror', (p, f, b) => [along(p, f) * du * F, (b.max.y - p.y) * dv * F]);
+    const big = (c, name, size = 4.5) => mat(c, name, 'mirror', (p, f, b) => f === 'y' ? [p.x / size, p.z / size] : [along(p, f) / size, (b.max.y - p.y) / size]);
+    const once = (c, name) => mat(c, name, 'clamp', (p, f, b) => {
+      const u = f === 'x' ? (p.z - b.min.z) / (b.max.z - b.min.z) : (p.x - b.min.x) / (b.max.x - b.min.x);
+      return [u, f === 'y' ? (p.z - b.min.z) / (b.max.z - b.min.z) : (b.max.y - p.y) / (b.max.y - b.min.y)];
+    });
+    const round = (c, name, wrap, reps = 1, basic) => mat(c, name, wrap, (p, f, b) => f === 'y' ? [0.5 + p.x / (b.max.x - b.min.x), 0.5 + p.z / (b.max.z - b.min.z)]
+      : [(Math.atan2(p.x, p.z) / Math.PI * 0.5 + 0.5) * reps, (b.max.y - p.y) / (b.max.y - b.min.y)], basic);
+    const top = mat(0x57525e, 'GrdBattleYuka', 'clamp', (p, f, b) => [0.5, (p.z - b.min.z) / (b.max.z - b.min.z)]); top.emissive.set(0x1e1a24);
     const T = {
-      deck: lam(0xb4b0bc, 'GrdBattleClaw', 3), side: lam(0xb8a8d8, 'GrdBattleWall1', 4), dark: lam(0x8a7aa8, 'GrdBattleWall2', 4),
-      block: lam(0xc8bce0, 'GrdBattleWall0', 3), roof: lam(0xc4c0cc, 'GrdBattleClaw', 2), plat: lam(0xeeeeee, 'GrdBattleYuka', 2),
-      trim: glow(0xffd84a, 'GrdBattleGround', 1), core: glow(0xffffff, 'GrdBattleCore1', 4),
+      top, rim: mat(0xffffff, 'GrdBattleGround', 'mirror', (p, f) => { const a = along(p, f); return [a * 0.2 * F, a * 0.8 * F]; }),
+      w0: strip('GrdBattleWall0', 0.106, 0.334, 0xb4acc8), w1: strip('GrdBattleWall1', 0.11, 0.45, 0xb4acc8), w2: strip('GrdBattleWall2', 0.14, 0.4, 0xb4acc8),
+      bit: strip('GrdBattleBit', 0.55, 1.09), stone: big(0x8a84a0, 'GrdBattleWall5'), stone4: big(0x8a84a0, 'GrdBattleWall4'),
+      w7: once(0xffffff, 'GrdBattleWall7'), core0: round(0xffffff, 'GrdBattleCore0', 'mirror', 4), core: round(0xffffff, 'GrdBattleCore1', 'clamp', 1, true),
+      orange: glow(0xff8c00),
     };
-    // the deck, its rim, and the ruin hanging under it
-    box(M, 0, -3, 0, 64, 3, 44, [T.side, T.deck]);
-    for (const s of [-1, 1]) { trim(M, 0, 0, s * 21.95, 64, 0.1, T.trim); trim(M, s * 31.95, 0, 0, 0.1, 44, T.trim); }
-    box(M, 0, -9, 0, 44, 6, 28, T.dark, false); box(M, 0, -15, 0, 22, 6, 14, T.dark, false);
-    cyl(M, 0, -19, 0, 4, 4, 16, T.core, false);
-    // the dais (top 1.5) with ramps north and south, and Melee's three platforms over it
-    box(M, 0, 0, 0, 18, 1.5, 8, [T.side, T.roof]); trim(M, 0, 1.5, 3.95, 18, 0.1, T.trim); trim(M, 0, 1.5, -3.95, 18, 0.1, T.trim);
-    for (const s of [-1, 1]) ramp(M, 0, s * 9, 0, s * 4, 0, 1.5, 6, T.roof);
-    soft(M, -7.5, 4.6, 0, 7, 3.5, T.plat); soft(M, 7.5, 4.6, 0, 7, 3.5, T.plat); soft(M, 0, 7.7, 0, 7, 3.5, T.plat);
+    const slab = [once(0x7a7490, 'GrdBattleWall4'), once(0x7a7490, 'GrdBattleWall5')];
+    // the deck (top 0): the rim, the circuit band (Wall0), grimy stone; orange strips round it
+    box(M, 0, -0.4, 0, 64, 0.4, 44, [T.rim, T.top]);
+    box(M, 0, -1.6, 0, 64, 1.2, 44, T.w0);
+    box(M, 0, -3, 0, 64, 1.4, 44, T.stone);
+    for (const s of [-1, 1]) { box(M, 0, -1.74, s * 22.03, 64.06, 0.1, 0.06, T.orange, false); box(M, s * 32.03, -1.74, 0, 0.06, 0.1, 44.06, T.orange, false); }
+    // the deck's top: rim-dashed lines down the walkway's sides, and grimy stone slabs on the flanks (each one copy of
+    // Wall4 or Wall5, as Melee's stone pieces are)
+    for (const s of [-1, 1]) {
+      box(M, 0, 0, s * 7.2, 64, 0.03, 0.3, T.rim, false);
+      for (let i = 0; i < 14; i++) for (let r = 0; r < 4; r++) box(M, -28.6 + i * 4.4, 0, s * (9.6 + r * 3.1), 4.2, 0.02, 2.9, slab[(i + r) % 2], false);
+    }
+    // the ruin hanging under it: a Wall1 band, stone, orange strips, a Bit band, and the crystal core
+    box(M, 0, -4.2, 0, 46, 1.2, 30, T.w1, false);
+    box(M, 0, -9, 0, 44, 4.8, 28, T.stone4, false);
+    for (const s of [-1, 1]) { box(M, 0, -6.6, s * 14.03, 44.06, 0.12, 0.06, T.orange, false); box(M, s * 22.03, -6.6, 0, 0.06, 0.12, 28.06, T.orange, false); }
+    box(M, 0, -9.6, 0, 26, 0.6, 16, T.bit, false);
+    box(M, 0, -15, 0, 22, 5.4, 14, T.stone, false);
+    cyl(M, 0, -15.8, 0, 5, 0.8, 16, T.core0, false);
+    cyl(M, 0, -19, 0, 4, 3.2, 16, T.core, false, 1.2);
+    // the dais (top 1.5): the Wall0 band under the rim, ramps north and south; Melee's three platforms over it
+    box(M, 0, 0, 0, 18, 1.1, 8, [T.w0, T.top]); box(M, 0, 1.1, 0, 18, 0.4, 8, [T.rim, T.top]);
+    for (const s of [-1, 1]) ramp(M, 0, s * 9, 0, s * 4, 0, 1.5, 6, T.stone);
+    for (const [x, y] of [[-7.5, 4.6], [7.5, 4.6], [0, 7.7]]) {   // (Melee's platform: the Yuka top, the rim, a Wall1 band, Bit studs under it)
+      soft(M, x, y, 0, 7, 3.5, [T.rim, T.top], 0.3);
+      box(M, x, y - 0.75, 0, 6.8, 0.45, 3.3, T.w1, false); box(M, x, y - 1.05, 0, 6.4, 0.3, 2.9, T.bit, false);
+    }
     for (const s of [-1, 1]) {
       // a bunker at each end: walls round a room with a door toward the middle; its roof (y 4) up a ramp alongside
       const x = s * 25;
-      box(M, x + s * 4.5, 0, 0, 1, 4, 12, T.block); box(M, x, 0, 5.5, 10, 4, 1, T.block); box(M, x, 0, -5.5, 10, 4, 1, T.block);
-      box(M, x - s * 4.5, 0, 3.75, 1, 4, 4.5, T.block); box(M, x - s * 4.5, 0, -3.75, 1, 4, 4.5, T.block);
-      box(M, x, 4, 0, 10, 0.5, 12, [T.side, T.roof]); trim(M, x - s * 5, 4.5, 0, 0.1, 12, T.trim);
-      ramp(M, x, -19, x, -6, 0, 4.5, 4, T.roof);
-      // flank cover: a long low wall and two pillars each side, a low wall by each bunker door
-      box(M, 0, 0, s * 14, 14, 1.4, 1, T.block);
-      box(M, -13, 0, s * 17, 2.2, 4, 2.2, T.side); box(M, 13, 0, s * 17, 2.2, 4, 2.2, T.side);
-      box(M, s * 14, 0, 0, 1, 1.4, 6, T.block);
+      box(M, x + s * 4.5, 0, 0, 1, 4, 12, T.w0); box(M, x, 0, 5.5, 10, 4, 1, T.w0); box(M, x, 0, -5.5, 10, 4, 1, T.w0);
+      box(M, x - s * 4.5, 0, 3.75, 1, 4, 4.5, T.w0); box(M, x - s * 4.5, 0, -3.75, 1, 4, 4.5, T.w0);
+      box(M, x, 4, 0, 10, 0.5, 12, [T.rim, T.stone4]);
+      ramp(M, x, -19, x, -6, 0, 4.5, 4, T.stone);
+      // flank cover: a long low wall (Wall2) and two stone pillars (Wall7 caps) each side, a low wall by each bunker door
+      box(M, 0, 0, s * 14, 14, 1.4, 1, T.w2);
+      for (const px of [-13, 13]) { box(M, px, 0, s * 17, 2.2, 3.6, 2.2, T.stone); box(M, px, 3.6, s * 17, 2.3, 0.4, 2.3, [T.w7, T.top]); }
+      box(M, s * 14, 0, 0, 1, 1.4, 6, T.w2);
       pad(M, s * 18, 0, s * 9, [0, 7.7, 0], 2);
       pack(M, x, 4.5, 0); flag(M, x, 0, 0); hill(M, x, 4.5, 0);
       for (const [px, pz] of [[s * 25, 0], [s * 28, s * 15], [s * 20, -s * 15], [s * 28, -s * 17]]) spawn(M, px, 0, pz);
@@ -272,7 +326,7 @@ export const BATTLEFIELD = meleeMap('battlefield', 'Battlefield', [1400, 0, 0], 
   },
 });
 
-// ---------- Final Destination (2-4): an octagon 44 m across ----------
+// ---------- Final Destination (2-4): an octagon 44 m across, open in the middle ----------
 export const FINAL_DESTINATION = meleeMap('fd', 'Final Destination', [1400, 0, -700], {
   stage: 'final-destination', killY: -30, padColor: 0xff5fd8,
   music: { main: 'sp_end', alt: 'hyaku2', chance: 12 },
@@ -304,44 +358,73 @@ export const FINAL_DESTINATION = meleeMap('fd', 'Final Destination', [1400, 0, -
       box(M, 0, 0, z, 16, 0.025, 1.4, T.dash, false);
       for (const e of [-1, 1]) box(M, 0, 0, z + e * 0.76, 16, 0.035, 0.1, T.pink, false);
     }
-    cyl(M, 0, 0, 0, 4.4, 0.7, 8, [T.side, T.floor2]);                // a low centre step
-    cyl(M, 0, 0.56, 0, 4.47, 0.08, 8, T.pink, false);               // with a pink band round its top edge (under the top: only the band shows)
-    for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2;   // four cover walls on the diagonals, pink-topped
-      box(M, Math.cos(a) * 10, 0, Math.sin(a) * 10, 6, 1.3, 1, T.wall, true, Math.PI / 2 - a);
-      box(M, Math.cos(a) * 10, 1.16, Math.sin(a) * 10, 6.06, 0.08, 1.06, T.pink, false, Math.PI / 2 - a); }
     for (const s of [-1, 1]) {   // a ledge each side (top 2.5), ramps up from the middle
       box(M, s * 17, 0, 0, 7, 2.5, 10, [T.wall, T.floor]); trim(M, s * 13.45, 2.5, 0, 0.1, 10, T.edge);
       ramp(M, s * 9, 6.5, s * 13.5, 6.5, 0, 2.5, 3, T.floor); ramp(M, s * 9, -6.5, s * 13.5, -6.5, 0, 2.5, 3, T.floor);
       spawn(M, s * 17, 2.5, 0); spawn(M, 0, 0, s * 17); pack(M, s * 17, 2.5, 0);
     }
-    hill(M, 0, 0.7, 0);
+    hill(M, 0, 0, 0);
   },
 });
 
-// ---------- Yoshi's Story (2): a papercraft board 34 x 22 m ----------
+// ---------- Yoshi's Story (2): a papercraft board 34 x 28 m ----------
+const YS_D = 14, YS_HILL = YS_D + 3.2;   // the board's half depth; the hills' centres (10.4 m deep at k 0.15: 2 m of each on the board)
+const YS_SEA = ['g3_j12', 'g3_j13', 'g3_j14', 'g3_j15', 'g3_j17', 'g3_j19', 'g3_j20'];
+const dropFront = c => { c.geometry.computeBoundingBox(); if (c.geometry.boundingBox.min.z > 30) { c.geometry = new THREE.BufferGeometry(); c.visible = false; } };   // (g3_j3's strip in front of Melee's stage)
+// a hedge of Melee's bushes (the lower row of GrdStoryFabGrsA, 2:1): an upright strip from (x0, z0) to (x1, z1), h tall, its foot at y
+function hedge(M, x0, z0, x1, z1, y, h, mat) {
+  const L = Math.hypot(x1 - x0, z1 - z0), n = L / (h * 2), g = new THREE.PlaneGeometry(L, h), uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * n, uv.getY(i) > 0.5 ? 0.5 : 1);   // (flipY off: v 0.5 is the row's top)
+  const m = new THREE.Mesh(g, mat); m.position.set((x0 + x1) / 2, y + h / 2, (z0 + z1) / 2); m.rotation.y = -Math.atan2(z1 - z0, x1 - x0); M.group.add(m); return m;
+}
 export const YOSHIS_STORY = meleeMap('yoshi', "Yoshi's Story", [1400, 0, 700], {
   stage: 'yoshis-story', killY: -30, padColor: 0xff8fb0,
   music: { main: 'ystory' },
   look: { bg: 0x7fb8dc, fog: 0x9cc8e4, near: 150, far: 700, camFar: 1600, sun: 0xfff0dc, sunI: 0.85, hemiSky: 0xdceaf4, hemiGround: 0x6a8252, hemiI: 0.7 },
-  // the box round it (Melee leaves its camera side open: mirrored to close it), and the sea behind; drawn unlit, as backdrops
+  // the box round it (Melee leaves its camera side open: mirrored to close it), the sea behind with Melee's two far
+  // islands of trees in it (g3_j16 / j18), and Melee's back hill with its paper trees, the hand sign and the watering-can
+  // elephant (g3_j3 / j6 / j7, its foreground strip dropped) on the board's back edge, and a copy on its front edge, each on a
+  // shelf of the board under it
   parts: [{ n: ['g1'], k: 0.15, at: [0, 40, 0], bg: true, unlit: true, mirror: 'z' },
-    { n: ['g3_j12', 'g3_j13', 'g3_j14', 'g3_j15', 'g3_j17', 'g3_j19', 'g3_j20'], k: 0.15, at: [0, -4, -30], bg: true, unlit: true }],
+    { n: [...YS_SEA, 'g3_j16', 'g3_j18'], ref: YS_SEA, k: 0.15, at: [0, -4, -30], bg: true, unlit: true },
+    { n: ['g3_j3', 'g3_j6', 'g3_j7'], k: 0.15, at: [0, -0.6, -YS_HILL], bottom: true, fix: dropFront },
+    { n: ['g3_j3', 'g3_j6', 'g3_j7'], k: 0.15, at: [0, -0.6, YS_HILL], bottom: true, ry: Math.PI, fix: dropFront }],
   build(M) {
-    const T = { quilt: lam(0xffffff, 'GrdStoryPGrdA', 6), felt: lam(0xd8e8cc, 'GrdStoryPE', 4), card: lam(0xffffff, 'GrdStoryPA', 3), paper: lam(0xffffff, 'GrdStoryPTreeA', 4),
-      rift: lam(0xffffff, 'GrdStoryPC', 3), plat: lam(0xffffff, 'GrdStoryPJ', 2), platB: lam(0xffffff, 'GrdStoryPH', 2), crate: lam(0xffffff, 'GrdStoryPL', 2) };
-    box(M, 0, -2, 0, 34, 2, 22, [T.rift, T.quilt]);                   // the board
-    box(M, 0, -10, 0, 30, 8, 18, T.card, false);                       // the cardboard under it
-    for (const s of [-1, 1]) { box(M, 0, 0, s * 10.5, 34, 0.5, 1, T.felt); box(M, s * 16.5, 0, 0, 1, 0.5, 20, T.felt); }   // a felt lip
+    // As Melee's stage (GrSt g3_j4): a felt top (GrdStoryPE green, GrdStoryPK lime in the middle, GrdStoryPB dark green
+    // to front and back), the wavy cardboard rim (GrdStoryPC) over cardboard sides (PA), the quilted body hanging under
+    // it (PGrdA) on a cardboard foot, Melee's grass bushes (FabGrsA) round its edge, and the red zig-zag platforms
+    // (GrdStoryStandA). Randall (randall.js) loops round it.
+    const red = lam(0xffffff, 'GrdStoryStandA', 1); red.userData.rep = [0.02, 0.02]; red.userData.off = [0, 0.1];   // (the platform's top: the texture's red)
+    const T = { felt: lam(0xffffff, 'GrdStoryPE', 3), lime: lam(0xffffff, 'GrdStoryPK', 3), dkfelt: lam(0xffffff, 'GrdStoryPB', 3),
+      card: lam(0xffffff, 'GrdStoryPA', 2.5), quilt: lam(0xffffff, 'GrdStoryPGrdA', 4), foot: lam(0xffffff, 'GrdStoryTPA', 2),
+      paper: lam(0xffffff, 'GrdStoryPTreeA', 3), crate: lam(0xffffff, 'GrdStoryPL', 2), grass: leafy('GrdStoryFabGrsA') };
+    const D = YS_D, W = 2 * D;
+    box(M, 0, -1.2, 0, 34, 1.2, W, [band('GrdStoryPC', 1.2, 0, 2), T.felt]);    // the board: felt top, wavy rim
+    box(M, 0, -4, 0, 34, 2.8, W, T.card);                                        // its cardboard sides
+    box(M, 0, -14, 0, 33.6, 10, W - 0.4, T.quilt, false);                        // the quilted body
+    box(M, 0, -14.6, 0, 34.2, 0.6, W + 0.2, band('GrdStoryPC', 0.6, -14, 2), false);
+    box(M, 0, -20, 0, 28, 5.4, W - 5, T.card, false); box(M, 0, -20.6, 0, 22, 0.6, W - 10, T.foot, false);
+    box(M, 0, 0, 0, 24, 0.02, W - 8, T.lime, false);                             // the felt's lime middle and dark green ends
+    for (const s of [-1, 1]) box(M, 0, 0, s * (D - 1.4), 34, 0.025, 2.8, T.dkfelt, false);
+    for (const s of [-1, 1]) {   // a felt lip, Melee's bushes along the outside of it (not where a hill's shelf joins)
+      box(M, 0, 0, s * (D - 0.5), 34, 0.5, 1, T.felt); box(M, s * 16.5, 0, 0, 1, 0.5, W - 2, T.felt);
+      for (const e of [-1, 1]) hedge(M, e * 17, s * (D + 0.03), e * 11.6, s * (D + 0.03), -0.9, 1.6, T.grass);
+      hedge(M, s * 17.03, -D, s * 17.03, D, -0.9, 1.6, T.grass);
+      // the hill's shelf: the board carried out under it (its top just under the hill's ground), with the board's rim and
+      // sides; shallow, so Randall passes under it
+      box(M, 0, -2.2, s * (YS_HILL + 0.2), 23, 1.6, 2 * (YS_HILL - D) + 6.4, [band('GrdStoryPC', 1.6, -0.6, 2), T.felt]);
+    }
     // the hill in the middle (top 1.5), slopes to east and west
-    box(M, 0, 0, 0, 6, 1.5, 10, [T.card, T.felt]);
+    box(M, 0, 0, 0, 6, 1.5, 10, [band('GrdStoryPC', 1.5, 1.5, 2), T.lime]);
     for (const s of [-1, 1]) ramp(M, s * 9, 0, s * 3, 0, 0, 1.5, 10, T.felt);
-    soft(M, -8.5, 4.4, 0, 6, 3, T.plat); soft(M, 8.5, 4.4, 0, 6, 3, T.plat); soft(M, 0, 6.6, 0, 6, 3, T.platB);
+    for (const [x, y] of [[-8.5, 4.4], [8.5, 4.4], [0, 6.6]]) soft(M, x, y, 0, 6, 3, [band('GrdStoryStandA', 0.7, y, 4), red], 0.7);
     for (const s of [-1, 1]) {   // crates and a paper wall for cover
       box(M, s * 11, 0, s * 6, 2, 2, 2, T.crate); box(M, s * 13, 0, -s * 5, 2, 2, 2, T.crate); box(M, s * 13, 2, -s * 5, 1.4, 1.4, 1.4, T.crate);
       box(M, s * 5, 0, -s * 7.5, 3, 1.2, 1, T.paper);
       spawn(M, s * 14, 0, 0);
     }
     pack(M, 0, 6.6, 0); hill(M, 0, 1.5, 0);
+    randall(M, 20.5, D + 3.5);   // (round the board; along the long sides he dips under the hills' shelves)
   },
 });
 

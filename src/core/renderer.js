@@ -18,6 +18,7 @@ export const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 300);
 scene.add(new THREE.HemisphereLight(0xffe2c4, 0x3a4a6b, 0.75));
 export const sun = new THREE.DirectionalLight(0xfff0dd, 0.9);
 sun.castShadow = true;
+sun.shadow.camera.layers.enable(1);   // (rig.js LAYER_SHADOW: fighters' low-poly models cast the shadows)
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 100;
 scene.add(sun, sun.target);

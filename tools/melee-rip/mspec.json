@@ -389,5 +389,95 @@
    20
   ],
   "two_sided": true
+ },
+ "mario": {
+  "clips": {
+   "nspecial": 295,
+   "nspecial_air": 296,
+   "sspecial": 297,
+   "sspecial_air": 298,
+   "uspecial": 299,
+   "uspecial_air": 300,
+   "dspecial": 301,
+   "dspecial_air": 302
+  }
+ },
+ "ganondorf": {
+  "clips": {
+   "nspecial": 301,
+   "nspecial_air": 302,
+   "sspecial_start": 303,
+   "sspecial": 304,
+   "sspecial_start_air": 305,
+   "sspecial_air": 306,
+   "uspecial": 307,
+   "uspecial_air": 308,
+   "uspecial_catch": 309,
+   "uspecial_throw": 310,
+   "dspecial": 311,
+   "dspecial_end": 312,
+   "dspecial_air": 313,
+   "dspecial_air_end": 314,
+   "dspecial_end_air": 315,
+   "dspecial_air_end_air": 316
+  }
+ },
+ "ness": {
+  "clips": {
+   "usmash_charge_loop": 296,
+   "dsmash_charge_loop": 298,
+   "nspecial_start": 299,
+   "nspecial_hold": 300,
+   "nspecial_hold2": 301,
+   "nspecial_end": 302,
+   "nspecial_start_air": 303,
+   "nspecial_hold_air": 304,
+   "nspecial_hold2_air": 305,
+   "nspecial_end_air": 306,
+   "sspecial": 307,
+   "sspecial_air": 308,
+   "uspecial_start": 309,
+   "uspecial_hold": 310,
+   "uspecial_end": 311,
+   "uspecial": 312,
+   "uspecial_start_air": 313,
+   "uspecial_hold_air": 314,
+   "uspecial_end_air": 315,
+   "uspecial_air": 316,
+   "uspecial_fall": 317,
+   "dspecial_start": 318,
+   "dspecial_hold": 319,
+   "dspecial_hit": 320,
+   "dspecial_end": 321,
+   "dspecial_start_air": 322,
+   "dspecial_hold_air": 323,
+   "dspecial_hit_air": 324,
+   "dspecial_end_air": 325
+  }
+ },
+ "peach": {
+  "clips": {
+   "float": 295,
+   "fsmash_club": 298,
+   "fsmash_racket": 299,
+   "fsmash_pan": 300,
+   "nspecial": 301,
+   "sspecial_start": 302,
+   "sspecial_end": 303,
+   "sspecial_jump": 304,
+   "sspecial_start_air": 305,
+   "sspecial_end_air": 306,
+   "sspecial_end_air2": 307,
+   "uspecial_start": 308,
+   "uspecial_end": 309,
+   "uspecial_start_air": 310,
+   "uspecial_end_air": 311,
+   "dspecial": 312,
+   "dspecial_hit": 313,
+   "dspecial_air": 314,
+   "dspecial_hit_air": 315,
+   "parasol_open": 316,
+   "parasol_fall": 317
+  }
  }
 }

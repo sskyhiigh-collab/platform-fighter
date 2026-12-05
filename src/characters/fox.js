@@ -59,7 +59,7 @@ LOOKS.fox = { b: 0.55, ab: 0.9, pk: 1.2, stand: S_STAND, crouch: S_CROUCH, squat
     } };
 // Fox's rig adds finger, thumb and tail bones; "fist" is the middle of the glove
 // Melee's own rig (73 joints, joint_NN = the JObj index, as the frame data's bones), mapped from PlCo.dat's parts table (elbow / fist: the joints at the elbow and wrist)
-RIGS.fox = { hips: 'joint_02', spine: ['joint_21'], torso: 'joint_21', head: 'joint_40', shL: 'joint_24', elL: 'joint_26', fistL: 'joint_27', shR: 'joint_54', elR: 'joint_56', fistR: 'joint_57', hipL: 'joint_06', knL: 'joint_07', footL: 'joint_09', toeL: 'joint_10', hipR: 'joint_12', knR: 'joint_13', footR: 'joint_15', toeR: 'joint_16' };
+RIGS.fox = { legTail: ['joint_17'], hips: 'joint_02', spine: ['joint_21'], torso: 'joint_21', head: 'joint_40', shL: 'joint_24', elL: 'joint_26', fistL: 'joint_27', shR: 'joint_54', elR: 'joint_56', fistR: 'joint_57', hipL: 'joint_06', knL: 'joint_07', footL: 'joint_09', toeL: 'joint_10', hipR: 'joint_12', knR: 'joint_13', footR: 'joint_15', toeR: 'joint_16' };
 
 // ======================= Fox: a light, very fast, fast-falling fighter =======================
 // Rapid combo normals, multi-hit aerials, an energy-bolt projectile that chips damage without knockback,

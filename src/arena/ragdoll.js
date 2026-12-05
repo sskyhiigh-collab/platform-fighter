@@ -71,7 +71,7 @@ export function makeRagdoll(src, map, opt = {}) {
   GRP.add(m); m.updateMatrixWorld(true);
   const B = {};
   for (const k of K) if (k !== 'headTop') { B[k] = map[k] && m.getObjectByName(map[k]); if (!B[k]) { GRP.remove(m); return null; } }
-  m.traverse(o => { if (o.isMesh) o.frustumCulled = false; });   // the bones roam away from the mesh's own bounds
+  m.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; if (o.userData.lod) o.visible = false; else if (o.isSkinnedMesh) { o.castShadow = true; o.layers.set(0); } });   // the bones roam away from the mesh's own bounds; (the copy keeps the hi model, casting its own shadow)
   const R = { m, B, p: new Float32Array(N * 3), o: new Float32Array(N * 3), on: new Uint8Array(N).fill(1), kind: opt.kind || 'npc', life: opt.life ?? null,
     drive: opt.drive || null, onGib: opt.onGib || null, parts: null, sleep: 0, still: 0, posed: 0, hitT: 0, rot: {}, d0: {} };
   K.forEach((k, i) => { if (B[k]) { B[k].getWorldPosition(_a); R.p[i * 3] = _a.x; R.p[i * 3 + 1] = _a.y; R.p[i * 3 + 2] = _a.z; } });
@@ -234,6 +234,7 @@ export function ragFrame(dt) {
 }
 // Fighters: a body that falls the moment they go down (the live model hides until the respawn); it stays 3 s after
 function fighterRagdolls() {
+  for (let i = RAGS.length - 1; i >= 0; i--) if (RAGS[i].owner && !FIGHTERS.includes(RAGS[i].owner)) ragRemove(RAGS[i]);   // a removed bot's body goes with it
   for (const Cf of FIGHTERS) {
     const F = Cf.ft; if (!F) continue;
     if (F.dying > 0 && !Cf._ragOn) {
@@ -241,7 +242,10 @@ function fighterRagdolls() {
       let G = null, id = null; withFighter(Cf, () => { G = S.GLB; id = S.charId; });
       if (!G || !G.ready || !G.model || !G.bones) continue;
       const R = makeRagdoll(G.model, RIGS[id] || RIGS.falcon, { kind: 'fighter', vel: F.vel, drive: () => Cf.ft.dying > 0 ? { bones: G.bones } : null });
-      if (R) { Cf._rag = R; Cf._ragM = G.model; }
+      if (R) {
+        Cf._rag = R; Cf._ragM = G.model; R.owner = Cf;
+        const hs = []; R.m.traverse(o => { if (o.material === G.outline) hs.push(o); }); hs.forEach(o => o.parent.remove(o));   // a body has no player outline
+      }
     }
     if (Cf._rag && Cf._rag.drive) Cf._ragM.visible = false;
     if (!(F.dying > 0) && Cf._ragOn) {
