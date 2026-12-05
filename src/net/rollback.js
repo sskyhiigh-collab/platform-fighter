@@ -96,7 +96,7 @@ function dec(v) {
 }
 export const encodeState = st => enc(st);
 export function decodeState(o) {
-  return { fs: o.fs.map(f => { const C = FIGHTERS.find(C => C.slot === f.s); return C ? withFighter(C, () => dec(f)) : null; }).filter(Boolean), dm: dec(o.dm), seed: o.seed, packs: o.packs, w: o.w ? dec(o.w) : null, wh: o.wh };
+  return { fs: o.fs.map(f => { const C = FIGHTERS.find(C => C.slot === f.s); return C ? withFighter(C, () => dec(f)) : null; }).filter(Boolean), dm: dec(o.dm), seed: o.seed, packs: o.packs, w: o.w ? dec(o.w) : null, wh: o.wh, rd: o.rd };   // (rd: Randall's frame; without it every host correction pushed him ahead)
 }
 // A checksum of the state: equal on two machines (or two runs) means they agree.
 export function stateHash() {
