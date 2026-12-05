@@ -99,7 +99,8 @@ export const GUNS = {
   falco: { name: 'Heavy Blaster', kind: 'proj', hand: 'fistR', mag: 7, cd: 22, reload: 85, delay: 4, speed: 2.3, life: 30, shot: 6, dmg: 11, fall: [20, 50, 0.6], head: 1.75, snd: 'aLaser', tsnd: 'aLaserGun', rsnd: 'aRevolverReload',
     model: 'models/falco-blaster.glb', bone: 'joint_61', boneScl: 0.85 },   // his own blaster (PlFc article 1, tools/melee-rip/mitem.py), on RThumbNb as Melee holds it
   // Sheik: a needle SMG (her needles as the rounds: fast, light, a little spread)
-  sheik: { name: 'Needle SMG', kind: 'scan', hand: 'fistR', mag: 30, cd: 4, reload: 75, pellets: 1, spread: 0.03, range: 35, near: 14, dmg: 1.6, head: 1.5, hit: { bkb: 6, kbg: 10, a: 361 }, tracer: 0xdfe8f2, snd: 'aRevolver', rate: 1.8, vol: 0.35, rsnd: 'aReload' },
+  sheik: { name: 'Needle SMG', kind: 'scan', hand: 'fistR', mag: 30, cd: 4, reload: 75, pellets: 1, spread: 0.03, range: 35, near: 14, dmg: 1.6, head: 1.5, hit: { bkb: 6, kbg: 10, a: 361 }, tracer: 0xdfe8f2, snd: 'aRevolver', rate: 1.8, vol: 0.35, rsnd: 'aReload',
+    hold: { muzzle: [0, 0.057, 0.405], pitch: 1, posed: true } },   // the user's Blender pose (holds.js)
   // Pikachu: a lightning SMG (electric rounds)
   pikachu: { name: 'Volt SMG', kind: 'scan', hand: 'fistR', mag: 30, cd: 5, reload: 80, pellets: 1, spread: 0.035, range: 32, near: 12, dmg: 1.8, head: 1.5, hit: { bkb: 6, kbg: 10, a: 361 }, el: 'electric', tracer: 0xffe04a, snd: 'aLaser', rate: 1.6, vol: 0.35, rsnd: 'aReload' },
   // Jigglypuff: a two-shot double-barrel shotgun (both barrels, then a reload). Heavy close up (10 x 4.5 = 45 a barrel),

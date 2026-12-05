@@ -16,6 +16,9 @@ RIGS.dk = { hips: 'joint_02', spine: ['joint_25'], torso: 'joint_25', head: 'joi
 // His face at rest (lips and teeth, joints 45-48; the user's pose: Melee's clips purse his lips open, with his teeth through them), held in every
 // clip (rig.js applyFace)
 RIGS.dk.face = {"joint_45":{"q":[-0.042936,0.000302,-0.002215,0.999075],"p":[0.002,1.90162,4.73546],"s":[1.0,1.0,1.0]},"joint_46":{"q":[-0.12086,-0.0,0.0,0.99267],"p":[0.0,0.17807,0.48717],"s":[1.0,1.0,1.0]},"joint_47":{"q":[0.037817,0.000141,0.000891,0.999284],"p":[0.0,-0.16623,4.73828],"s":[1.0,1.0,1.0]},"joint_48":{"q":[-0.188859,-0.0,0.0,0.982004],"p":[0.00791,1.02813,3.94999],"s":[1.0,1.0,1.0]}};
+// TEMPORARY: his tie turned down in his idle (the user's pose, 70.6 deg about the tie root's local x), on top of the clip
+// (rig.js applyFace). Melee's clips point it up and its dynamics hang it; remove this once the tie physics are ported.
+RIGS.dk.trim = { clips: ['idle'], bones: { joint_66: [0.577666, 0, 0, 0.816273] } };
 // Donkey Kong: a huge mythical sun-powered ape with long arms, a storable wind-up punch and a carry throw
 // Donkey Kong's look: chest pitched far forward over bent legs, weight on his knuckles. The arm angles here are only a starting
 // point: on the ground his hands are planted on the floor (plantHands), and when he runs they alternate, lifting and slamming down.

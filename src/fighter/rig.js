@@ -353,10 +353,23 @@ function legIK(l, tgt) {   // ankles keep their posed rotation; only the hip and
 const _ae = new THREE.Vector3(), _ad = new THREE.Vector3(), _ap = new THREE.Vector3();
 // A fighter's fixed face (RIGS[id].face: joint -> local q / p / s), over whatever its clip does
 export function applyFace() {
-  const R = RIGS[S.charId], G = S.GLB; if (!R || !R.face || !G.ready || !G.model) return;
-  const L = G._face || (G._face = Object.entries(R.face).map(([n, v]) => [G.model.getObjectByName(n), v]).filter(e => e[0]));
+  const R = RIGS[S.charId], G = S.GLB; if (!R || (!R.face && !R.trim) || !G.ready || !G.model) return;
+  const L = G._face || (G._face = Object.entries(R.face || {}).map(([n, v]) => [G.model.getObjectByName(n), v]).filter(e => e[0]));
   for (const [b, v] of L) { b.quaternion.fromArray(v.q); b.position.fromArray(v.p); b.scale.fromArray(v.s); }
+  // RIGS[id].trim ({ clips, bones: joint -> local quaternion }): a turn after the clip, while one of `clips` plays
+  // (weighted through the clips' cross-fade, as animPose blends them). A clip that doesn't key the joint leaves last
+  // tick's result in place, so that is put back to the clip's rotation first (it would stack up otherwise)
+  const T = R.trim && (G._trim || (G._trim = Object.entries(R.trim.bones).map(([n, q]) => [G.model.getObjectByName(n), new THREE.Quaternion().fromArray(q), new THREE.Quaternion(), null]).filter(e => e[0])));
+  if (!T) return;
+  const w = FT.ab > 0 && FT.ap && G.clips && G.clips[FT.ap] ? 1 - FT.ab / FT.abN : 1, C = R.trim.clips;
+  const k = FT.wpn === 1 ? 0 : (C.includes(FT.ac) ? w : 0) + (w < 1 && C.includes(FT.ap) ? 1 - w : 0);   // (not with the secondary out: its hold poses the tie)
+  for (const e of T) {
+    const [b, d, base] = e;
+    if (e[3] && b.quaternion.equals(e[3])) b.quaternion.copy(base);
+    base.copy(b.quaternion); if (k > 0) b.quaternion.multiply(_trq.identity().slerp(d, k)); (e[3] || (e[3] = new THREE.Quaternion())).copy(b.quaternion);
+  }
 }
+const _trq = new THREE.Quaternion();
 export function armIK(arm, tgt, pole) {
   const s = arm.h.getWorldPosition(_p1), e = arm.k.getWorldPosition(_p2), w = arm.a.getWorldPosition(_p3);
   const l1 = s.distanceTo(e), l2 = e.distanceTo(w), d = Math.min(l1 + l2 - 1e-4, Math.max(Math.abs(l1 - l2) + 1e-4, s.distanceTo(tgt)));

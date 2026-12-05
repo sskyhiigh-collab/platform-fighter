@@ -473,7 +473,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
   - The panel picks the fighter, weapon out, aim pitch, a clip and frame (or play), and the views.
   - Keys and the mouse never reach the game.
 - **Gun holds** (`src/arena/arena.js` `arenaHoldGun`, data in `src/arena/holds.js`):
-  - **Falcon and Donkey Kong (`hold.posed`):** the user's own Blender poses.
+  - **Falcon, Donkey Kong and Sheik (`hold.posed`):** the user's own Blender poses. Sheik's (2026-12-05, `sheik_gun_hold.blend`) holds her procedural Needle SMG: the gun's group takes the posed matrix as it is.
     - Every joint under the chest takes the pose.
     - The chest takes its posed turn relative to the model, pitched to the aim, so the legs keep their clip and the upper body rides their bob.
     - The gun sits on the right hand by its posed matrix.
@@ -495,6 +495,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
 - **Tie and cape physics (pinned by the user):** DK's tie and Marth's cape are static and clip into the body. Melee drives them with dynamics bones.
   - Port it from the decomp: `src/melee/ft/ftdynamics.c` sets them up from ftData `x2C`, and the solver is `src/melee/lb/lb_00F9.c` (params `lb_00F9_UnkDesc1Inner` in `src/melee/lb/types.h`).
   - Run it after the clips, next to `applyFace()`.
+  - **Temporary (2026-12-05):** DK's tie is turned down by `RIGS.dk.trim` (dk.js; `joint_66`, 70.6° about its local x, the user's pose from `dk_idle_pose.blend`), applied in `applyFace()` only while `idle` plays (`trim.clips`, weighted through the cross-fade), and not with the secondary out (`FT.wpn === 1`: the Coconut Gun hold poses the tie itself). Delete `RIGS.dk.trim` once the tie physics are in.
 - ~~**Marth's idle with a gun:** Melee's 2D idle has his legs side-on.~~ Fixed 2026-12-04: `models/marth-anims.glb` re-ripped (`MC=Ms py tools/melee-rip/mrip.py <out> marth anims`) with mspec `idle_front: [90, 4]` (HipN, joint 4); Arena plays `idle_front` for every idle (clips.js), with or without the gun.
 - **Link (Boy From Pluto):** his bow is oversized and turned sideways.
 - **Vehicle seat poses:** may need a look (the RIGS fix may have changed them).
