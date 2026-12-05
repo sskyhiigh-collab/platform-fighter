@@ -221,8 +221,7 @@ function gcParse(d) {
 const padInfo = document.getElementById('padInfo'), gcBtn = document.getElementById('gcBtn');
 function padUi() {
   readGamepads();
-  const t = PAD.names ? 'Controller: ' + PAD.names : 'No controller detected.';
-  padInfo.textContent = t + (GCA.err ? ' GameCube adapter: ' + GCA.err : '') + gcReadout();
+  padInfo.textContent = 'Controller support is currently broken. Use mouse and keyboard';   // (the pad readout, off while controllers are broken)
   gcBtn.hidden = !GCA.ok; gcBtn.setAttribute('aria-pressed', String(!!GCA.dev)); gcBtn.textContent = GCA.dev ? 'GC adapter on' : 'GameCube adapter';
 }
 // While the adapter is connected the menu shows what it's receiving, so a silent adapter can be told apart from a
