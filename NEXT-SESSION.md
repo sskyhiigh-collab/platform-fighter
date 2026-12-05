@@ -248,10 +248,15 @@ Done (details at the end of HANDOFF.md): Jigglypuff air control, Rollout cancel 
 - **Rapier:** `RAPIER-PLAN.md` waits for the user's go-ahead. Step 1 is a spike (load, snapshot cost, two-tab determinism).
 - Untested: the new fighters online.
 
-## Controls: aerial binds (done)
-- Options > Controls (main and pause menu; menu.js): "Aimed aerials" on/off, and a key or mouse button for forward, up
-  and down air (none by default). Saved in localStorage `airCtrl` (input.js `AIR_CTRL`).
-- input.js `arenaAir`: in the air, a bound key presses only its aerial (new ACTS `airF`/`airU`/`airD`); on the ground it
-  keeps its usual action. With aimed aerials off, Q in the air presses `airF`. Decided on the input side, so online frames
-  carry it. arena.js `actions()` starts the aerial from those presses.
+## Controls: full rebinding, master + per fighter (done)
+- `src/core/binds.js`: every arena action (movement, jump, attack, smash, grab, block, dodge, the four specials, forward /
+  up / down air, weapons, reload, vehicle, scoreboard, Training keys, mute) has two slots. The master scheme applies to all
+  fighters, and a fighter's own binds and aimed-aerials setting take priority over it. Saved in localStorage `controls`.
+  The old `airCtrl` (aerial binds) carries over into the master scheme.
+- input.js `arenaKey` / `liveHeld` / `captureInput` read the bound fighter's scheme. In the air a key bound to an aerial
+  does only that aerial (frames carry `airF`/`airU`/`airD`). With aimed aerials off, Smash in the air is forward air.
+- `src/controls-menu.js`: Options > "Controls…" (main and pause menus) opens the screen: a scheme picker (All fighters, or
+  one fighter), two slots a row, ↺ back to master / default, and clear-all.
+- Not rebindable: mouse wheel (weapon switch), mouse look, and the 2D / old 3D modes' keys. The in-game key help
+  (#keysArena) still lists the default keys.
 - Mario, Ganondorf, Peach and Ness are hidden on the CSS (`hidden` on their index.html buttons) until they're finished.

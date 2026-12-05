@@ -8,6 +8,7 @@ import { CHAR_IDS, setCharacter } from '../fighter/registry.js';
 import { AIM, PAD } from './controllers.js';
 import { NET } from '../net/net.js';
 import { lockCycle, lockOff } from '../fighter/targets.js';
+import { actsOfKey, isHeld, aimedAerials } from './binds.js';
 
 // ---------- Input ----------
 export const keys = new Set();
@@ -19,20 +20,8 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys.add(k);
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+  if (S.arena) { arenaKey(k, e); return; }   // arena mode: the bound fighter's control scheme (binds.js)
   if (k === 'm') setMuted(!S.muted);
-  if (S.arena) {   // arena mode (arena/arena.js): its own keys; no lock-on
-    if (k === 'tab') e.preventDefault();
-    if (k === 'enter' && !e.repeat && arenaHooks.reset) arenaHooks.reset();
-    if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
-    if (k === 'b' && !e.repeat && arenaHooks.bot) arenaHooks.bot();
-    if (k === 'tab') S.board = true;   // hold Tab: the full scoreboard (arena.js drawScores)
-    if (k === 'o' && !e.repeat && arenaHooks.keys) arenaHooks.keys();   // show / hide the controls
-    if (k === 'k' && !e.repeat && arenaHooks.swap) arenaHooks.swap();   // the next fighter (Training and online)
-    if (!e.repeat && arenaAir(k)) return;
-    const a = ARENA_KEYMAP[k];
-    if (a && !e.repeat) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
-    return;
-  }
   if (S.d2) {   // 2D mode: Smash / Rivals-style keys; no lock-on or camera
     if (k === 'tab') e.preventDefault();
     if (k === 'enter' && !NET.on) { FT.kos = 0; fighterRespawn(); }
@@ -54,7 +43,7 @@ addEventListener('keydown', e => {
   const a = KEYMAP[k];
   if (a && !e.repeat) fPress(a);
 });
-addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); if (k === 'tab') S.board = false; });
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); S.board = S.arena ? isHeld(keys, 'board') : false; });
 addEventListener('blur', () => { S.board = false; });
 // Mouse: left click attacks, right click specials, middle click toggles lock-on; the camera follows the mouse once it is captured
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -62,12 +51,12 @@ canvas.addEventListener('mousedown', e => {
   if (!S.playing) return;
   if (!S.d2 && document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
   keys.add('mouse' + e.button);
-  if (S.arena) { if (arenaAir('mouse' + e.button)) return; if (e.button === 0) fPress('atk'); else if (e.button === 2) fPress('block'); return; }
+  if (S.arena) { arenaKey('mouse' + e.button, e); return; }
   if (e.button === 0) fPress('atk');
   else if (e.button === 2) fPress('spec');
   else if (e.button === 1 && !S.d2) { e.preventDefault(); lockCycle(1); }
 });
-addEventListener('mouseup', e => keys.delete('mouse' + e.button));
+addEventListener('mouseup', e => { keys.delete('mouse' + e.button); if (S.arena) S.board = isHeld(keys, 'board'); });
 // Mouse sensitivity (Options slider): a multiplier on the camera turn rates below, 0.25x to 2.5x, 1 = the old fixed rate
 const sens0 = parseFloat(localStorage.getItem('mouseSens'));
 export const MOUSE = { sens: sens0 >= 0.25 && sens0 <= 2.5 ? sens0 : 1 };
@@ -137,26 +126,27 @@ export const ACTS = ['jump', 'grab', 'smash', 'atk', 'up', 'down', 'usmash', 'ds
   'dodge', 'ab1', 'ab2', 'ab3', 'ab4', 'block', 'wpn0', 'wpn1', 'reload', 'use', 'wpn2', 'hopMode', 'airF', 'airU', 'airD'];   // the last twelve: arena mode (use: get in / out of vehicles; wpn2: a picked-up weapon; hopMode: Z in the air, short / full auto-hops)
 // Arena mode keys: Shift dodge, E / R / X / V the four abilities (neutral, side, up, down special), C crouch (fast fall,
 // hitfall), 1 / 2 (or the wheel) melee / weapon
-// Aerial controls (Options > Controls, saved): `aim` (default on): Q in the air picks forward, up or down air by the
-// camera's pitch; off, Q is always forward air. `bind`: a key (or mouse0-2) for each of forward / up / down air, none by
-// default. In the air a bound key does only its aerial (Shield's and Grab's buttons are free there); on the ground it
-// keeps its usual action. Decided here, on this machine's own fighter, so the frames carry it (airF / airU / airD) and
-// every machine simulates the same aerial.
-const air0 = (() => { try { return JSON.parse(localStorage.getItem('airCtrl')) || {}; } catch (e) { return {}; } })();
-export const AIR_CTRL = { aim: air0.aim !== false, bind: { fair: '', uair: '', dair: '', ...(air0.bind || {}) } };
-export function setAirCtrl(aim, bind) {
-  if (aim != null) AIR_CTRL.aim = aim;
-  if (bind) Object.assign(AIR_CTRL.bind, bind);
-  localStorage.setItem('airCtrl', JSON.stringify(AIR_CTRL));
+// Arena keys and mouse buttons, through the bound fighter's scheme (binds.js: the master scheme, or the fighter's own
+// binds where it sets them). A key can hold several actions. In the air a key bound to an aerial (forward / up / down
+// air) does only that aerial, so Shield's and Grab's buttons are free there; on the ground it keeps its other actions.
+// With aimed aerials off, Smash in the air is always forward air. All of it is decided here, on this machine's own
+// fighter, so the frames carry it (airF / airU / airD) and every machine simulates the same move.
+const AIR = ['airF', 'airU', 'airD'];
+const HOOK = { reset: () => arenaHooks.reset && arenaHooks.reset(), hitbox: () => { S.showHB = !S.showHB; }, bot: () => arenaHooks.bot && arenaHooks.bot(),
+  keys: () => arenaHooks.keys && arenaHooks.keys(), swap: () => arenaHooks.swap && arenaHooks.swap(), mute: () => setMuted(!S.muted) };
+function arenaKey(k, e) {
+  const A = actsOfKey(k);
+  if (k === 'tab' || A.length && e.type === 'keydown' && k !== 'escape') e.preventDefault();
+  if (A.includes('board')) S.board = true;   // held: the full scoreboard (arena.js drawScores)
+  if (e.repeat) return;
+  for (const a of A) if (HOOK[a]) HOOK[a]();
+  if (!FT.grounded) {
+    const air = A.find(a => AIR.includes(a));
+    if (air) { fPress(air); return; }
+    if (!aimedAerials() && A.includes('smash')) { fPress('airF'); A.splice(A.indexOf('smash'), 1); }
+  }
+  for (const a of A) if (BIT[a] && !AIR.includes(a)) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
 }
-const AIR_ACT = { fair: 'airF', uair: 'airU', dair: 'airD' };
-function arenaAir(k) {
-  if (FT.grounded) return false;
-  for (const n in AIR_ACT) if (AIR_CTRL.bind[n] === k) { fPress(AIR_ACT[n]); return true; }
-  if (!AIR_CTRL.aim && ARENA_KEYMAP[k] === 'smash') { fPress('airF'); return true; }   // (aimed aerials off: Q is forward air)
-  return false;
-}
-const ARENA_KEYMAP = { ' ': 'jump', f: 'grab', q: 'smash', shift: 'dodge', e: 'ab1', r: 'ab2', x: 'ab3', v: 'ab4', c: 'crouch', '1': 'wpn0', '2': 'wpn1', '3': 'wpn2', t: 'reload', g: 'use', z: 'hopMode' };
 export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)
 const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
 export const NO_AIM = -9999;
@@ -176,17 +166,12 @@ export const took = a => { if (BUF[a] > 0) { BUF[a] = 0; return true; } return f
 // Held buttons this frame. upMod / downMod: held to turn an attack, smash or special into its up or down version
 export const held = a => (IN.held & BIT[a]) !== 0;
 function liveHeld(a, mag) {
-  if (S.arena) switch (a) {
-    case 'jump': return keys.has(' ');
-    case 'atk': return keys.has('mouse0');
-    case 'smash': case 'usmash': return keys.has('q');
-    case 'block': return keys.has('mouse2');
-    case 'spec': return keys.has('e') || keys.has('r') || keys.has('x') || keys.has('v');
-    case 'specUp': return keys.has('x');
-    case 'specDown': return keys.has('v');
-    case 'crouch': return keys.has('c');
-    case 'dodge': return keys.has('shift');
-    case 'grab': return keys.has('f');
+  if (S.arena) switch (a) {   // (binds.js)
+    case 'jump': case 'atk': case 'block': case 'crouch': case 'dodge': case 'grab': return isHeld(keys, a);
+    case 'smash': case 'usmash': return isHeld(keys, 'smash');
+    case 'spec': return isHeld(keys, 'ab1') || isHeld(keys, 'ab2') || isHeld(keys, 'ab3') || isHeld(keys, 'ab4');
+    case 'specUp': return isHeld(keys, 'ab3');
+    case 'specDown': return isHeld(keys, 'ab4');
     default: return false;
   }
   if (PAD.held[a]) return true;
@@ -248,10 +233,14 @@ function capture2D() {
 export function captureInput() {
   if (S.d2) return capture2D();
   let ix = 0, iz = 0;
-  if (keys.has('w') || keys.has('arrowup')) iz -= 1;
-  if (keys.has('s') || keys.has('arrowdown')) iz += 1;
-  if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
-  if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  if (S.arena) {   // (binds.js)
+    if (isHeld(keys, 'up')) iz -= 1; if (isHeld(keys, 'down')) iz += 1; if (isHeld(keys, 'left')) ix -= 1; if (isHeld(keys, 'right')) ix += 1;
+  } else {
+    if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+    if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+    if (keys.has('d') || keys.has('arrowright')) ix += 1;
+  }
   ix += stickV.x + PAD.lx; iz += stickV.y + PAD.ly;
   let il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; il = 1; }
   const s = Math.sin(S.camYaw), c = Math.cos(S.camYaw);
