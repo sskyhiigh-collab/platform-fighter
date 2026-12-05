@@ -11,7 +11,7 @@ import { ACTIVE, LOCAL } from './context.js';
 // model: a T-posed humanoid .glb with the 22-joint rig (see the custom-look notes above); until one loads,
 // the fighter uses Feebling's body in its tint colours.
 export const CHARS = {}, CHAR_IDS = [];   // filled by characters/index.js
-export const WIP_IDS = new Set(['mario', 'peach', 'ganondorf', 'ness']);   // unfinished (on hold): no bot plays them (their menu buttons are hidden in index.html)
+export const WIP_IDS = new Set(['mario', 'peach', 'ganondorf', 'ness', 'pikachu', 'marth']);   // unfinished or set aside (on hold): no bot plays them (their menu buttons are hidden in index.html)
 
 const fnameEl = document.getElementById('fname');
 // Skins: CHARS[id].skins = [{ name, model }], alternate models on the same rig and bones (the first is the usual one).
