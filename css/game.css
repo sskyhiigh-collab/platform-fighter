@@ -362,12 +362,33 @@ body.menu .hud { z-index: 6; }
 .vol label { display: grid; grid-template-columns: 130px 1fr 40px; align-items: center; gap: 12px; font-style: italic; font-weight: 700; text-transform: uppercase; font-size: 14px; color: #eef2ff; }
 .vol b { text-align: right; color: #ffe03a; font-variant-numeric: tabular-nums; }
 .vol input[type=range] { accent-color: #ffe03a; width: 100%; cursor: pointer; }
-.vol .ctrl-h { margin: 8px 0 0; font-size: 15px; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; color: #8ea4ff; border-top: 1px solid rgba(142, 164, 255, 0.35); padding-top: 10px; }
-.vol .binds { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 12px; font-style: italic; font-weight: 700; text-transform: uppercase; font-size: 14px; color: #eef2ff; }
-.vol .binds button { justify-self: start; min-width: 140px; padding: 5px 12px; font: inherit; font-size: 13px; color: #ffe03a; background: #05081a; border: 2px solid #2a3570; border-radius: 6px; cursor: pointer; }
-.vol .binds button:hover { border-color: #8ea4ff; }
-.vol .binds button.wait { border-color: #ffe03a; color: #fff; animation: bindBlink 0.8s steps(2) infinite; }
+.vol .ctrl-open { justify-self: start; margin-top: 6px; padding: 7px 18px; font: inherit; font-weight: 700; font-style: italic; text-transform: uppercase; font-size: 14px; color: #ffe03a; background: #05081a; border: 2px solid #e8b52a; border-radius: 6px 16px 16px 6px; cursor: pointer; }
+.vol .ctrl-open:hover { background: #12183a; }
+/* Options > Controls (controls-menu.js) */
+.ctrlm { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(2, 4, 14, 0.72); }
+.ctrlm[hidden] { display: none; }
+.ctrlm-win { position: relative; width: min(760px, 94vw); max-height: 88vh; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; padding: 34px 22px 18px;
+  background: linear-gradient(#0b1030, #050818); border: 3px solid #2f63ff; border-radius: 18px; box-shadow: 0 0 24px rgba(60, 120, 255, 0.55); color: #eef2ff; }
+.ctrlm-win .mm-tab { position: absolute; top: -18px; left: 22px; margin: 0; }
+.ctrlm-top { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.ctrlm-top label { font-weight: 700; font-style: italic; text-transform: uppercase; font-size: 14px; display: flex; gap: 10px; align-items: center; }
+.ctrlm-top select { font: inherit; font-style: normal; text-transform: none; color: #ffe03a; background: #05081a; border: 2px solid #e8b52a; border-radius: 6px; padding: 5px 8px; }
+.ctrlm-note { margin: 0; font-size: 13px; color: #b8c4ec; flex: 1; min-width: 220px; }
+.ctrlm-list { overflow-y: auto; display: grid; gap: 5px; padding-right: 6px; }
+.ctrlm-list h3 { margin: 10px 0 2px; font-size: 14px; font-style: italic; text-transform: uppercase; letter-spacing: 0.06em; color: #8ea4ff; border-bottom: 1px solid rgba(142, 164, 255, 0.35); padding-bottom: 3px; }
+.ctrlm-row { display: grid; grid-template-columns: 1fr 140px 140px 30px; gap: 8px; align-items: center; font-size: 14px; font-weight: 700; }
+.ctrlm-row.one { grid-template-columns: 1fr 288px 30px; }
+.ctrlm-row small { display: block; font-weight: 400; font-size: 11px; color: #9aa6cf; }
+.ctrlm-row .slot { padding: 5px 8px; font: inherit; font-size: 13px; color: #ffe03a; background: #05081a; border: 2px solid #2a3570; border-radius: 6px; cursor: pointer; }
+.ctrlm-row .slot:hover { border-color: #8ea4ff; }
+.ctrlm-row .slot.inh { color: #7d87ad; font-weight: 400; }
+.ctrlm-row.own > span { color: #ffe03a; }
+.ctrlm-row .slot.wait { color: #fff; border-color: #ffe03a; animation: bindBlink 0.8s steps(2) infinite; }
 @keyframes bindBlink { 50% { border-color: #2a3570; } }
+.ctrlm-row .undo { width: 30px; height: 30px; padding: 0; font-size: 16px; color: #ffe03a; background: none; border: 0; cursor: pointer; }
+.ctrlm-row .undo:disabled { visibility: hidden; }
+.ctrlm-foot { display: flex; justify-content: space-between; gap: 10px; }
+.ctrlm-foot button { padding: 8px 18px; font: inherit; font-weight: 700; font-style: italic; text-transform: uppercase; color: #ffe03a; background: #05081a; border: 2px solid #e8b52a; border-radius: 6px 16px 16px 6px; cursor: pointer; }
 .vol label.opt input { justify-self: start; width: 20px; height: 20px; accent-color: #ffe03a; cursor: pointer; }
 
 /* Training's CPU picker (pause menu, arena/cpupick.js) */

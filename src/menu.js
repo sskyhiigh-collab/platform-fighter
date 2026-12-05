@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { S } from './state.js';
 import { camera, scene } from './core/renderer.js';
 import { SND_OPTS, VOL, initAudio, menuMusic, narrate, setSndOpt, setVolume, sfx, SOUNDS_COMMON } from './core/audio.js';
-import { MOUSE, setMouseSens, AIR_CTRL, setAirCtrl } from './core/input.js';
+import { MOUSE, setMouseSens } from './core/input.js';
+import { openControls } from './controls-menu.js';
 import { FT, setState } from './fighter/state.js';
 import { CHARS } from './fighter/registry.js';
 import { fighterSpawnAt, fighterTick } from './fighter/fighter.js';
@@ -130,40 +131,11 @@ for (const box of document.querySelectorAll('[data-vol]')) {
   inp.addEventListener('keydown', e => e.stopPropagation());
   row.append(name, inp, val); box.append(row); sensInputs.push(inp);
 }
-// ...and Controls: aimed aerials on / off, and a key or mouse button for each aerial (input.js AIR_CTRL)
-const keyName = k => !k ? 'None' : k === ' ' ? 'Space' : k === 'mouse0' ? 'Left click' : k === 'mouse1' ? 'Middle click' : k === 'mouse2' ? 'Right click' : k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1);
-const ctrlEls = { aim: [], bind: [] };
-let binding = null;   // the bind button waiting for a key
-function ctrlSync() {
-  for (const i of ctrlEls.aim) { i.checked = AIR_CTRL.aim; i.nextSibling.textContent = AIR_CTRL.aim ? 'On' : 'Off'; }
-  for (const b of ctrlEls.bind) { b.textContent = b === binding ? 'Press a key…' : keyName(AIR_CTRL.bind[b.dataset.air]); b.classList.toggle('wait', b === binding); }
-}
-function bindTo(k) { if (!binding) return; const n = binding.dataset.air; binding = null; setAirCtrl(null, { [n]: k }); ctrlSync(); }
-// while a bind waits: the next key or mouse button is it (Escape cancels, Backspace / Delete clears)
-addEventListener('keydown', e => {
-  if (!binding) return; e.preventDefault(); e.stopImmediatePropagation();
-  const k = e.key.toLowerCase();
-  if (k === 'escape') { binding = null; ctrlSync(); } else bindTo(k === 'backspace' || k === 'delete' ? '' : k);
-}, true);
-addEventListener('mousedown', e => {
-  if (!binding || e.target === binding) return; e.preventDefault(); e.stopImmediatePropagation(); bindTo('mouse' + e.button);
-}, true);
-addEventListener('contextmenu', e => { if (binding || e.target.closest && e.target.closest('.binds')) e.preventDefault(); }, true);
+// ...and Controls: the arena's key binds, master and per fighter (controls-menu.js)
 for (const box of document.querySelectorAll('[data-vol]')) {
-  const h = document.createElement('h3'); h.className = 'ctrl-h'; h.textContent = 'Controls'; box.append(h);
-  const row = document.createElement('label'), name = document.createElement('span'), inp = document.createElement('input'), val = document.createElement('b');
-  row.className = 'opt'; name.textContent = 'Aimed aerials'; inp.type = 'checkbox'; row.title = 'On: Q in the air does forward, up or down air by where you look. Off: Q is always forward air.';
-  inp.addEventListener('change', () => { setAirCtrl(inp.checked); ctrlSync(); });
-  inp.addEventListener('keydown', e => e.stopPropagation());
-  row.append(name, inp, val); box.append(row); ctrlEls.aim.push(inp);
-  for (const [n, label] of [['fair', 'Forward air'], ['uair', 'Up air'], ['dair', 'Down air']]) {
-    const r = document.createElement('div'), nm = document.createElement('span'), b = document.createElement('button');
-    r.className = 'binds'; nm.textContent = label; b.type = 'button'; b.dataset.air = n; b.title = 'Click, then press a key or mouse button (Backspace: none, Escape: cancel)';
-    b.addEventListener('click', e => { e.stopPropagation(); binding = binding === b ? null : b; ctrlSync(); });
-    r.append(nm, b); box.append(r); ctrlEls.bind.push(b);
-  }
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'ctrl-open'; b.textContent = 'Controls…';
+  b.addEventListener('click', () => openControls(true)); box.append(b);
 }
-ctrlSync();
 const optsEl = $('mmOpts'), optsBtn = $('optsBtn');
 function showOpts(on) { modesEl.hidden = on; optsEl.hidden = !on; tabEl.textContent = on ? 'Options' : 'Game mode'; if (!on) barEl.textContent = MODES[gameMode].text; else barEl.textContent = PAGE_TEXT.options; }
 optsBtn.addEventListener('click', () => showOpts(true));
