@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Platform Fighter</title>
+<title>Arena Smash</title>
 <link rel="stylesheet" href="css/game.css">
 </head>
 <body>
@@ -19,7 +19,7 @@
 
 <div class="keys" id="keysFighter"><kbd>WASD</kbd>move &nbsp; <kbd>X</kbd>walk &nbsp; <kbd>Space</kbd>jump &nbsp; <kbd>Left click</kbd>attack &nbsp; <kbd>Right click</kbd>special &nbsp; <kbd>Q</kbd>smash (hold to charge); in the air: forward air &nbsp; <kbd>E</kbd>hold: up version &nbsp; <kbd>C</kbd>crouch (on a platform: drop through) / fast fall / hold: down version &nbsp; <kbd>Shift</kbd>shield; + move: roll, + C: spot dodge; in the air: air dodge / L-cancel; jump then Shift + move: wavedash &nbsp; <kbd>F</kbd>grab, then click pummel / W, S up, down throw / Q forward throw; in the air: back air &nbsp; <kbd>R</kbd> or <kbd>Middle click</kbd>lock on / next target &nbsp; <kbd>T</kbd>lock-on off &nbsp; <kbd>Mouse</kbd>camera (Esc frees the mouse) &nbsp; <kbd>V</kbd>switch fighter &nbsp; <kbd>B</kbd>sparring partner &nbsp; <kbd>H</kbd>hitboxes and blastzone &nbsp; <kbd>Enter</kbd>reset</div>
 <div class="keys" id="keys2D" hidden><kbd>A</kbd><kbd>D</kbd>move &nbsp; <kbd>W</kbd><kbd>S</kbd>up / down (tilts, specials; S: crouch, fast fall, drop through) &nbsp; <kbd>X</kbd>walk &nbsp; <kbd>Space</kbd>jump &nbsp; <kbd>J</kbd> or <kbd>Left click</kbd>attack &nbsp; <kbd>K</kbd> or <kbd>Right click</kbd>special &nbsp; <kbd>Q</kbd>smash, aimed with WASD (hold to charge) &nbsp; <kbd>Shift</kbd> or <kbd>L</kbd>shield; + A / D: roll, + S: spot dodge; in the air: air dodge / L-cancel; in the jump squat: wavedash &nbsp; <kbd>F</kbd>grab, then attack: pummel, WASD: throw &nbsp; <kbd>V</kbd>switch fighter &nbsp; <kbd>B</kbd>sparring partner &nbsp; <kbd>H</kbd>hitboxes and blastzone &nbsp; <kbd>Enter</kbd>reset &nbsp; Pad: Smash layout (A, B, X / Y jump or flick up, L / R shield, Z grab, C-stick smashes and aerials)</div>
-<div class="keys" id="keysArena" hidden><kbd>WASD</kbd>move &nbsp; <kbd>Mouse</kbd>aim &nbsp; <kbd>Space</kbd>jump (tap: short hop; hold: bunny-hop, <kbd>Z</kbd> in the air switches its hops between short and full; at a wall: wall jump; Shift in the jump squat: wavedash) &nbsp; <kbd>Left click</kbd>attack / fire &nbsp; <kbd>Right click</kbd>block &nbsp; <kbd>Shift</kbd>dodge (into a wall while launched: tech) &nbsp; <kbd>C</kbd>fast fall / hitfall &nbsp; <kbd>Q</kbd>smash (look up / down to aim) &nbsp; <kbd>F</kbd>grab, then <kbd>Q</kbd> throw &nbsp; <kbd>E</kbd><kbd>R</kbd><kbd>X</kbd><kbd>V</kbd>abilities &nbsp; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>melee / weapon / pickup &nbsp; <kbd>G</kbd>vehicle in / out (Red Mesa; drive toward where you look, <kbd>Space</kbd> brakes) &nbsp; <kbd>Space</kbd> at a wall in the air: wall-run along it / climb into it, again to kick off &nbsp; <kbd>T</kbd>reload &nbsp; <kbd>Tab</kbd>fighter &nbsp; <kbd>B</kbd>bots &nbsp; <kbd>Enter</kbd>respawn</div>
+<div class="keys" id="keysArena" hidden><kbd>WASD</kbd>move &nbsp; <kbd>Mouse</kbd>aim &nbsp; <kbd>Space</kbd>jump (tap: short hop; hold: bunny-hop, <kbd>Z</kbd> in the air switches its hops between short and full; at a wall: wall jump; Shift in the jump squat: wavedash) &nbsp; <kbd>Left click</kbd>attack / fire &nbsp; <kbd>Right click</kbd>block &nbsp; <kbd>Shift</kbd>dodge (into a wall while launched: tech) &nbsp; <kbd>C</kbd>fast fall / hitfall &nbsp; <kbd>Q</kbd>smash (look up / down to aim) &nbsp; <kbd>F</kbd>grab, then <kbd>Q</kbd> throw &nbsp; <kbd>E</kbd><kbd>R</kbd><kbd>X</kbd><kbd>V</kbd>abilities &nbsp; <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd>melee / weapon / pickup &nbsp; <kbd>G</kbd>vehicle in / out (Red Mesa; drive toward where you look, <kbd>Space</kbd> brakes) &nbsp; <kbd>Space</kbd> at a wall in the air: wall-run along it / climb into it, again to kick off &nbsp; <kbd>T</kbd>reload &nbsp; <kbd>Tab</kbd>(hold) scoreboard &nbsp; <kbd>K</kbd>switch fighter &nbsp; <kbd>B</kbd>bots &nbsp; <kbd>Enter</kbd>respawn</div>
 <div id="arenaHud" class="ahud" hidden>
   <div id="hurtFx" class="hurtfx" aria-hidden="true"></div>
   <div id="hurtDir" class="hurtdir" aria-hidden="true"></div>
@@ -30,6 +30,7 @@
   <div id="runeTag" class="runetag" hidden></div>
   <div id="usePrompt" class="useprompt" hidden></div>
   <div class="ascore" id="ascore"></div>
+  <div class="aboard" id="aboard" hidden><table><thead><tr><th></th><th></th><th class="ab-n">Player</th><th>K.O.s</th><th>Falls</th></tr></thead><tbody id="aboardRows"></tbody></table></div>
   <ol class="feed" id="feed" aria-live="polite"></ol>
   <div id="dodgeTxt" class="dodgex" aria-label="Dodges"><i></i><i></i><i></i></div>
   <div class="aplate">
@@ -52,7 +53,7 @@
     <li data-w="1"><kbd>2</kbd><b id="wpnName">Secondary</b><small></small></li>
     <li data-w="2"><kbd>3</kbd><b>Pickup</b><small></small></li>
   </ol>
-  <p class="khint">K controls &middot; Esc menu</p>
+  <p class="khint">O controls &middot; K switch fighter &middot; Esc menu</p>
 </div>
 <div id="gameMenu" class="gmenu" hidden>
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="gmTitle">
@@ -74,6 +75,18 @@
 
 <div class="touch"><button id="jumpBtn" type="button">Jump</button><button id="atkBtn" type="button">Hit</button><div id="stick" hidden><i></i></div></div>
 
+<!-- the main menu's fighter display box, round the 3D preview (menu.js): its health, speed, and its weapons to look at -->
+<aside id="fbox" class="fbox" aria-labelledby="fboxT">
+  <h2 class="mm-tab" id="fboxT">Fighter display</h2>
+  <dl class="fb-stats">
+    <div><dt>HP</dt><dd id="fbHp"></dd></div>
+    <div><dt>Speed</dt><dd><b id="fbSpd"></b> m/s</dd></div>
+  </dl>
+  <div class="fb-wpn" role="group" aria-label="Weapon to show">
+    <button type="button" data-w="0" aria-pressed="true"><small>Melee</small><b>Victory pose</b></button>
+    <button type="button" data-w="1" aria-pressed="false" id="fbGunBtn"><small>Secondary</small><b id="fbGun"></b></button>
+  </div>
+</aside>
 <div id="overlay" class="mm">
   <header class="mm-head"><h1>Arena <em>Smash</em></h1><p class="ver" id="ver">Alpha v0.0.0</p></header>
   <section class="mm-panel" aria-labelledby="mmModeT">
@@ -94,9 +107,10 @@
       </div>
       <div class="mm-maps" id="mmMaps" hidden>
         <div class="mm-stages" id="mapList" role="group" aria-label="Map"></div>
-        <div class="mm-go"><button id="startF" type="button">Training</button><button id="createBtn" type="button">Create room</button></div>
+        <div class="mm-go"><button id="startF" type="button">Training</button><button id="createBtn" type="button">Create room</button><button id="findBtn" type="button">Find match</button></div>
         <button type="button" class="mm-back" id="mapBack">Back</button>
       </div>
+      <div class="join uname"><input id="userName" type="text" placeholder="Username" maxlength="16" autocomplete="nickname" spellcheck="false" aria-label="Username"></div>
       <div class="join"><input id="joinCode" type="text" placeholder="Room code" maxlength="5" autocomplete="off" spellcheck="false" aria-label="Room code"><button id="joinBtn" type="button">Join</button></div>
       <p id="netMsg" class="netmsg" role="status"></p>
     </div>
@@ -104,8 +118,10 @@
       <p>Room code <b id="roomCode" class="code"></b>. Share it with up to <span id="roomFriends">3</span> friends.</p>
       <ol id="slots" class="slots"></ol>
       <div class="pick modes" id="modePick" role="group" aria-label="Mode (the host picks)" hidden><button type="button" data-mode="arena" aria-pressed="true">Arena: first to 10</button></div>
-      <div class="pick modes" id="mapPick" role="group" aria-label="Arena map (the host picks)" hidden><button type="button" data-map="foundry" aria-pressed="true">Foundry</button><button type="button" data-map="mesa" aria-pressed="false">Red Mesa</button><button type="button" data-map="battlefield" aria-pressed="false">Battlefield</button><button type="button" data-map="fd" aria-pressed="false">Final Destination</button><button type="button" data-map="yoshi" aria-pressed="false">Yoshi's Story</button><button type="button" data-map="dreamland" aria-pressed="false">Dreamland 64</button><button type="button" data-map="stadium" aria-pressed="false">Pokémon Stadium</button></div>
-      <div class="mm-go"><button id="readyBtn" type="button">Ready</button><button id="leaveBtn" type="button">Leave</button></div>
+      <div class="pick modes" id="mapPick" role="group" aria-label="Arena map (the host picks)" hidden><button type="button" data-map="foundry" aria-pressed="true">Foundry</button><button type="button" data-map="mesa" aria-pressed="false">Red Mesa</button><button type="button" data-map="battlefield" aria-pressed="false">Battlefield</button><button type="button" data-map="fd" aria-pressed="false">Final Destination</button><button type="button" data-map="yoshi" aria-pressed="false">Yoshi's Story</button><button type="button" data-map="dreamland" aria-pressed="false">Dreamland 64</button><button type="button" data-map="stadium" aria-pressed="false">PokÃ©mon Stadium</button></div>
+      <div id="votePanel" class="vote" hidden><p id="voteTitle"></p><div id="voteOpts" class="vote-opts" role="group" aria-label="Vote"></div></div>
+      <div class="chat-lobby"><div id="lobbyChatLog" class="chat-log" role="log" aria-label="Chat"></div><input id="lobbyChatIn" type="text" maxlength="120" placeholder="Chat (Enter to send)" autocomplete="off" aria-label="Chat message"></div>
+      <div class="mm-go"><button id="readyBtn" type="button">Ready</button><button id="botAddBtn" type="button" hidden>Add bot</button><button id="botClearBtn" type="button" hidden>Remove bots</button><button id="leaveBtn" type="button">Leave</button></div>
       <p id="lobbyMsg" class="netmsg" role="status"></p>
     </div>
   </section>
@@ -113,7 +129,7 @@
   <section class="mm-fighter" aria-labelledby="mmFighterT">
     <h2 class="mm-tab" id="mmFighterT">Fighter</h2>
     <p class="mm-name" id="mmName" aria-live="polite"></p>
-    <div class="pick mm-chars" role="group" aria-label="Fighter"><button type="button" data-char="luigi" aria-pressed="false" aria-label="Luigi" title="Luigi"><img src="textures/css-luigi.png" alt="" width="64" height="56"></button><button type="button" data-char="dk" aria-pressed="false" aria-label="Donkey Kong" title="Donkey Kong"><img src="textures/css-dk.png" alt="" width="64" height="56"></button><button type="button" data-char="falcon" aria-pressed="true" aria-label="Captain Falcon" title="Captain Falcon"><img src="textures/css-falcon.png" alt="" width="64" height="56"></button><button type="button" data-char="falco" aria-pressed="false" aria-label="Falco" title="Falco"><img src="textures/css-falco.png" alt="" width="64" height="56"></button><button type="button" data-char="fox" aria-pressed="false" aria-label="Fox" title="Fox"><img src="textures/css-fox.png" alt="" width="64" height="56"></button><button type="button" data-char="samus" aria-pressed="false" aria-label="Samus" title="Samus"><img src="textures/css-samus.png" alt="" width="64" height="56"></button><button type="button" data-char="sheik" aria-pressed="false" aria-label="Sheik" title="Sheik"><img src="textures/css-sheik.png" alt="" width="64" height="56"></button><button type="button" data-char="pluto" aria-pressed="false" aria-label="Link" title="Link"><img src="textures/css-pluto.png" alt="" width="64" height="56"></button><button type="button" data-char="pikachu" aria-pressed="false" aria-label="Pikachu" title="Pikachu"><img src="textures/css-pikachu.png" alt="" width="64" height="56"></button><button type="button" data-char="jigglypuff" aria-pressed="false" aria-label="Jigglypuff" title="Jigglypuff"><img src="textures/css-jigglypuff.png" alt="" width="64" height="56"></button><button type="button" data-char="marth" aria-pressed="false" aria-label="Marth" title="Marth"><img src="textures/css-marth.png" alt="" width="64" height="56"></button></div>
+    <div class="pick mm-chars" role="group" aria-label="Fighter"><button type="button" data-char="mario" aria-pressed="false" aria-label="Mario" title="Mario"><img src="textures/css-mario.png" alt="" width="64" height="56"></button><button type="button" data-char="luigi" aria-pressed="false" aria-label="Luigi" title="Luigi"><img src="textures/css-luigi.png" alt="" width="64" height="56"></button><button type="button" data-char="peach" hidden aria-pressed="false" aria-label="Peach" title="Peach"><img src="textures/css-peach.png" alt="" width="64" height="56"></button><button type="button" data-char="dk" aria-pressed="false" aria-label="Donkey Kong" title="Donkey Kong"><img src="textures/css-dk.png" alt="" width="64" height="56"></button><button type="button" data-char="falcon" aria-pressed="true" aria-label="Captain Falcon" title="Captain Falcon"><img src="textures/css-falcon.png" alt="" width="64" height="56"></button><button type="button" data-char="falco" aria-pressed="false" aria-label="Falco" title="Falco"><img src="textures/css-falco.png" alt="" width="64" height="56"></button><button type="button" data-char="fox" aria-pressed="false" aria-label="Fox" title="Fox"><img src="textures/css-fox.png" alt="" width="64" height="56"></button><button type="button" data-char="samus" aria-pressed="false" aria-label="Samus" title="Samus"><img src="textures/css-samus.png" alt="" width="64" height="56"></button><button type="button" data-char="sheik" aria-pressed="false" aria-label="Sheik" title="Sheik"><img src="textures/css-sheik.png" alt="" width="64" height="56"></button><button type="button" data-char="pluto" aria-pressed="false" aria-label="Link" title="Link"><img src="textures/css-pluto.png" alt="" width="64" height="56"></button><button type="button" data-char="pikachu" aria-pressed="false" aria-label="Pikachu" title="Pikachu"><img src="textures/css-pikachu.png" alt="" width="64" height="56"></button><button type="button" data-char="ness" hidden aria-pressed="false" aria-label="Ness" title="Ness"><img src="textures/css-ness.png" alt="" width="64" height="56"></button><button type="button" data-char="jigglypuff" aria-pressed="false" aria-label="Jigglypuff" title="Jigglypuff"><img src="textures/css-jigglypuff.png" alt="" width="64" height="56"></button><button type="button" data-char="marth" aria-pressed="false" aria-label="Marth" title="Marth"><img src="textures/css-marth.png" alt="" width="64" height="56"></button><button type="button" data-char="ganondorf" hidden aria-pressed="false" aria-label="Ganondorf" title="Ganondorf"><img src="textures/css-ganondorf.png" alt="" width="64" height="56"></button></div>
     <div class="pick skins" id="skinPick" role="group" aria-label="Skin" hidden></div>
   </section>
   <footer class="mm-foot"><p id="padInfo" class="mm-pad">No controller detected.</p></footer>
@@ -128,5 +144,6 @@
 } }
 </script>
 <script type="module" src="src/main.js"></script>
+<div id="chat" class="chat" hidden><div id="chatLog" class="chat-log" role="log" aria-label="Chat"></div><input id="chatIn" type="text" maxlength="120" placeholder="Say something (Enter to send, Esc to cancel)" autocomplete="off" aria-label="Chat message" hidden></div>
 </body>
 </html>

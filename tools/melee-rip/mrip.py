@@ -5,7 +5,7 @@ import sys, struct, json, io, os
 import numpy as np
 from PIL import Image
 from mlib import *
-from vis import vis
+from vis import vis, lo_all
 
 OUT = sys.argv[1]; ID = sys.argv[2]; MODE = sys.argv[3] if len(sys.argv) > 3 else 'all'   # all | model | anims
 _mn, _vr = vis()
@@ -27,12 +27,18 @@ if COST != 'Nr':
     _map = lambda i: _at.get(_nr[i], -1) if i < len(_nr) else i
 else: _map = lambda i: i
 HIDE = set(_map(i) for g in _vr[0][1] for i in g)            # the low-poly DObjs (ftData model lookup, 'lo')
+HIDE |= set(_map(i) for i in lo_all())                        # (and every other model set's: Peach's fsmash props, Ganondorf's sword)
 SWAP = [[_map(i) for i in g] for g in _vr[0][0][1:]]          # switchable part groups (hidden by default)
 for g in SWAP: HIDE |= set(g)
 import json as _jh   # per-fighter DObjs Melee keeps hidden in battle (sheathed sword / back shield copies): mspec.json 'hide'
 HIDE |= set(_jh.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mspec.json'))).get(ID, {}).get('hide', []))
 # mspec 'show': switchable-part DObjs to export anyway (the game toggles them by Melee's Change Model State: Samus's morph ball)
 HIDE -= set(_jh.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mspec.json'))).get(ID, {}).get('show', []))
+# MLOD=1: Melee's low-poly model (the game draws it for distant fighters): the main set's lo DObjs instead of its hi ones
+# (the arena uses it for far fighters and for every fighter's shadow; rig.js loads <model>-lo.glb). Same skeleton.
+if os.environ.get('MLOD') == '1':
+    HIDE |= set(_map(i) for g in _vr[0][0][:1] for i in g)
+    HIDE -= set(_map(i) for g in _vr[0][1][:1] for i in g)
 
 def eul2q(r):
     # Melee: R = Rz @ Ry @ Rx -> quaternion (x, y, z, w)

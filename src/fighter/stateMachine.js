@@ -18,7 +18,6 @@ import { clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
 import { arenaStunDrift, arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
-const SH_WINDOW = 4;   // frames to let go of jump for a short hop on every fighter: Captain Falcon's (his 4-frame jump squat)
 
 function pummel() {
   pummelHit(S.MOVES.pummel.dmg); S.hitstop = 4; sfxHit(0.25);
@@ -106,7 +105,6 @@ export function stateLogic() {
       if (S.d2 && (BUF.usmash > 0 || BUF.spec > 0 && held('upMod')) && tryGroundAttack('idle')) break;   // 2D: up smash / up special out of a tap jump
       if (f >= S.FA.jumpSquat) {
         FT.vel.y = held('jump') ? S.FA.fullHop : S.FA.shortHop;
-        FT.shWin = held('jump') ? Math.max(0, SH_WINDOW - S.FA.jumpSquat) : 0;   // a jump squat shorter than Falcon's: the rest of his window carries into the air
         FT.vel.x = FT.vel.x * 0.85 + IN.x * S.FA.jumpH; FT.vel.z = FT.vel.z * 0.85 + IN.z * S.FA.jumpH;
         const s = hsp(); if (s > S.FA.jumpHMax) { FT.vel.x *= S.FA.jumpHMax / s; FT.vel.z *= S.FA.jumpHMax / s; }
         FT.grounded = false; FT.jumps = S.FA.maxJumps - 1; FT.ff = false;
@@ -116,10 +114,6 @@ export function stateLogic() {
       break;
     }
     case 'air': {
-      if (FT.shWin > 0) {   // Space let go inside the window: cut to the short hop's speed at this frame (as if it had been one from the start)
-        FT.shWin--;
-        if (!held('jump') && FT.airAnim === 'jump' && FT.vel.y > 0) { FT.vel.y = Math.min(FT.vel.y, Math.max(0, S.FA.shortHop - S.FA.gravity * (FT.airF - 1))); FT.shWin = 0; }
-      }
       if (tryLedge()) break;
       if (FT.airAnim === 'tumble' && took('shield')) { FT.techAt = FT.t; airDrift(1); gravity(); break; }   // tumbling: shield is a tech
       if (airActions()) break;
@@ -283,7 +277,7 @@ export function stateLogic() {
       if (S.arena && f >= (m.arenaIasa || m.iasa)) { if (arenaCancel(m)) break; }
       else if (f >= m.iasa) {
         if (tryJump() || tryShield() || tryGroundAttack('idle')) break;
-        if (IN.mag > 0.25 || held('crouch')) { setState('idle'); break; }
+        if (!m.keepStick && (IN.mag > 0.25 || held('crouch'))) { setState('idle'); break; }
       }
       if (f >= m.total) { setState(m.helpless ? 'fallspecial' : held('crouch') ? 'crouch' : 'idle'); FT.helpClip = m.helpClip || null; FT.helpLag = m.helpLag || 0; }
       break;

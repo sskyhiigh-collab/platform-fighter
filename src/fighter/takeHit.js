@@ -94,6 +94,7 @@ export function applyHit(m) {
   if (S.arena) FT.pct = arenaPct();   // arena: knockback and hitstun grow as health drops
   FT.pct += m.dmg;
   FT.sleep = false;
+  if (mel && mel.el === 'cape') FT.yaw = Math.atan2(-Math.sin(FT.yaw), -Math.cos(FT.yaw));   // the cape element (Mario's Cape): turns the victim round
   // The sleep element (Jigglypuff's Sing): a grounded fighter falls asleep where they stand for Melee's 95 + 2 x percent
   // frames (mashing cuts it, stateMachine.js); no knockback. In the air it does nothing.
   if (mel && /^sleep/.test(mel.el || '')) {

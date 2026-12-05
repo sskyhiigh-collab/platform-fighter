@@ -12,7 +12,7 @@ SSM_FILES = ["main", "pokemon", "nr_title", "nr_select", "nr_1p", "nr_vs", "capt
   "samus", "zs", "yoshi", "gw", "ganon", "emblem", "mhands", "kirbytm", "castle", "corneria", "greatbay", "kongo", "mutecity",
   "onett", "zebes", "garden", "klaid", "greens", "venom", "bigblue", "fourside", "pupupu", "pstadium", "1padv", "ending",
   "nr_name", "1pend", "last", "end"]   # lbaudio_ax.c ssm_files
-BANK = {'Fx': 'fox', 'Ca': 'captain', 'Dk': 'dk', 'Lk': 'link', 'Ss': 'samus', 'Pr': 'purin', 'Lg': 'luigi', 'Ms': 'mars', 'Fc': 'falco', 'Sk': 'zs', 'Pk': 'pikachu'}[CODE]
+BANK = {'Fx': 'fox', 'Ca': 'captain', 'Dk': 'dk', 'Lk': 'link', 'Ss': 'samus', 'Pr': 'purin', 'Lg': 'luigi', 'Ms': 'mars', 'Fc': 'falco', 'Sk': 'zs', 'Pk': 'pikachu', 'Mr': 'mario', 'Gn': 'ganon', 'Ns': 'ness', 'Pe': 'peach'}[CODE]
 
 # The US disc's own sound set (audio/us/: its smash2.sem and the banks that differ by region) for fighters whose voice
 # differs: Jigglypuff says "Jigglypuff" there, "Purin" in the root set. The US command table numbers the samples to match

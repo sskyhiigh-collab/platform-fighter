@@ -4,6 +4,7 @@
 // pad on top; four corner towers reached by jump pads; catwalks along the east and west walls (launch pads beside the
 // plateau throw you up onto them); two floating mid platforms; cover pillars; health packs on the high ground.
 import { whispyReset } from './whispy.js';
+import { randallReset } from './randall.js';
 import * as THREE from 'three';
 import { scene } from '../core/renderer.js';
 import { addMeshCollider, buildCollision } from '../world/collision.js';
@@ -103,6 +104,7 @@ function foundryFrame(t) {
 
 // ---------- Maps ----------
 const FOUNDRY = { ...ARENA, frame: foundryFrame };
+export const TEST_MAPS = new Set(['foundry', 'mesa']);   // test maps: the stage select's lower row; never in lobby votes
 export const MAPS = { foundry: FOUNDRY, mesa: MESA, ...MELEE_MAPS };   // the Melee-themed maps: melee-maps.js
 export function useMap(id) {
   const M = id === 'mesa' ? buildMesa() : MELEE_MAPS[id] ? MELEE_MAPS[id].build() : FOUNDRY;
@@ -110,6 +112,7 @@ export function useMap(id) {
   for (const k of Object.keys(ARENA)) delete ARENA[k];
   Object.assign(ARENA, M);
   if (ARENA.whispy) whispyReset(ARENA.whispy);   // (each match starts him over)
+  if (ARENA.randall) randallReset(ARENA.randall);
   return ARENA;
 }
 // The stage's song for a match, from r (0-1; online the host's, so every machine plays the same one): Melee's rule

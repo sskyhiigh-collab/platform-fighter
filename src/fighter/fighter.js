@@ -10,7 +10,7 @@ import { BUF, IN, NO_AIM, applyInput, captureInput } from '../core/input.js';
 import { CUR, FT, fwdX, fwdZ, lockEl, say, setState } from './state.js';
 import { M_SKIN, fEyes, fRoot, fieldMesh, shieldMesh } from './body.js';
 import { STAND, applyPose, computePose } from './poses.js';
-import { applyFace, plantFeet, plantHands, setPartState } from './rig.js';
+import { applyFace, lodFrame, plantFeet, plantHands, poseArticle, setPartState, setPartGroups } from './rig.js';
 import { boltsTick, orbsTick, gearTick, renderBolts, renderOrbs, renderGear } from './projectiles.js';
 import { grabTick } from './grabs.js';
 import { fighterSounds, voice } from './sounds.js';
@@ -101,12 +101,13 @@ export function fighterTick(F) {
   simMatrices(fRoot);
   plantFeet();
   plantHands();
-  if (S.arena) arenaHoldGun();
+  if (S.arena || S.wpnPreview) arenaHoldGun();   // (wpnPreview: the menu's look at the secondary)
   grabTick();
   applyFace();
   if (!NET.on && main && !S.arena) dummyTick();
   boltsTick(); orbsTick(); gearTick();
   const C = CHARS[S.charId]; if (C.partStates) setPartState(S.GLB, FT.evMs || 0, C.partStates);   // model part states from the scripts (Samus's morph ball)
+  if (C.partGroups) setPartGroups(S.GLB, C.partGroups, ((C.skins || [])[S.skin] || {}).code, g => FT['evM' + g] ? FT['evM' + g] - 2 : undefined);   // Melee's other model sets (Peach's fsmash props)
   if (fRoot.userData.ssBall && (FT.moveName !== 'nspecialCharge' || !FT.move)) fRoot.userData.ssBall.visible = false;   // Samus's held Charge Shot: only while charging
   processHitboxes();
   if (S.arena) { if (FT.pos.y < ARENA.killY && !FT.dying) arenaFall(); }
@@ -157,12 +158,13 @@ function renderOne(alpha, dt) {
   const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
-  if (S.GLB.outline) S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff');   // the see-through outline in the player's colour
-  if (S.GLB.props) for (const p of S.GLB.props) p.o.visible = p.show(FT);   // held props (sword, shield, bow...)
+  lodFrame(S.GLB);   // near: the hi model; far: Melee's low-poly one
+  if (S.GLB.outline) { S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff'); S.GLB.outline.visible = !document.body.classList.contains('menu'); }   // the see-through outline in the player's colour (none on the main menu)
+  if (S.GLB.props) for (const p of S.GLB.props) { p.o.visible = p.show(FT); if (p.anim && p.o.visible) poseArticle(p, p.anim.at(FT)); }   // held props (sword, shield, bow...)
   shieldMesh.visible = FT.state === 'shield' || !!FT.blocking;
   reflectorRender(dt);   // Fox's / Falco's Reflector: Melee's model effects (reflector.js)
   renderBolts(alpha); renderOrbs(alpha); renderGear(alpha); renderHook();
-  if (S.arena) arenaRenderWeapon();
+  if (S.arena || S.wpnPreview) arenaRenderWeapon();
   if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / 60);
   FT.blinkT -= dt;
   const blink = FT.blinkT < 0.12 && FT.blinkT > 0 ? 0.15 : 1;

@@ -15,6 +15,7 @@ export const keys = new Set();
 const clampPitch = p => Math.max(0.05, Math.min(1.3, p));
 addEventListener('keydown', e => {
   if (!S.playing) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;   // typing (the chat)
   const k = e.key.toLowerCase();
   keys.add(k);
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
@@ -24,8 +25,9 @@ addEventListener('keydown', e => {
     if (k === 'enter' && !e.repeat && arenaHooks.reset) arenaHooks.reset();
     if (k === 'h' && !e.repeat) S.showHB = !S.showHB;
     if (k === 'b' && !e.repeat && arenaHooks.bot) arenaHooks.bot();
-    if (k === 'tab' && !e.repeat && arenaHooks.swap) arenaHooks.swap();
-    if (k === 'k' && !e.repeat && arenaHooks.keys) arenaHooks.keys();   // show / hide the controls
+    if (k === 'tab') S.board = true;   // hold Tab: the full scoreboard (arena.js drawScores)
+    if (k === 'o' && !e.repeat && arenaHooks.keys) arenaHooks.keys();   // show / hide the controls
+    if (k === 'k' && !e.repeat && arenaHooks.swap) arenaHooks.swap();   // the next fighter (Training and online)
     const a = ARENA_KEYMAP[k];
     if (a && !e.repeat) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
     return;
@@ -51,7 +53,8 @@ addEventListener('keydown', e => {
   const a = KEYMAP[k];
   if (a && !e.repeat) fPress(a);
 });
-addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); if (k === 'tab') S.board = false; });
+addEventListener('blur', () => { S.board = false; });
 // Mouse: left click attacks, right click specials, middle click toggles lock-on; the camera follows the mouse once it is captured
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
@@ -64,11 +67,16 @@ canvas.addEventListener('mousedown', e => {
   else if (e.button === 1 && !S.d2) { e.preventDefault(); lockCycle(1); }
 });
 addEventListener('mouseup', e => keys.delete('mouse' + e.button));
+// Mouse sensitivity (Options slider): a multiplier on the camera turn rates below, 0.25x to 2.5x, 1 = the old fixed rate
+const sens0 = parseFloat(localStorage.getItem('mouseSens'));
+export const MOUSE = { sens: sens0 >= 0.25 && sens0 <= 2.5 ? sens0 : 1 };
+export function setMouseSens(v) { MOUSE.sens = Math.max(0.25, Math.min(2.5, v)); localStorage.setItem('mouseSens', String(MOUSE.sens)); }
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas || S.d2) return;
-  if (S.arena) { S.camYaw -= e.movementX * 0.0022; S.camPitch = Math.max(-1.25, Math.min(1.3, S.camPitch + e.movementY * 0.0022)); return; }
-  if (!S.lockOn) S.camYaw -= e.movementX * 0.0025;
-  S.camPitch = clampPitch(S.camPitch + e.movementY * 0.002);
+  const k = MOUSE.sens;
+  if (S.arena) { S.camYaw -= e.movementX * 0.0022 * k; S.camPitch = Math.max(-1.25, Math.min(1.3, S.camPitch + e.movementY * 0.0022 * k)); return; }
+  if (!S.lockOn) S.camYaw -= e.movementX * 0.0025 * k;
+  S.camPitch = clampPitch(S.camPitch + e.movementY * 0.002 * k);
 });
 addEventListener('blur', () => keys.clear());
 
@@ -163,7 +171,7 @@ function liveHeld(a, mag) {
   }
   if (PAD.held[a]) return true;
   if (S.d2) switch (a) {
-    case 'jump': return keys.has(' ') && !keys.has('z') || S.touchJump;   // Z + Space: a short-hop macro (the press jumps, Z keeps it from counting as held)
+    case 'jump': return keys.has(' ') || S.touchJump;
     case 'shield': return keys.has('shift') || keys.has('l');
     case 'atk': return keys.has('j') || keys.has('mouse0');
     case 'spec': return keys.has('k') || keys.has('mouse2');
@@ -172,7 +180,7 @@ function liveHeld(a, mag) {
     default: return false;   // up / down / crouch come from the stick (captureInput)
   }
   switch (a) {
-    case 'jump': return keys.has(' ') && !keys.has('z') || S.touchJump;   // Z + Space: short-hop macro
+    case 'jump': return keys.has(' ') || S.touchJump;
     case 'shield': return keys.has('shift');
     case 'crouch': return keys.has('c');
     case 'upMod': return keys.has('e');

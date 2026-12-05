@@ -19,6 +19,7 @@ import './arena/cpupick.js';
 import { viewerFrame, viewerInit } from './viewer.js';
 import { ARENA } from './arena/map.js';
 import { renderBloom } from './core/bloom.js';
+import { renderOutlines } from './core/outline.js';
 import './core/util.js';
 import './world/collision.js';
 import './world/stage.js';
@@ -51,6 +52,11 @@ const promptEl = document.getElementById('prompt'), ZERO = { x: 0, y: 0, z: 0 };
 const fpsEl = document.getElementById('fps'); let fpsN = 0, fpsT = performance.now();
 let last = performance.now(), hudT = 0;
 let frameErr = 0;
+// ?prof: the readout adds each part of the frame's average milliseconds (sim: the game ticks; anim: posing the fighters;
+// misc: particles, cameras, HUD; draw: the scene, waited for on the GPU; out: the outlines, likewise). Waiting on the
+// GPU costs a little itself, so the FPS reads a bit low with it on.
+export const PROF = /[?&]prof/.test(location.search) ? { sim: 0, anim: 0, misc: 0, draw: 0, out: 0, n: 0 } : null;
+const pnow = () => performance.now(), gpuWait = () => renderer.getContext().finish();
 function frame(now) {
   try { frameBody(now); }
   catch (e) { if (frameErr++ < 5) console.error('[frame]', e); }   // one bad frame (something half-loaded) must not stop the game
@@ -58,12 +64,15 @@ function frame(now) {
 }
 function frameBody(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  let t0 = PROF && pnow(), t1;
   if (tickOK()) {
     S.facc += dt;
     while (S.facc >= SIM) { if (NET.on) onlineTick(); else simTick(); S.facc -= SIM; }
   } else if (!NET.on) S.camYaw += dt * 0.15;
+  if (PROF) { t1 = pnow(); PROF.sim += t1 - t0; t0 = t1; }
   updateParticles(dt); updateFx(dt);
   fighterRender(S.facc / SIM, dt);
+  if (PROF) { t1 = pnow(); PROF.anim += t1 - t0; t0 = t1; }
   onlineFrame();
   const cf = camFocus();
   if (S.arena) arenaFrame(now);
@@ -72,11 +81,19 @@ function frameBody(now) {
   menuFrame(dt);   // the main menu: the fighter's win on the right, the music
   promptEl.hidden = !(FT.msgT > 0);
   if (FT.msgT > 0) promptEl.textContent = FT.msg;
-  fpsN++; if (now - fpsT >= 500) { fpsEl.textContent = Math.round(fpsN * 1000 / (now - fpsT)) + ' FPS'; fpsN = 0; fpsT = now; }   // the readout, top right
+  fpsN++; if (now - fpsT >= 500) {
+    let t = Math.round(fpsN * 1000 / (now - fpsT)) + ' FPS';
+    if (PROF && PROF.n) { const k = PROF.n, f = x => (x / k).toFixed(1); t += ' | sim ' + f(PROF.sim) + ' anim ' + f(PROF.anim) + ' misc ' + f(PROF.misc) + ' draw ' + f(PROF.draw) + ' out ' + f(PROF.out) + ' ms'; for (const x in PROF) PROF[x] = 0; }
+    fpsEl.textContent = t; fpsN = 0; fpsT = now;
+  }   // the readout, top right
   hudT -= dt;
   if (hudT <= 0) { hudT = 0.1; if (S.arena) updateArenaHud(); else updateFighterHud(); }
+  if (PROF) { t1 = pnow(); PROF.misc += t1 - t0; t0 = t1; }
   if (S.arena && ARENA.look && ARENA.look.bloom) renderBloom(renderer, scene, camera, ARENA.look.bloom);   // (Pokémon Stadium's lights)
   else renderer.render(scene, camera);
+  if (PROF) { gpuWait(); t1 = pnow(); PROF.draw += t1 - t0; t0 = t1; }
+  renderOutlines(renderer, camera);   // the players' outlines, over everything
+  if (PROF) { gpuWait(); PROF.out += pnow() - t0; PROF.n++; }
 }
 
 // ---------- Start / hot reload ----------

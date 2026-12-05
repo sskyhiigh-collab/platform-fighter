@@ -143,6 +143,7 @@ export const SOUNDS_COMMON = {
   mClick: ['menu click'], mBack: ['menu back'], mPause: ['pause'], mMusicA: ['music/menu music (beginning)'], mMusicB: ['music/menu music (loop)'],
   // arena mode (sounds/arena)
   aShotgun: ['arena/shotgun_shoot'], aPumpBack: ['arena/shotgun_cock_back'], aPumpFwd: ['arena/shotgun_cock_forward'], aShotgunReload: ['arena/shotgun_reload'],
+  aJigglyShot: ['arena/jigglypuff_gun_shoot'], aCoconut: ['arena/coconut_gun_fire'],
   aRevolver: ['arena/revolver_shoot'], aRevolverReload: ['arena/revolver_worldreload'], aRifle: ['arena/sniper_railgun_charged_shot_01'], aReload: ['arena/default_reload'],
   aLaserGun: ['arena/fox_laser_gun_shoot'], aLaserReload: ['arena/fox_reload'], aLaser: ['arena/fox_laser_shoot', 'arena/fox_laser_shoot2'], aReflector: ['arena/fox_reflector'],
   aFlame: ['arena/fireball_shoot'], aBowPull: ['arena/bow_shoot_pull'], aBowShoot: ['arena/bow_shoot'],

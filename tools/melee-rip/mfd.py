@@ -6,7 +6,7 @@ from mlib import *
 import ftcmd
 from parts import parts
 ID = sys.argv[1]; GAME = r'C:/Users/shaya/Documents/apollo/feebling game'
-KIND = {'Fx': 1, 'Ca': 2, 'Dk': 3, 'Lk': 6, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18}[CODE]
+KIND = {'Fx': 1, 'Ca': 2, 'Dk': 3, 'Lk': 6, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18, 'Mr': 0, 'Ns': 8, 'Pe': 9, 'Gn': 25}[CODE]
 P2J = parts(KIND); P2J_L = list(P2J.values())
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mrip.py'), encoding='utf-8').read()
 tab = src[src.index('ACT = {'):src.index('def src_of')]

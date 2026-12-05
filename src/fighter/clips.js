@@ -12,6 +12,7 @@ import { S } from '../state.js';
 import { CUR, FT, fwdX, fwdZ, hsp } from './state.js';
 import { wrap } from '../core/util.js';
 import { IN } from '../core/input.js';
+import { CHARS } from './registry.js';
 
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _h = [0, 0, 0], _h2 = [0, 0, 0];
 
@@ -113,8 +114,18 @@ export function animPose() {
     if (w < 1) { a.b.quaternion.copy(a.q[1]).slerp(a.q[0], w); a.b.position.copy(a.p[1]).lerp(a.p[0], w); a.b.scale.copy(a.s[1]).lerp(a.s[0], w); }
     else { a.b.quaternion.copy(a.q[0]); a.b.position.copy(a.p[0]); a.b.scale.copy(a.s[0]); }
   }
-  if (S.arena && FT.legW > 0.01 && FT.legC && G.clips[FT.legC]) legPose(G);
+  if ((S.arena || S.wpnPreview) && FT.legW > 0.01 && FT.legC && G.clips[FT.legC]) legPose(G);
+  const UF = (CHARS[S.charId] || {}).upFix;   // a fighter's hand-made trim of its aim clips: each bone's turn, after the clip's
+  if (UF && FT.wpn === 1 && FT.upC && UF.clips.includes(FT.upC) && (S.arena || S.wpnPreview)) {
+    const K = G._anSet || (G._anSet = new Set(G.an.map(a => a.b)));
+    for (const n in UF.bones) {
+      const b = G.model.getObjectByName(n); if (!b) continue;
+      if (!K.has(b)) { const r = b.userData.upRest || (b.userData.upRest = { q: b.quaternion.clone(), p: b.position.clone() }); b.quaternion.copy(r.q); b.position.copy(r.p); }   // (no clip keys it: from its rest, or the trim would pile up each frame)
+      b.quaternion.multiply(_qf.fromArray(UF.bones[n])); if (UF.pos && UF.pos[n]) b.position.add(_vf.fromArray(UF.pos[n]));
+    }
+  } else if (UF && G.model) for (const n in UF.bones) { const b = G.model.getObjectByName(n), r = b && b.userData.upRest; if (r) { b.quaternion.copy(r.q); b.position.copy(r.p); } }   // (put away: the unkeyed ones back at rest)
 }
+const _qf = new THREE.Quaternion(), _vf = new THREE.Vector3();   // (pos: offsets in the parent's frame, added to the clip's)
 // ---------- Arena mode: the legs and the upper body play different clips ----------
 // The legs (both leg chains, and the bones between them and the hips) take a locomotion clip turned toward where the
 // fighter is moving (slot 2); the hips blend to it, and the hips' other children (the spine) are turned back so the
@@ -125,7 +136,7 @@ export function animPose() {
 // takes it all in one joint and pinches. With a weapon out, the same spine bones also lean the upper body to the aim.
 const HIP_W = 0.55;
 const _qa = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion(), _ax = new THREE.Vector3();
-const _qb = new THREE.Quaternion(), _qt = new THREE.Quaternion();
+const _qb = new THREE.Quaternion(), _qt = new THREE.Quaternion(), _qm = new THREE.Quaternion(), _qn = new THREE.Quaternion(), _vm = new THREE.Vector3(), _vt = new THREE.Vector3();
 const _A = [], _B = [], _C = [];
 for (let i = 0; i < 6; i++) { _A.push(new THREE.Quaternion()); _B.push(new THREE.Quaternion()); _C.push(new THREE.Quaternion()); }
 function legSet(G) {
@@ -140,19 +151,25 @@ function legSet(G) {
     let under = false; for (let b = sh; b; b = b.parent) if (b === hip) { under = true; break; }
     if (sh && under && sh !== hip) { for (let b = sh.parent; b !== hip.parent; b = b.parent) pre.add(b); hip = sh; }
   }
+  for (const b of G.legTail || []) b.traverse(o => legs.add(o));   // (a tail off the hips: the regular animation, not the aim pose)
   for (const k of ['hipL', 'hipR']) { const b = G.bones && G.bones[k]; if (!b) continue; b.traverse(o => legs.add(o)); for (let p = b.parent; p && p !== hip; p = p.parent) legs.add(p); }
   for (let b = G.bones && G.bones.torso; b && b !== hip; b = b.parent) path.unshift(b);   // the spine, hips to torso
   if (path.length > 6 || path[0] && path[0].parent !== hip) path.length = 0;
-  const legI = [], rootI = [], upI = [], preI = []; let hipI = -1;
+  const legI = [], rootI = [], upI = [], preI = [], mid = {}; let hipI = -1;
+  const anB = new Set(G.an.map(a => a.b));
   G.an.forEach((a, i) => {
     if (a.b === hip) hipI = i;
     else if (pre.has(a.b)) preI.push(i);   // (sorted top-down below)
-    else if (legs.has(a.b)) { legI.push(i); if (a.b.parent === hip) rootI.push(i); }
+    else if (legs.has(a.b)) {
+      legI.push(i);
+      // a leg's top: hung off the split joint directly, or through joints no clip keys (Link's right leg: joint_11)
+      if (a.b.parent === hip || !anB.has(a.b.parent)) { const m = []; for (let p = a.b.parent; p && p !== hip; p = p.parent) m.unshift(p); if (m.every(p => !anB.has(p)) && (m.length ? m[0].parent : a.b.parent) === hip) { rootI.push(i); mid[i] = m; } }
+    }
     else if (a.b.parent === hip && a.b !== path[0]) upI.push(i);
   });
   const depth = b => { let d = 0; for (; b; b = b.parent) d++; return d; };
   preI.sort((i, j) => depth(G.an[i].b) - depth(G.an[j].b));
-  return (G.legSet = { legI, rootI, upI, hipI, preI, path, top: (preI.length ? G.hipBone : hip).parent });
+  return (G.legSet = { legI, rootI, mid, upI, hipI, preI, path, top: (preI.length ? G.hipBone : hip).parent });
 }
 function legPose(G) {
   const LS = legSet(G); if (LS.hipI < 0) return;
@@ -169,16 +186,25 @@ function legPose(G) {
   h.b.quaternion.copy(_qb).invert().multiply(_qt); h.b.position.lerp(h.p[2], w);
   // legs: exactly the legs' clip (their roots re-parented from the legs' hips to the blended hips)
   _qp.copy(_qt).invert().multiply(_qh);
-  for (const i of LS.legI) { const a = G.an[i]; if (a.b.parent === h.b) continue; a.b.quaternion.slerp(a.q[2], w); a.b.position.lerp(a.p[2], w); }
-  for (const i of LS.rootI) { const a = G.an[i]; a.b.quaternion.slerp(_qr.copy(_qp).multiply(a.q[2]), w); a.b.position.lerp(a.p[2], w); }
+  for (const i of LS.legI) { const a = G.an[i]; if (LS.mid[i]) continue; a.b.quaternion.slerp(a.q[2], w); a.b.position.lerp(a.p[2], w); }
+  // the tops: turned and placed so each leg hangs from the legs' hips exactly as in their clip (through any unkeyed
+  // joints M between: local = M⁻¹ · P · M · clip, P the turn from the blended hips to the legs' hips)
+  for (const i of LS.rootI) {
+    const a = G.an[i], M = LS.mid[i];
+    _qm.identity(); _vm.set(0, 0, 0);
+    for (const b of M) { _vm.add(_vt.copy(b.position).applyQuaternion(_qm)); _qm.multiply(b.quaternion); }   // the unkeyed joints' offset and turn, in the hips' frame
+    _qr.copy(_qm).invert().multiply(_qp).multiply(_qm).multiply(a.q[2]);
+    _vt.copy(a.p[2]).applyQuaternion(_qm).add(_vm).applyQuaternion(_qp).sub(_vm).applyQuaternion(_qn.copy(_qm).invert());
+    a.b.quaternion.slerp(_qr, w); a.b.position.lerp(_vt, w);
+  }
   // other children of the hips (tail, cape roots): keep their world turn
   _qr.copy(_qt).invert().multiply(_qa);
   for (const i of LS.upI) G.an[i].b.quaternion.premultiply(_qr);
   if (!n) return;
   // the spine: A = its pose on the upper body's hips, B = on the blended hips; bone k ends (k+1)/n of the way to A
   let aim = 0;
-  if (S.arena && FT.wpn === 1 && FT.upC && G.model) {           // aiming: lean the upper body by the crosshair's pitch
-    aim = Math.max(-1, Math.min(1, IN.ap || 0)) * 0.85;
+  if ((S.arena || S.wpnPreview) && FT.wpn === 1 && FT.upC && G.model) {           // aiming: lean the upper body by the crosshair's pitch
+    aim = Math.max(-1, Math.min(1, IN.ap || 0)) * 0.85 + ((CHARS[S.charId] || {}).aimUp || 0);   // aimUp: a fighter's pose trim (radians, up)
     _ax.set(-Math.cos(FT.yaw), 0, Math.sin(FT.yaw));            // the fighter's right, in world space
     LS.top.updateWorldMatrix(true, false); LS.top.getWorldQuaternion(_qp).invert(); _ax.applyQuaternion(_qp).normalize();
   }
@@ -383,7 +409,7 @@ export function animTick() {
   const G = S.GLB; if (!G.ready || !G.clips) return;
   let sel = pickClip();
   if (S.view && S.view.clip && has(S.view.clip)) { sel = { c: S.view.clip, t: Math.max(0, Math.min(L(S.view.clip) - 1, S.view.t)) }; FT.legW = 0; }   // the pose viewer's clip, whole body
-  else if (S.arena) sel = arenaSel(sel);
+  else if (S.arena || S.wpnPreview) sel = arenaSel(sel);   // (the menu's weapon preview too: its arms in the aim pose)
   if (!has(sel.c)) sel = { c: 'idle', t: loopT('idle', FT.t) };
   if (S.arena && sel.c === 'idle' && has('idle_front')) sel = { ...sel, c: 'idle_front', t: loopT('idle_front', FT.t) };   // a side-on idle remade to face ahead (Jigglypuff)
   else if (S.arena && has(sel.c + '_front')) sel = { ...sel, c: sel.c + '_front' };   // run / jump clips remade the same way (tools/melee-rip/glb_front.py)

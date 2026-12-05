@@ -69,11 +69,11 @@ export function processHitboxes() {
     if (T) { startHold(T); FT.reel = Math.max(0, d - 0.75); return; }   // reeled in (grabs.js)
   }
   if (m.gb) for (const gb of m.gb) {      // grab boxes from frame data
-    if (FT.f < gb.f[0] || FT.f > gb.f[1]) continue;
+    if (FT.f < gb.f[0] || FT.f > gb.f[1] || gb.det && !m.onDetect) continue;
     const r = boneBox(gb, hbP);
     if (S.showHB && used < hbPool.length) { const h = hbPool[used++]; h.material = grabMat; h.position.copy(hbP); h.scale.setScalar(r); h.visible = true; }
     const T = DM.held || GRIP.P ? null : targets().find(T => touches(T, hbP, r + 0.42 + (S.arena ? ARENA_REACH + 0.2 : 0)));
-    if (T) { if (m.onGrab) m.onGrab(T); else startHold(T); return; }
+    if (T) { if (gb.det) m.onDetect(T); else if (m.onGrab) m.onGrab(T); else startHold(T); return; }
   }
   if (m.grab && FT.f >= m.grab[0] && FT.f <= m.grab[1]) {
     hbP.set(FT.pos.x + fwdX() * m.reach, FT.pos.y + 0.9, FT.pos.z + fwdZ() * m.reach);

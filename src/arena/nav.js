@@ -32,6 +32,7 @@ function column(x, z, out) {
     out.push(TA[o + 1] - ((x - ax) * TA[o + 9] + (z - az) * TA[o + 11]) / ny, ny > 0 ? 1 : 0);
   }
   for (const q of PLATS) {   // soft platforms: floors only (no headroom taken from them)
+    if (q.mv) continue;   // (a moving one: Randall)
     const dx = x - q.x, dz = z - q.z;
     if (Math.abs(dx * q.c - dz * q.s) <= q.hw && Math.abs(dx * q.s + dz * q.c) <= q.hd) out.push(q.y, 2);
   }

@@ -82,15 +82,15 @@ export function fireBolt(at) {
 export function boltsTick() {
   for (const b of bolts) {
     if (b.life <= 0) continue;
-    if (b.h >= 7 && b.h <= 9) { itemShotTick(b); continue; }
+    if (b.h >= 7 && b.h <= 9 || b.h === 11) { itemShotTick(b); continue; }   // Melee items (11: Mario's Fireball)
     b.prev.copy(b.pos); if (b.h === 10) b.vel.y -= 0.0035; b.pos.add(b.vel); b.t = (b.t || 0) + 1;   // (a coconut drops a little)
     if (--b.life <= 0) { b.m.visible = false; continue; }
     const g = groundAt(b.pos.x, b.pos.z, b.pos.y + 0.5, b.pos.y - 0.05);
     if (g || S.arena && hitsWall(b.pos)) { b.life = 0; b.m.visible = false; continue; }
     let hitT = null;
-    const ts = targets(), hb = shotBox('nspecialLoop'), r = (b.h === 1 ? 0.6 : b.h === 6 ? 0.55 : b.h === 10 ? 0.9 : reach(hb, 0.5)) + (S.arena ? 0.25 : 0), dmg = hb ? hb.dmg : 3;   // arena: easier to hit
-    if (b.h === 1 && (FT.t & 1)) emit(b.pos, v2.set((rnd() - 0.5), 0.6, (rnd() - 0.5)), matCyan, 0.2, 0.45, 0);
-    if (b.h === 1 || b.h === 4) flameHoming(b); else if (b.h === 3) flameHoming(b, NOTE_TURN); else if (b.h === 5) flameHoming(b, 0.07, 1.0);   // the charged cannon shot tracks hard
+    const ts = targets(), hb = shotBox('nspecialLoop'), r = (b.h === 1 || b.h === 12 ? 0.6 : b.h === 6 ? 0.55 : b.h === 10 ? 0.9 : reach(hb, 0.5)) + (S.arena ? 0.25 : 0), dmg = hb ? hb.dmg : 3;   // arena: easier to hit
+    if ((b.h === 1 || b.h === 12) && (FT.t & 1)) emit(b.pos, v2.set((rnd() - 0.5), 0.6, (rnd() - 0.5)), b.h === 12 ? flameRedMat : matCyan, 0.2, 0.45, 0);
+    if (b.h === 1 || b.h === 4 || b.h === 12) flameHoming(b); else if (b.h === 3) flameHoming(b, NOTE_TURN); else if (b.h === 5) flameHoming(b, 0.07, 1.0);   // the charged cannon shot tracks hard
     for (let k = 1, n = b.h === 6 ? 10 : 6; k <= n && !hitT; k++) { v3.lerpVectors(b.prev, b.pos, k / n); hitT = ts.find(T => touches(T, v3, r)); }
     if (!hitT && S.arena && npcPoint(b.pos, r, b.vel)) { b.life = 0; b.m.visible = false; continue; }
     if (hitT && b.h === 6) {   // Fox's arena laser: damage only, like Melee's
@@ -98,7 +98,7 @@ export function boltsTick() {
       b.life = 0; b.m.visible = false;
       for (let i = 0; i < 6; i++) { v2.set(rnd() - 0.5, rnd(), rnd() - 0.5).multiplyScalar(4); emit(b.pos, v2, matSpark, 0.2, 0.4, 0.3); }
       sfxHit(0.1);
-    } else if (hitT && hitT.ft && S.arena && (b.h === 1 || b.h === 4 || b.h === 5 || b.h === 10)) {   // arena secondaries (Luigi's flames, Samus's cannon, DK's coconuts): damage only
+    } else if (hitT && hitT.ft && S.arena && (b.h === 1 || b.h === 4 || b.h === 5 || b.h === 10 || b.h === 12)) {   // arena secondaries (Luigi's and Mario's flames, Samus's cannon, DK's coconuts): damage only
       gunHit(hitT, b.d, b.vel, b.prev, b.t * b.vel.length()); b.life = 0; b.m.visible = false;
     } else if (hitT && b.h) {   // a green flame (a small fiery knock) or a reflected shot (a jolt)
       const l = Math.hypot(b.vel.x, b.vel.z) || 1;
@@ -117,10 +117,10 @@ export function boltsTick() {
 export function renderBolts(alpha) {
   for (const b of bolts) if (b.life > 0) {
     b.m.position.lerpVectors(b.prev, b.pos, alpha);
-    if (b.h >= 7 && b.h <= 9) { renderItemShot(b); continue; }
+    if (b.h >= 7 && b.h <= 9 || b.h === 11) { renderItemShot(b); continue; }
     if (b.h === 10) { b.m.material = coconutMat; b.m.geometry = coconutGeo; b.m.rotation.x += 0.35; b.m.rotation.y += 0.2; b.m.scale.setScalar(1); continue; }   // DK's Coconut Gun
     if (b.h === 6 || b.h === 0) { b.m.material = laserMat; b.m.geometry = laserGeo; b.m.quaternion.setFromUnitVectors(ZAX, v2.copy(b.vel).normalize()); b.m.scale.set(1, 1, Math.min(1, (b.t + alpha) * b.vel.length() / 2.4)); continue; }   // (grows out of the muzzle)
-    const fl = b.h > 0 && b.h !== 4; b.m.material = b.h === 2 ? energyMat : b.h === 3 ? noteMat : b.h === 4 ? cannonMat : b.h === 5 ? plasmaMat : fl ? flameMat : boltMat; b.m.geometry = b.h === 3 ? noteGeo : fl ? flameGeo : boltGeo;
+    const fl = b.h > 0 && b.h !== 4; b.m.material = b.h === 2 ? energyMat : b.h === 3 ? noteMat : b.h === 4 ? cannonMat : b.h === 5 ? plasmaMat : b.h === 12 ? flameRedMat : fl ? flameMat : boltMat; b.m.geometry = b.h === 3 ? noteGeo : b.h === 12 ? flameBigGeo : fl ? flameGeo : boltGeo;
     if (b.h === 4) b.m.quaternion.setFromUnitVectors(ZAX, v2.copy(b.vel).normalize());
     if (b.h === 5) { b.m.rotation.x += 0.4; b.m.scale.setScalar(1 + b.d / 12); continue; }
     if (fl) { b.m.rotation.x += 0.4; b.m.rotation.y += 0.3; b.m.scale.setScalar(0.8 + 0.4 * Math.random()); } else b.m.scale.setScalar(1);
@@ -234,6 +234,9 @@ export function gearHit(T, g, hb) {
 // Arena weapons' projectiles (Luigi's green flame bursts): bolts with a hit of their own (h 1) and their own look
 const flameMat = new THREE.MeshBasicMaterial({ color: 0x7dff4a, transparent: true, opacity: 0.9 });
 const flameGeo = new THREE.IcosahedronGeometry(0.16, 1);
+// kind 12: Mario's red flame, one bigger shot
+export const flameRedMat = new THREE.MeshBasicMaterial({ color: 0xff3a1e, transparent: true, opacity: 0.9 });
+const flameBigGeo = new THREE.IcosahedronGeometry(0.22, 1);
 // Luigi's flames home in lightly: an enemy within 25 m and about 20 degrees of the flight line bends it toward their chest
 // by at most HOME_TURN radians a frame, so a target moving sideways quickly still gets out of the way
 const HOME_TURN = 0.022, HOME_CONE = 0.3, _hv = new THREE.Vector3(), _ht = new THREE.Vector3();
@@ -256,7 +259,7 @@ function flameHoming(b, turn = HOME_TURN, cone = HOME_CONE) {
 // upward (angle 80), into her aerials
 const NOTE_TURN = 0.035, noteMat = new THREE.MeshBasicMaterial({ color: 0xff8fc8, transparent: true, opacity: 0.92 }), noteGeo = new THREE.OctahedronGeometry(0.15, 0);
 // kind 1: a green flame (Luigi), 2: a reflected energy shot (Fox's Static Field), 3: a note (Jigglypuff), 4: an arm-cannon
-// round (Samus: homes a little, like the flames), 5: her charged cannon shot (homes hard)
+// round (Samus: homes a little, like the flames), 5: her charged cannon shot (homes hard), 12: a red flame (Mario)
 const cannonMat = new THREE.MeshBasicMaterial({ color: 0xffc85a }), plasmaMat = new THREE.MeshBasicMaterial({ color: 0x9dff7a, transparent: true, opacity: 0.9 });
 export function fireShot(from, dir, sp, life, dmg, kind = 1) {
   const b = bolts.find(b => b.life <= 0); if (!b) return;
@@ -489,7 +492,7 @@ function ssTick(g) {
 }
 
 // ---------- Sheik's needles (kind 7), Pikachu's Thunder Jolt (8) and Thunder (9) ----------
-// Melee's items, with their scripts' hits (PlSk.dat article 0; PlPk.dat articles 0-2; size in units /255) and their
+// (and Mario's Fireball, kind 11, below) Melee's items, with their scripts' hits (PlSk.dat article 0; PlPk.dat articles 0-2; size in units /255) and their
 // attributes: a needle flies 4 units a frame for 30 frames; a jolt leaves at 40 degrees down, 1.5 units a frame, lives
 // 100 frames, and once it meets the floor runs along it (the grounded jolt, article 2); Thunder falls from 150 units
 // above Pikachu at 5 units a frame, and on reaching him (within 6.66 units across, 10 up) strikes him (pikachu.js).
@@ -498,17 +501,23 @@ const IT_HIT = {
   7: a => ({ dmg: 3, a, bkb: 24, kbg: 34, el: 'slash', size: 500 / 255 }),
   8: g => g ? { dmg: 7, a: 361, bkb: 10, kbg: 20, el: 'electric', size: 1024 / 255 } : { dmg: 6, a: 361, bkb: 10, kbg: 20, el: 'electric', size: 1024 / 255 },
   9: () => ({ dmg: 10, a: 70, bkb: 100, kbg: 50, el: 'electric', size: 1800 / 255 }),
+  11: () => ({ dmg: 6, a: 361, bkb: 5, kbg: 25, el: 'fire', size: 600 / 255 }),
 };
+// Mario's Fireball (kind 11, it/kinds/itmariofireball.c, PlMr.dat article 0): leaves at 1.5 units a frame, 10 degrees
+// down (+0x0 / +0x4), lives 75 frames (+0x8); falls at 0.036 to 1.65 (common +0x10 / +0x14); off a floor or wall its
+// speed is mirrored and x0.85 (common +0x58, it_8027781C), and it goes out once slower than 0.9 (+0x10).
+const FB = { sp: 1.5, ang: -0.174533, life: 75, g: 0.036, tv: 1.65, bounce: 0.85, min: 0.9 };
 export function fireItemShot(kind, from, dir, d = 0) {
   const b = bolts.find(b => b.life <= 0); if (!b) return null;
-  const sp = kind === 7 ? 4 : kind === 8 ? 1.5 : 5;
+  const sp = kind === 7 ? 4 : kind === 8 ? 1.5 : kind === 11 ? FB.sp : 5;
   if (kind === 9) {   // Thunder: from 150 units up, or just under a ceiling (the arena's indoor maps), straight above him
     const top = from.y; v3.set(FT.pos.x, FT.pos.y + 1, FT.pos.z);
     while (v3.y < top && !hitsWall(v3) && !hasGround(groundAt(v3.x, v3.z, v3.y + 0.35, v3.y + 0.05))) v3.y += 0.3;
     from = v3.y < top ? v3.setY(v3.y - 0.4).clone() : from;
   }
   b.pos.copy(from); b.prev.copy(from); b.vel.copy(dir).normalize().multiplyScalar(sp * MUm);
-  b.life = kind === 7 ? 30 : kind === 8 ? 100 : 40; b.h = kind; b.d = d; b.t = 0; b.m.visible = true;
+  if (kind === 11) { const h = Math.hypot(b.vel.x, b.vel.z) || 1, c = Math.cos(FB.ang) * sp * MUm; b.vel.set(b.vel.x / h * c, Math.sin(FB.ang) * sp * MUm, b.vel.z / h * c); }
+  b.life = kind === 7 ? 30 : kind === 8 ? 100 : kind === 11 ? FB.life : 40; b.h = kind; b.d = d; b.t = 0; b.m.visible = true;
   return b;
 }
 function itemShotTick(b) {
@@ -518,6 +527,15 @@ function itemShotTick(b) {
     if (g && b.vel.y <= 0) { b.d = 1; b.pos.y = g.y + 0.22; const h = Math.hypot(b.vel.x, b.vel.z) || 1, sp = 1.5 * MUm; b.vel.set(b.vel.x / h * sp, 0, b.vel.z / h * sp); }
     else if (b.d) { b.d = 0; }   // ran off a ledge: falls again
     if (!b.d) b.vel.y -= 0.12 * MUm;
+  }
+  if (b.h === 11) {   // the fireball: falls, and bounces off floors and walls
+    b.vel.y = Math.max(b.vel.y - FB.g * MUm, -FB.tv * MUm);
+    v3.copy(b.pos).add(b.vel);
+    const g = groundAt(v3.x, v3.z, b.pos.y + 0.1, v3.y - 0.05);
+    let hit = false;
+    if (g && b.vel.y < 0 && v3.y <= g.y + 0.12) { b.vel.y = -b.vel.y; b.pos.y = g.y + 0.12; hit = true; }
+    else if (S.arena && hitsWall(v3)) { b.vel.x = -b.vel.x; b.vel.z = -b.vel.z; hit = true; }
+    if (hit) { b.vel.multiplyScalar(FB.bounce); if (b.vel.length() < FB.min * MUm) { b.life = 0; b.m.visible = false; spawnRing(b.pos, 0.3); return; } }
   }
   b.pos.add(b.vel);
   if (--b.life <= 0) { b.m.visible = false; return; }
@@ -529,7 +547,7 @@ function itemShotTick(b) {
   let T = null, wall = false;
   for (let k = 1; k <= n && !T && !wall; k++) {
     v3.lerpVectors(b.prev, b.pos, k / n); T = targets().find(T => touches(T, v3, r));
-    if (!T && (b.h !== 8 && hasGround(groundAt(v3.x, v3.z, v3.y + 0.2, v3.y - 0.05)) || S.arena && (hitsWall(v3) || npcPoint(v3, 0.3, b.vel)))) wall = true;
+    if (!T && (b.h !== 8 && b.h !== 11 && hasGround(groundAt(v3.x, v3.z, v3.y + 0.2, v3.y - 0.05)) || S.arena && (hitsWall(v3) || npcPoint(v3, 0.3, b.vel)))) wall = true;
   }
   if (T) { b.pos.copy(v3); gearHit(T, b, ssHit(h, ssDir(b.vel))); }
   if (T || wall) { b.life = 0; b.m.visible = false; if (b.h !== 7) spawnRing(b.pos, 0.5); }
@@ -537,10 +555,12 @@ function itemShotTick(b) {
 const needleGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.45, 4); needleGeo.rotateX(Math.PI / 2);
 const needleMat = new THREE.MeshBasicMaterial({ color: 0xe8f0ff });
 const joltGeo = new THREE.IcosahedronGeometry(0.2, 1), joltMat = new THREE.MeshBasicMaterial({ color: 0xfff15a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+const fireMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
 const thunderGeo = new THREE.CylinderGeometry(0.12, 0.2, 4, 6, 1, true); thunderGeo.translate(0, 2, 0);
 const thunderMat = new THREE.MeshBasicMaterial({ color: 0xfff6a0, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
 function renderItemShot(b) {
   if (b.h === 7) { b.m.material = needleMat; b.m.geometry = needleGeo; b.m.quaternion.setFromUnitVectors(ZAX, v2.copy(b.vel).normalize()); b.m.scale.setScalar(1); }
+  else if (b.h === 11) { b.m.material = fireMat; b.m.geometry = joltGeo; b.m.rotation.set(Math.random() * 6, Math.random() * 6, 0); b.m.scale.setScalar(0.7 + 0.3 * Math.random()); }
   else if (b.h === 8) { b.m.material = joltMat; b.m.geometry = joltGeo; b.m.rotation.set(Math.random() * 6, Math.random() * 6, 0); b.m.scale.setScalar(0.8 + 0.4 * Math.random()); }
   else { b.m.material = thunderMat; b.m.geometry = thunderGeo; b.m.rotation.set(0, Math.random() * 6, 0); b.m.scale.set(1 + 0.3 * Math.random(), 1, 1 + 0.3 * Math.random()); }
 }

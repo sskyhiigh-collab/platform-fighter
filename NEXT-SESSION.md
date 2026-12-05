@@ -2,11 +2,21 @@
 
 Read `CLAUDE.md` and `HANDOFF.md` first. Everything done in the 2026-12-04 arena rounds (A to D and after) is listed at the end of HANDOFF.md. Nothing from these rounds is committed: commit only when the user asks.
 
+## Lobbies: 8-player cap, post-match vote, chat (2026-12-05): done
+See HANDOFF "Lobby cap, post-match vote, text chat". Next: the user will add a Teams game mode (`GAMEMODES` in online.js with `teams: true`; random teams already go out in `NET.teams` each round). Check a real match ending into the vote, on two computers.
+
+## Matchmaking queue (2026-12-05): first version done
+"Find match" with no server of its own (see HANDOFF "Matchmaking queue"). Checked in two tabs through serve.py's relay. Still to do:
+- Test it between two computers on the public PeerJS broker.
+- Possible next step: a small matchmaking server (for example a Cloudflare Worker) for a live player count and region matching. The user chose the no-server version first.
+
 ## 1. Font: done
 
 Melee's font (`css/fonts/melee.ttf`) works in Firefox and Edge. The heavy look was the user's old server returning 404 for the old `/fonts/` path, so the browser fell back to Arial Black. Rebuild it with `py mfont.py` from `tools/melee-rip`.
 
 ## 2. The user's request: menus and HUD from Melee's own assets
+
+**Main menu: on hold (2026-12-05).** The user paused it; its leftovers are in the Backlog at the end. The HUD part below is still open.
 
 The user wants the main menu and the in-game HUD to look like Melee's, built from its files rather than recreated by hand. They were asked to choose between:
 - **(a)** ripping the real 3D menu and HUD models (HSD joints, textures, material and joint animations) and drawing them with three.js under the HTML buttons;
@@ -34,7 +44,7 @@ What's known:
 - The rip tools read HSD archives through `hsd.Archive` (in `C:/Users/shaya/Documents/little mac wip/tools`; see `memblem.py` for imports). `mrip_tex.decode_tex` decodes textures, and `mrip.py` / `mstage.py` export models to .glb.
 - The menu is HTML: `index.html` `#overlay.mm`, `src/menu.js`, CSS under "Main menu" in `css/game.css`. `fitMenu()` scales it with CSS `zoom`.
 
-## 2b. Stage redesigns (done 2026-12-04)
+## 2b. Stage redesigns (done 2026-12-04; ✅ Dreamland 64 marked complete for now by the user, 2026-12-05)
 - Yoshi's Story: its backdrop mirrored front to back (part() `mirror: 'z'`, clipped at the middle) and drawn unlit.
 - Dreamland, reworked after the user played it (the Green Greens dressing strayed too far): back in Dreamland's own
   textures (grass `StgKirbywgrassfloor1` tinted 0xbcd8b4; GrdOldpupupu Wwall3 island rims (a fitted grass-and-earth
@@ -85,9 +95,17 @@ What's known:
   trunk needs it. melee-bg.js turns on `skinning` for skinned meshes (r128).
 - menu.js hide() no longer puts back the menu's saved background over a map's sky.
 
+## 2c. Stage tweaks (2026-12-05; ✅ Final Destination and Yoshi's Story marked complete for now by the user)
+- **Battlefield retextured again (2026-12-05, after the user's review):** every texture now follows Melee's own mapping, measured from the rip's UVs and samplers (most are mirrored or clamped, not repeated): Yuka once across each top's depth (clamped) under the dark layer; Ground's rim with u and v both along the edge (gold and black dashes); Wall0/1/2 and Bit mirrored at Melee's density; Wall4/Wall5 one copy per slab (clamped), or mirrored every 4.5 m on big faces; Wall7, Core0 and Core1 once. 0.15 m per Melee unit. melee-maps.js: a material can map its own UVs in the mesh's local space (`userData.uvf`, used by `worldUV`) and set Melee's wrap (`userData.wrap`: 'mirror' or 'clamp').
+- **Yoshi's Story widened (2026-12-05):** the board is 28 m deep (`YS_D` 14). The back and front hills (k 0.15) sit on its edges on shelves of the board (top -0.6, collidable, shallow so Randall passes under them along the long sides). Randall's track is 3.5 m out from the board.
+- Battlefield: dressed in the layers of Melee's stage (g6_j12): the top is GrdBattleYuka under Melee's 75% dark grey layer (a dark tint plus emissive), gold Ground lip, Wall0 circuit band, Wall5 grime, orange strips, Wall4/Wall5 stone slabs on the flanks, Bit studs under the platforms, Wall1/Wall7 bands, Core0/Core1 core. Lit a little lower (sunI 0.85, hemiI 0.72). `band(tex, h, top, aspect)` in melee-maps.js fits a texture once to a face (loadTextures now takes `userData.off`).
+- Final Destination: the centre step and the four cover walls are gone; the side ledges (packs) stay; the hill is at the middle.
+- Yoshi's Story: Melee's felt top (PE / PK / PB), PC rim over PA sides, a quilted body (PGrdA) on a cardboard foot, FabGrsA bush hedges round the rim (`hedge`), red StandA platforms, Melee's back hill with paper trees, sign and elephant (g3_j3/j6/j7) as floating hills behind and in front, and the far tree islands (g3_j16/j18).
+- Randall (`src/arena/randall.js`): an original 3D cloud (puffs plus `textures/randallface.png` multiplied over the front) on a loop **round** the board (the user asked for around, not through as in Melee): a rounded rectangle 3.5 m out, his top just under the board's at the ends and 6 m lower along the sides, 2000 frames a lap (Melee's 1200, slowed at the user's request), drawn 1.6x with a 3.8 m square platform. A moving soft platform (`plat.mv`, skipped by nav.js), sim state `R.f` ticked in arenaTick, saved and hashed in rollback, carries riders sideways. Yellow dotted line of the whole track. Not added: Melee's puff effect every 10-30 frames, the face's blink frames. Not played in a match or checked online.
+
 ## 3. Small leftovers from this session
 
-- The pause-menu CPU picker (`src/arena/cpupick.js`) is untested online (it hides itself there).
+- ✅ The pause-menu CPU picker (`src/arena/cpupick.js`) works (confirmed by the user, 2026-12-05).
 - Dominations are only tested against a CPU in Training, not online. The feed line is shown through `seenDeaths`, so a rollback shows it once.
 
 ---
@@ -128,7 +146,7 @@ Work in this order, and check each item in the viewer or a match before moving o
 - ✅ **Down special (bomb) doesn't load the morph ball model.** Done 2026-12-04: DObjs 19 / 39 ripped (mspec `show`), switched by her scripts' Change Model State frames (`SAMUS_PARTS`, `setPartState` in rig.js). Checked in the viewer.
 - 🟡 **Tether grab doesn't work, and the grapple beam never comes out.** Grab and dash grab done 2026-12-04: a glowing beam on Link's hook system with Melee's numbers (30 links × 1 unit, out at 2.6 a frame); catches the dummy at 2.6 m and 4.2 m. **Left:** the air grapple (zair / ledge tether: the engine has no tether aerial), Melee's rope sway (itsamusgrapple.c is a 30-link physics chain; ours is straight), and the beam's look wasn't checked on screen.
 - ✅ **The visor renders solid plastic gray.** Done 2026-12-04: its only texture is reflection-mapped; mrip now exports such parts as matcaps (`extras.matcap`) and rig.js draws them with a skinned `MeshMatcapMaterial`. Green in the viewer.
-- 🟡 **Pose export for her secondary weapon.** The .blend is built (2026-12-04): `work folder (temp files)/gun poses/samus_gun_hold.blend`. The `gun` empty sits on her right hand (joint_49) with a small green marker, since the arm cannon has no gun model. **Waiting on the user's pose**, then: `read_hold.py -- models/samus.glb joint_49 <out.json>` and `gen_holds.py <dir> samus:joint_49`.
+- ✅ **Pose for her secondary weapon.** Done 2026-12-05, at the user's request: her arena cannon pose is the first frame of her `nspecial_shoot` clip (Charge Shot's fire), played on the upper body (`aimPose` in arena.js). The Blender pose (`samus_gun_hold.blend`) is no longer needed.
 
 ## 2. Marth
 
@@ -169,5 +187,63 @@ Work in this order, and check each item in the viewer or a match before moving o
 - [x] Script events imported for all fighters (`mevents.py`) and played by `events.js`.
 - [x] The Reflector effect (EfFxData), the red laser for Fox and Falco, and Samus coming out of the morph ball.
 - [x] Ported: Sheik's Vanish and Pikachu's Quick Attack. Quick Attack's stretch visual is still to do.
-- [ ] Port Jigglypuff's Rollout (ftpurinspecialn.c), then every other special still written by hand.
+- [x] Jigglypuff's specials are already imported from the decomp (confirmed by the user, 2026-12-05).
+- [ ] Port every other special still written by hand.
 - [ ] Melee's particle system, to draw the scripts' `gfx` events; also colour animations, auras and sword trails.
+
+---
+
+# Backlog (on hold; pick up only when the user asks)
+
+- **Main menu from Melee's assets** (paused 2026-12-05; see section 2): the plates' connector beam and label textures;
+  Training / Create room / Back / Join still CSS pills; Melee's description bar (our `#mmBar` is still the CSS box);
+  panel joints 43 / 77 (need HSD shape anims ripped, plus ScMenMain_scene_lights).
+- **Stage extras** (the stages are complete for now): Whispy's Green Greens sounds (0x68FB0-8) and the camera quake
+  while he blows; Final Destination's phase-9 particle generator (0x7531) and camera quake; Randall's puff effect
+  (every 10-30 frames, grStory_801E366C) and his face's blink frames.
+
+## Menu: Fighter Display Box (done)
+- `#fbox` (index.html, css `.fbox`): the 3D preview's box, placed by `frameBox()` in menu.js between `#mmBar` and the
+  Fighter panel. The camera's zoom and view offset fit the fighter into it. It shows HP (Melee digit glyphs), speed in m/s
+  and the secondary's name (`fighterStats()` in arena.js).
+- The Secondary button sets `S.wpnPreview`: the fighter idles holding the weapon, through the arena's `arenaHoldGun` and
+  `arenaRenderWeapon` (fighter.js) and the aim lean (clips.js). Melee calls `hideWeapon()` and goes back to the victory pose.
+  The button is disabled for fighters with no secondary. The box is hidden under 760 px.
+- In the weapon preview the arena's upper-body aim overlay (`arenaSel`, `legPose` in clips.js) runs as well, so every fighter
+  takes its aim pose, not only the IK-posed guns (Falcon, DK). The preview turns slowly (`spin` in menu.js, 0.008 rad a
+  tick). Dragging in the box (`.fbox.spin` takes the pointer) turns it by hand; it resumes turning 90 ticks after release.
+
+- **Marth (2026-12-05):** re-ripped `models/marth.glb` and the six costume files with mrip's TObj repeat/wrap fix, which removed the mouth texture smeared across his face. Fighters ripped before that fix may have the same smears until they are re-ripped. Holding the gun had also left his melee clips playing on twisted shoulders: joint_27 and joint_69 have no keys in any clip, so nothing reset them. `heldReset()` in `src/arena/arena.js` now adds the bones a hold turns to the clip player's reset list.
+
+## On hold (2026-12-05): Mario / Ganondorf / Ness / Peach work
+
+The user put the four new fighters on hold. Pick up only when asked.
+
+### Specials for Ganondorf / Ness / Peach, and secondary weapons
+
+The user asked: port all specials for Ganondorf, Ness and Peach (Melee-accurate, decomp at `melee-wii/src/melee/ft/kinds/` and `it/kinds/`), and give Mario, Ganondorf, Ness and Peach arena secondary weapons (**Mario: a weapon similar to Luigi's**; the other three are your pick, the user will revise them). Nothing committed.
+
+**Done this round**
+- Peach's fsmash props: fixed. Melee's model sets (FtPartsDesc) are now handled generally: `setPartGroups` in rig.js (defaults applied at model load, so menus too; script `model g s` events set `FT.evM<g>` in events.js; `revert` restores defaults). `PEACH_PARTS` in peach.js (set 3 = club / racket / pan, hidden; `lo` = low-poly copies the rip had exported and left visible: that was the real bug). fsmash picks club / pan / racket at random, never the same twice (`pick`, `FT.peS4`), as ftpeachattacks4.c. Checked: visible meshes match Melee's spawn state.
+- Ganondorf's sword (model set 1) hidden the same way (`GANONDORF_PARTS`).
+- The rip now drops every model set's low-poly copies (`vis.py lo_all`, used by mrip.py HIDE). Existing GLBs weren't re-ripped (the JS hides those meshes).
+- **Ganondorf's four specials ported** (ganondorf.js, from ftCaptain's C: Melee runs his specials through Captain's code with PlGn.dat attrs, listed in `GN`): Warlock Punch air lunge (flag 0/1 phases), Gerudo Dragon (detect boxes, strike, edge stop before flag 2, air gravity 0.05 to 3.18, helpless lags 20 / 40), Dark Dive (root motion + drift, grab, catch, throw released frame 1, fall at 0.33), Wizard's Foot (x0.7 on hit, end versions, air landing). **Not tested in play yet**: check each in training (`node --check` passes).
+- Engine: Melee "detect" hitboxes (element `empty`) now go to the move's `onDetect(T)` instead of dealing 0-damage hits (framedata.js / hitboxes.js; Falcon's Raptor Boost has them too, unaffected since his port has no onDetect). physics.js: `move.edgeStop()` stops a grounded move at the ledge.
+
+**Next: Ness** (ness.js still has motion-only specials). Findings so far:
+- PlNs.dat special attrs (ftNessAttributes, decomp ftNess/types.h): PK Flash loop 30 / 25, gravity delay 10, min charge 30, fall accel 0.017 to 0.6, landing lag 30. PK Fire air angle -0.6632 rad speed 2.5, ground -0.0628 rad speed 2.0, spawn x 3.2 y 1.1, landing lag 30. PK Thunder loops 30 / 24, gravity delay 30, fall 0.017; PKT2 momentum 3.6, 28, decel 0.072, knockdown angle 65, wallhug 60, 0.6, landing lag 24. PSI Magnet release lag 30, gravity after 4 frames, momentum 2.0, fall 0.0267, heal x2.0 (absorb box at 0xA0 6.5 / 0xA8 8.5). Yo-yo charge 60 frames, damage x350%, rehit 30. Bat reflect at 0xB8 (size 6.5).
+- Articles (`MC=Ns py art.py <k>`): 0 PK Fire shot (life 20; on hit/clank spawns the pillar at y+3; 2% a80 bkb40 kbg50 fire), 1 pillar (life 100: 3% a90, then 2% a93 every 9 frames), 2 PK Flash (itFlashAttributes: life 120, charge to 100, scale 0.3 to 1.7, launch angle 3 deg at 1.2 up, stick steer 0.01 to max 2, gravity 0.02 to 2, explodes 20 frames after release or on touching floor / wall), 8 PK Flash explosion (damage 1 + 0.35 x charge, a70 bkb20 kbg70, size 2150/255 x scale), 3 PK Thunder ball (life 120, speed 2, spawn angle 90, stick threshold 0.5, turns up to 6 deg a frame toward the stick, 8% a110 bkb70 electric; hitting Ness starts PKT2 along the ball's direction), 4-7 its trail (1% each).
+- Ness FD: sspecial's script `throw` at frame 20 spawns PK Fire; uspecial / uspecial_air are PKT2 (25% then 20% electric, intangible 1-10); usmash / dsmash have `usmash_charge_loop` / `dsmash_charge_loop` for the yo-yo hold.
+- Item C to port: it/kinds/itnesspkfire.c, itnesspkfirepillar.c, itnesspkflash.c, itnesspkflashexplode.c, itnesspkthunderball.c, itnesspkthundertrail.c; fighter side ftnessspecial*.c. New projectile kinds go in projectiles.js like Mario's Fireball (kind 11: `IT_HIT`, tick / render dispatch at `b.h === 11`).
+
+**Then Peach**: decomp ftPeach (float ftpeachfloat*.c, Toad specialn.c + itpeachtoad / toadspore, Bomber specials.c + itpeachexplode, Parasol specialhi.c + itpeachparasol, turnips speciallw.c + itpeachturnip). Her model set 2 ([50, 51]) is toggled by `ftPe_Init_8011B93C` (probably the parasol); set 4 is a hand pair. Dump her attrs with `MC=Pe py art.py <k>` and her ftData+4.
+
+**Then secondary weapons** (GUNS in src/arena/arena.js; see how Luigi's and Jigglypuff's are set up) and a check of all four in training / arena. Update HANDOFF.md's 2026-12-05 section when done.
+
+### 2026-12-05: Jigglypuff rebalance, four new fighters, Rapier plan
+
+Done (details at the end of HANDOFF.md): Jigglypuff air control, Rollout cancel and jump, shotgun buff, the two new gun sounds; Mario, Ganondorf, Ness and Peach ripped and selectable (Mario's specials ported). Still to do:
+- **Ganondorf, Ness, Peach:** port their specials from the decomp (`melee-wii/src/melee/ft/kinds/ftGanon`, `ftNess`, `ftPeach`); what's left per fighter is listed in HANDOFF.md.
+- **Mario:** Fireball and Cape models, Tornado slope rotation.
+- **Rapier:** `RAPIER-PLAN.md` waits for the user's go-ahead. Step 1 is a spike (load, snapshot cost, two-tab determinism).
+- Untested: the new fighters online.

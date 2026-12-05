@@ -21,6 +21,7 @@ import { FIGHTERS, primaryFighter, withFighter } from '../fighter/context.js';
 import { ARENA } from '../arena/map.js';
 import { hashWorld, loadWorld, saveWorld } from '../arena/world.js';
 import { whispyLoad, whispySave } from '../arena/whispy.js';
+import { randallLoad, randallSave } from '../arena/randall.js';
 
 // Vectors and quaternions are copied, sets duplicated; everything else (numbers, strings, the current move) by value or reference
 const cloneOf = o => { const r = {}; for (const k in o) { const v = o[k]; r[k] = v && (v.isVector3 || v.isQuaternion) ? v.clone() : v instanceof Set ? new Set(v) : v; } return r; };
@@ -53,13 +54,15 @@ function loadOne(st) {
 // Every simulated fighter, plus the dummy and the simulation RNG
 export function saveState() {
   primaryFighter();
-  return { fs: FIGHTERS.map(C => withFighter(C, saveOne)), dm: cloneOf(DM), seed: getSeed(), packs: ARENA.packs.map(p => p.t), w: saveWorld(), wh: ARENA.whispy ? whispySave(ARENA.whispy) : null };   // packs: arena health-pack timers; w: Red Mesa's world; wh: Dreamland's Whispy
+  return { fs: FIGHTERS.map(C => withFighter(C, () => ({ s: C.slot, ...saveOne() }))), dm: cloneOf(DM), seed: getSeed(), packs: ARENA.packs.map(p => p.t), w: saveWorld(), wh: ARENA.whispy ? whispySave(ARENA.whispy) : null, rd: ARENA.randall ? randallSave(ARENA.randall) : null };   // packs: arena health-pack timers; w: Red Mesa's world; wh: Dreamland's Whispy
 }
 export function loadState(st) {
-  st.fs.forEach((f, i) => withFighter(FIGHTERS[i], () => loadOne(f)));
+  // by slot: a fighter added after this state was saved (an online bot joining mid-match) goes back to waiting out of play
+  for (const C of FIGHTERS) { const f = st.fs.find(f => f.s === C.slot); withFighter(C, () => { if (f) loadOne(f); else { FT.dead = true; FT.pos.set(0, -50, 0); FT.prev.copy(FT.pos); } }); }
   restore(DM, st.dm); setSeed(st.seed);
   if (st.packs) st.packs.forEach((t, i) => { if (ARENA.packs[i]) ARENA.packs[i].t = t; });
   if (st.wh && ARENA.whispy) whispyLoad(ARENA.whispy, st.wh);
+  if (st.rd != null && ARENA.randall) randallLoad(ARENA.randall, st.rd);
   if (st.w) loadWorld(st.w);
 }
 // ---------- A saved state as plain JSON, for sending over the network (the host's corrections, net/session.js) ----------
@@ -93,7 +96,7 @@ function dec(v) {
 }
 export const encodeState = st => enc(st);
 export function decodeState(o) {
-  return { fs: o.fs.map((f, i) => withFighter(FIGHTERS[i], () => dec(f))), dm: dec(o.dm), seed: o.seed, packs: o.packs, w: o.w ? dec(o.w) : null, wh: o.wh };
+  return { fs: o.fs.map(f => { const C = FIGHTERS.find(C => C.slot === f.s); return C ? withFighter(C, () => dec(f)) : null; }).filter(Boolean), dm: dec(o.dm), seed: o.seed, packs: o.packs, w: o.w ? dec(o.w) : null, wh: o.wh };
 }
 // A checksum of the state: equal on two machines (or two runs) means they agree.
 export function stateHash() {
@@ -101,7 +104,8 @@ export function stateHash() {
   const add = x => { h ^= Math.round(x * 1e5) | 0; h = Math.imul(h, 16777619); };
   const addS = s => { for (let i = 0; i < s.length; i++) add(s.charCodeAt(i)); };
   for (const C of FIGHTERS) withFighter(C, () => {
-    add(FT.pos.x); add(FT.pos.y); add(FT.pos.z); add(FT.vel.x); add(FT.vel.y); add(FT.vel.z); add(FT.yaw);
+    if (FT.dead) return;   // (out of play: an online bot still waiting to join exists on some machines before others)
+    add(C.slot); add(FT.pos.x); add(FT.pos.y); add(FT.pos.z); add(FT.vel.x); add(FT.vel.y); add(FT.vel.z); add(FT.yaw);
     add(FT.f); add(FT.t); add(FT.jumps); add(FT.shield); add(FT.pct); addS(FT.state); addS(FT.moveName || '');
     if (S.arena) { add(FT.hp || 0); add(FT.kills || 0); add(FT.deaths || 0); add(FT.dying || 0); add(FT.seatV ?? -1); add(FT.runeT || 0); }
     for (const k of Object.keys(CUR).sort()) { addS(k); add(CUR[k]); }
@@ -111,7 +115,7 @@ export function stateHash() {
   });
   if (!NET.on) { add(DM.pos.x); add(DM.pos.y); add(DM.pos.z); add(DM.pct); add(DM.stun || 0); }   // offline only: online it sits unused
   add(getSeed());
-  if (S.arena) { for (const p of ARENA.packs) add(p.t); hashWorld(add); if (ARENA.whispy) { const w = ARENA.whispy.s; add(w.ev); add(w.ph); add(w.c); add(w.t); add(w.anim); } }
+  if (S.arena) { for (const p of ARENA.packs) add(p.t); hashWorld(add); if (ARENA.whispy) { const w = ARENA.whispy.s; add(w.ev); add(w.ph); add(w.c); add(w.t); add(w.anim); } if (ARENA.randall) add(ARENA.randall.f); }
   return h >>> 0;
 }
 // Re-run frames from a saved state with no sounds or particles (what a rollback does)

@@ -4,10 +4,12 @@
 import { S } from '../state.js';
 import { NET } from './net.js';
 import { COLORS } from '../fighter/targets.js';
-import { RB, DELAY, MAX_RB, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbOnSync, rbStart, rbStop, rbTick } from './session.js';
+import { RB, DELAY, MAX_RB, rbBotGo, rbFrame, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbOnSync, rbStart, rbStop, rbSwap, rbTick } from './session.js';
 import { FT, setState } from '../fighter/state.js';
-import { CHARS, setCharacter, skinHooks, skinsOf } from '../fighter/registry.js';
+import { CHARS, CHAR_IDS, WIP_IDS, setCharacter, skinHooks, skinsOf } from '../fighter/registry.js';
+import { botName } from '../arena/botnames.js';
 import { addTag, fighterSpawnAt, simTick } from '../fighter/fighter.js';
+import { cleanName, myName } from '../core/username.js';
 import { ACTIVE, FIGHTERS, LOCAL, addFighter, fighterBySlot, removeFighter, removeOthers, resetFighter, setLocalSlot, withFighter } from '../fighter/context.js';
 import { DM, dRoot, dmgEl } from '../fighter/dummy.js';
 import { fRoot } from '../fighter/body.js';
@@ -20,13 +22,16 @@ import { SPAWNS } from '../world/stage.js';
 import { SPAWNS2, Z2 } from '../world/stage2d.js';
 import { set2D } from '../mode2d.js';
 import { RELAY, RelayPeer } from './relay.js';
+import { nsFrame, nsPing, nsPong, nsSim } from './netstats.js';
 import { glyphs } from '../hud-glyphs.js';
-import { ARENA_KILLS, arenaExit, arenaOnlineStart, arenaReady, arenaWinSpot } from '../arena/arena.js';
-import { MAPS } from '../arena/map.js';
+import { ARENA_KILLS, arenaExit, arenaOnlineStart, arenaReady, arenaWinSpot, botDormant } from '../arena/arena.js';
+import { MAPS, TEST_MAPS } from '../arena/map.js';
+import { keys } from '../core/input.js';
 import { v1 } from '../core/util.js';
 
 const STOCKS = 3, MATCH_MS = 8 * 60 * 1000;
 const $ = id => document.getElementById(id);
+const createBtnEl = $('createBtn');
 const overlay = $('overlay'), menuEl = $('menu'), lobbyEl = $('lobby'), netMsgEl = $('netMsg'), lobbyMsgEl = $('lobbyMsg');
 const codeEl = $('roomCode'), slotsEl = $('slots'), readyBtn = $('readyBtn'), joinInput = $('joinCode');
 const timerEl = $('timer'), cardsEl = $('cards'), bannerEl = $('banner'), fStat = $('fStat');
@@ -51,11 +56,11 @@ function sendTo(slot, m, unreliable) {
 // Big rooms (over 4 players): inputs are gathered and sent on once per host tick, one packet per player, instead of
 // forwarding every packet to everyone (32 players would be ~60,000 sends a second through the host)
 let inQ = [];
-const roomCap = () => NET.mode === 'arena' ? 32 : 4;
+const roomCap = () => NET.mode === 'arena' ? 8 : 4;   // (arena was 32: capped at 8 until the networking is ready)
 function route(m) {
   const un = m.t === 'in';
   if (m.to != null) { if (m.to === 0) handle(m); else sendTo(m.to, m, un); return; }
-  if (un && NET.players.filter(Boolean).length > 4) {
+  if (un && NET.players.filter(p => p && !p.bot).length > 4) {
     if (inQ.length < 1024) inQ.push(m); handle(m);
     if (m.from === 0) {   // the host's own tick: flush
       for (const k in conns) { const s = +k; if (!s) continue; const a = inQ.filter(q => q.from !== s); if (a.length) sendTo(s, { t: 'ins', a, from: 0 }, true); }
@@ -63,7 +68,7 @@ function route(m) {
     }
     return;
   }
-  for (let s = 1; s < NET.players.length; s++) if (s !== m.from) sendTo(s, m, un);
+  for (let s = 1; s < NET.players.length; s++) if (s !== m.from || m.t === 'chat') sendTo(s, m, un);   // (chat comes back to its sender too)
   handle(m);
 }
 NET.send = (m, unreliable) => {
@@ -71,6 +76,8 @@ NET.send = (m, unreliable) => {
   if (NET.host) route(m);
   else { const c = unreliable && conns.u && conns.u.open ? conns.u : conns.r; if (c && c.open) c.send(m); }
 };
+// How a player's inputs travel, for the network readout: 'direct' (WebRTC) or 'relay' (serve.py, TCP)
+NET.link = s => { if (!RELAY) return 'direct'; const c = NET.host ? conns[s] && conns[s].u : conns.u; return c && c.direct ? 'direct' : 'relay'; };
 // Through serve.py's relay when the page came from it, else peer-to-peer over PeerJS
 const newPeer = id => RELAY ? new RelayPeer(id) : id ? new window.Peer(id, PEER_OPTS) : new window.Peer(PEER_OPTS);
 function needPeer() { if (RELAY || window.Peer) return true; netMsg('Online play could not load (the PeerJS script was blocked).'); return false; }
@@ -89,21 +96,25 @@ function createRoom() {
   initAudio(); netMsg('Creating a room…');
   const code = mkCode();
   peer = newPeer(ID(code));
-  peer.on('open', () => {
-    Object.assign(NET, { on: true, host: true, me: 0, code, phase: 'lobby', players: [{ char: S.charId, skin: S.skin, ready: false }, ...Array(31).fill(null)] });
-    showLobby(); pushLobby();
-  });
-  peer.on('connection', hostConn);
+  hostOpen(code, false);
   peer.on('error', e => {
     if (e.type === 'unavailable-id' && !NET.on) { peer.destroy(); peer = null; createRoom(); }
     else if (!NET.on) fail('Could not create a room (' + e.type + ').');
   });
+}
+function hostOpen(code, queue) {
+  peer.on('open', () => {
+    Object.assign(NET, { on: true, host: true, me: 0, code, queue, phase: 'lobby', players: [{ char: S.charId, skin: S.skin, ready: false, name: myName() }, ...Array(7).fill(null)] });
+    showLobby(); pushLobby();
+  });
+  peer.on('connection', hostConn);
 }
 function hostConn(c) {
   c.on('open', () => {
     let slot = peerSlot[c.peer];
     if (slot == null) {
       slot = NET.players.findIndex(p => !p);
+      if ((slot < 0 || slot >= roomCap()) && NET.phase === 'lobby') { const b = NET.players.findLastIndex((p, i) => p && p.bot && i < roomCap()); if (b > 0) { NET.players[b] = null; slot = b; } }   // a full lobby: a bot makes room
       if (slot < 0 || slot >= roomCap() || NET.phase !== 'lobby') { c.send({ t: 'full' }); setTimeout(() => c.close(), 400); return; }
       NET.players[slot] = { char: 'falcon', ready: false }; peerSlot[c.peer] = slot;
     }
@@ -117,6 +128,7 @@ function dropSlot(slot, pid) {
   if (peerSlot[pid] !== slot) return;
   delete peerSlot[pid]; delete conns[slot];
   NET.players[slot] = null;
+  if (VOTE) { delete VOTE.votes[slot]; voteCheck(); }
   if (NET.phase === 'countdown' || NET.phase === 'match') NET.send({ t: 'gone', ...rbGoneInfo(slot) });
   pushLobby();
 }
@@ -138,25 +150,94 @@ function joinRoom() {
   }, 20000);
   peer.on('open', () => {
     stage = 'host'; netMsg('Joining ' + code + ': found the server, connecting to the host…');
-    const r = peer.connect(ID(code), { label: 'r', reliable: true, serialization: 'binary' });
-    const u = peer.connect(ID(code), { label: 'u', reliable: false, serialization: 'binary' });
-    conns = { r, u };
-    r.on('open', () => { clearTimeout(timer); Object.assign(NET, { on: true, host: false, me: -1, code, phase: 'lobby' }); NET.send({ t: 'pick', char: S.charId, skin: S.skin }); });
-    for (const c of [r, u]) c.on('data', d => { if (d && typeof d === 'object') handle(d); });
-    r.on('close', () => leave('You left the room, or the host closed it.'));
+    guestWire(code, () => clearTimeout(timer));
   });
   peer.on('error', e => {
     if (e.type === 'peer-unavailable') fail('No room with that code.');
     else if (!NET.on) fail('Could not connect (' + e.type + ').');
   });
 }
+// Connect to a room's host as a guest. onFull (Find match): the room was full or in a match, so move on.
+function guestWire(code, onOpen, onFull) {
+  const r = peer.connect(ID(code), { label: 'r', reliable: true, serialization: 'binary' });
+  const u = peer.connect(ID(code), { label: 'u', reliable: false, serialization: 'binary' });
+  conns = { r, u };
+  r.on('open', () => { onOpen(); Object.assign(NET, { on: true, host: false, me: -1, code, phase: 'lobby' }); NET.send({ t: 'pick', char: S.charId, skin: S.skin, name: myName() }); });
+  for (const c of [r, u]) c.on('data', d => {
+    if (!d || typeof d !== 'object') return;
+    if (d.t === 'full' && onFull) { conns = {}; Object.assign(NET, { on: false, phase: 'off' }); r.close(); u.close(); onFull(); return; }
+    handle(d);
+  });
+  r.on('close', () => { if (conns.r === r) leave('You left the room, or the host closed it.'); });
+}
+
+// ---------- Find match: a queue with no server of its own ----------
+// Queue rooms have fixed codes (QA01..QA20) on the same PeerJS broker as coded rooms. The player tries each in turn:
+// a host in its lobby takes them in; a full room or one in a match answers 'full', so try the next; 'peer-unavailable'
+// means nobody hosts that code, so they claim it and host it. If two claim one code at once, the loser
+// (unavailable-id) scans again and joins the winner. A queue room starts by itself Q_WAIT after a second player joins.
+const Q_ROOMS = 20, Q_WAIT = 20000, Q_STEP = 8000;
+const qCode = n => 'QA' + String(n).padStart(2, '0');
+let qGen = 0;
+function findMatch() {
+  if (createBtnEl.getAttribute('aria-disabled') === 'true') { netMsg('This mode is offline only.'); return; }
+  if (NET.on || peer || !needPeer()) return;
+  removeOthers(); initAudio();
+  qScan(0);
+}
+function qScan(tries) {
+  const gen = ++qGen;
+  netMsg('Finding a match: reaching the matchmaking server…');
+  peer = newPeer(null);
+  const me = peer;
+  let n = 0, timer = setTimeout(() => { if (qGen === gen && !NET.on) fail("Couldn't reach the matchmaking server (check the internet connection, or a firewall / ad blocker blocking 0.peerjs.com)."); }, 20000);
+  const next = () => {
+    clearTimeout(timer);
+    if (qGen !== gen || peer !== me) return;
+    if (++n > Q_ROOMS) { fail('Every matchmaking room is full right now. Try again in a minute.'); return; }
+    netMsg(`Finding a match: checking room ${n} of ${Q_ROOMS}…`);
+    timer = setTimeout(() => { if (qGen === gen && !NET.on) { const c = conns; conns = {}; try { c.r.close(); c.u.close(); } catch (e) {} next(); } }, Q_STEP);   // a host that never answers
+    guestWire(qCode(n), () => clearTimeout(timer), next);
+  };
+  peer.on('open', next);
+  peer.on('error', e => {
+    if (qGen !== gen || NET.on) return;
+    if (e.type === 'peer-unavailable') { clearTimeout(timer); me.destroy(); peer = null; conns = {}; qClaim(n, tries); }
+    else fail('Could not find a match (' + e.type + ').');
+  });
+}
+function qClaim(n, tries) {
+  const gen = ++qGen, code = qCode(n);
+  netMsg('Finding a match: no one waiting, opening room ' + code + '…');
+  peer = newPeer(ID(code));
+  hostOpen(code, true);
+  peer.on('error', e => {
+    if (qGen !== gen || NET.on) return;
+    if (e.type === 'unavailable-id' && tries < 4) { peer.destroy(); peer = null; qScan(tries + 1); }   // someone claimed it first
+    else fail('Could not find a match (' + e.type + ').');
+  });
+}
+// Host of a queue room: start by itself Q_WAIT after there are two players (sooner if everyone readies up)
+let qT = 0;
+function qAuto() {
+  const n = NET.players.filter(Boolean).length;
+  if (!NET.host || !NET.queue || NET.phase !== 'lobby' || VOTE || n < 2) { clearTimeout(qT); qT = 0; NET.qAt = 0; return; }
+  if (qT) return;
+  NET.qAt = Date.now() + Q_WAIT;
+  qT = setTimeout(() => {
+    qT = 0; NET.qAt = 0;
+    if (NET.phase !== 'lobby' || NET.players.filter(Boolean).length < 2) return;
+    for (const p of NET.players) if (p) p.ready = true;
+    maybeStart();
+  }, Q_WAIT);
+}
 function fail(t) { leave(t); }
 function leave(t) {
   try { if (peer) peer.destroy(); } catch (e) {}
-  peer = null; conns = {}; peerSlot = {};
+  peer = null; conns = {}; peerSlot = {}; qGen++; clearTimeout(qT); qT = 0; voteStop(); voteSeen(null); chatClose(); chatEl.hidden = true;
   if (NET.phase === 'countdown' || NET.phase === 'match' || NET.phase === 'end') narrate('choose your character');   // back to the main menu from a match
   countdownHide();
-  Object.assign(NET, { on: false, host: false, me: 0, phase: 'off' });
+  Object.assign(NET, { on: false, host: false, queue: false, qAt: 0, me: 0, phase: 'off' });
   endOnline(); setLocalSlot(0);
   restoreCam();
   fStat.hidden = false; dRoot.visible = false;   // (back on the menu, which hides the dummy; Training's startMatch shows it again)
@@ -165,7 +246,7 @@ function leave(t) {
 }
 
 // ---------- Lobby ----------
-function pushLobby() { if (NET.host) NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk }) }); }
+function pushLobby() { if (!NET.host) return; qAuto(); NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, q: NET.qAt ? NET.qAt - Date.now() : 0, gm: NET.gm, vote: voteInfo(), players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk, name: p.name || '', bot: p.bot ? 1 : 0 }) }); }
 // In the lobby a skin click goes to the host like a fighter pick (and is shown to everyone)
 skinHooks.pick = n => { setCharacter(S.charId, n); if (NET.on && NET.phase === 'lobby') NET.send({ t: 'pick', char: S.charId, skin: n }); };
 // The match type, picked by the host: 'platform' (3 stocks on the floating stage) or 'arena' (third person, first to 10 K.O.s)
@@ -198,7 +279,7 @@ function renderLobby() {
     const name = document.createElement('b'); name.textContent = 'P' + (i + 1); li.append(name);
     const who = document.createElement('span');
     const skn = p && p.skin ? skinsOf(p.char)[p.skin] : null;
-    who.textContent = p ? (CHARS[p.char] ? CHARS[p.char].name : '?') + (skn ? ` (${skn.name})` : '') + (i === NET.me ? ' (you)' : '') + (i === 0 ? ' · host' : '') : 'Open';
+    who.textContent = p ? (p.name ? p.name + (p.bot ? ' (CPU)' : '') + ' · ' : '') + (CHARS[p.char] ? CHARS[p.char].name : '?') + (skn ? ` (${skn.name})` : '') + (i === NET.me ? ' (you)' : '') + (i === 0 ? ' · host' : '') : 'Open';
     if (!p) li.className = 'open';
     const st = document.createElement('i'); st.textContent = p ? (p.ready ? 'Ready' : 'Picking') : '';
     if (p && p.ready) st.className = 'ok';
@@ -210,13 +291,16 @@ function renderLobby() {
   for (const b of modeBtns) { b.setAttribute('aria-pressed', String(b.dataset.mode === NET.mode)); b.disabled = !NET.host; }
   for (const b of mapBtns) { b.setAttribute('aria-pressed', String(b.dataset.map === NET.map)); b.disabled = !NET.host; }
   mapPickEl.hidden = NET.mode !== 'arena';
+  botAddBtn.hidden = botClearBtn.hidden = !NET.host || NET.mode !== 'arena'; botClearBtn.disabled = !NET.players.some(p => p && p.bot);
   const what = NET.mode === 'arena' ? `Arena (${(MAPS[NET.map] || MAPS.foundry).name}), third person: first to ${ARENA_KILLS} K.O.s in 8 minutes.` : NET.mode === '2d' ? '2D, side view: 3 stocks, 8 minutes.' : 'Platform: 3 stocks, 8 minutes.';
-  lobbyMsgEl.textContent = (n < 2 ? 'Waiting for at least one more player. ' : 'The match starts when everyone is ready. ') + what + (NET.host ? '' : ' The host picks the mode.');
+  const qs = NET.qAt ? Math.max(1, Math.round((NET.qAt - Date.now()) / 1000)) : 0;
+  lobbyMsgEl.textContent = SEEN ? 'Vote for the next ' + (SEEN.stage === 'gm' ? 'game mode' : 'map') + '. ' : '';
+  lobbyMsgEl.textContent += (n < 2 ? 'Waiting for at least one more player. ' : qs ? `Matchmaking: the match starts in about ${qs} s, or when everyone is ready. ` : 'The match starts when everyone is ready. ') + what + (NET.host ? '' : ' The host picks the mode.');
 }
 function maybeStart() {
   const ps = NET.players.filter(Boolean);
-  if (NET.phase === 'lobby' && ps.length >= 2 && ps.every(p => p.ready)) {
-    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), mode: NET.mode, map: NET.map, music: Math.random() });   // music: one roll for the stage's song, so all play the same
+  if (NET.phase === 'lobby' && !VOTE && ps.length >= 2 && ps.every(p => p.ready)) {
+    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), names: NET.players.map(p => p && p.name || ''), bots: NET.players.map(p => p && p.bot ? 1 : 0), gm: NET.gm, teams: teamsFor(), mode: NET.mode, map: NET.map, music: Math.random() });   // music: one roll for the stage's song, so all play the same
   }
 }
 
@@ -225,19 +309,133 @@ function handle(m) {
   switch (m.t) {
     case 'welcome': NET.me = m.slot; renderLobby(); showLobby(); break;
     case 'full': leave('That room is full or already in a match.'); break;
-    case 'lobby': NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') renderLobby(); break;
-    case 'pick': if (NET.host && NET.players[m.from] && CHARS[m.char]) { const p = NET.players[m.from]; p.char = m.char; p.skin = (m.skin | 0) < skinsOf(m.char).length ? m.skin | 0 : 0; pushLobby(); } break;
+    case 'lobby': if (!NET.host) { NET.qAt = m.q > 0 ? Date.now() + m.q : 0; NET.gm = m.gm || 'ffa'; } voteSeen(m.vote); NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') renderLobby(); break;
+    case 'pick': if (NET.host && NET.players[m.from] && CHARS[m.char]) { const p = NET.players[m.from]; p.char = m.char; p.skin = (m.skin | 0) < skinsOf(m.char).length ? m.skin | 0 : 0; if ('name' in m) p.name = cleanName(m.name); pushLobby(); } break;
+    case 'cast': if (NET.host && VOTE && NET.players[m.from] && m.i >= 0 && m.i < VOTE.opts.length) { VOTE.votes[m.from] = m.i | 0; voteCheck(); } break;
+    case 'chat': chatShow(m); break;
     case 'ready': if (NET.host && NET.players[m.from] && NET.phase === 'lobby') { NET.players[m.from].ready = !!m.v; pushLobby(); maybeStart(); } break;
+    case 'ping': nsPing(m); break;
+    case 'pong': nsPong(m); break;
     case 'in': rbOnInput(m); break;
     case 'ins': for (const q of m.a) rbOnInput(q); break;
     case 'hash': rbOnHash(m); break;
     case 'sync': rbOnSync(m); break;
+    case 'swap': if (NET.mode === 'arena') rbSwap(m); break;
+    case 'botAdd': if (m.from === 0) botAdd(m); break;
+    case 'botReady': if (NET.host) { const p = pendBots.find(p => p.s === m.s); if (p) p.by.add(m.from); } break;
+    case 'botGo': if (m.from === 0) { pendBots = pendBots.filter(p => p.s !== m.s); rbBotGo(m); } break;
     case 'gone': if (NET.phase === 'countdown') { const C = fighterBySlot(m.s); if (C && C !== LOCAL) removeFighter(C); } else rbGone(m); break;
     case 'start': startCountdown(m); break;
     case 'end': endMatch(m); break;
     case 'back': backToLobby(); break;
   }
 }
+
+// ---------- Post-match vote (Halo-style) ----------
+// After every match the lobby votes on the next game mode, then the next map, each from up to 3 random picks (the
+// test maps never). The host runs it: it rolls the options, counts 'cast' messages, and closes a stage when its time
+// runs out or everyone has voted (most votes wins, ties and no votes are a random pick). The state rides in the
+// 'lobby' message (voteInfo), so a player who joins mid-vote sees it. A game mode stage with a single option is skipped.
+// Teams modes (teams: true) get random teams at the start of every round ('start' carries NET.teams: a team per slot).
+export const GAMEMODES = { ffa: { name: 'Free for all', text: `First to ${ARENA_KILLS} K.O.s` } };   // (Teams: next)
+NET.gm = NET.gm || 'ffa';
+const VOTE_MS = 12000;
+let VOTE = null, voteT = 0, SEEN = null, myVote = -1, voteTick = 0;
+const pick3 = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, 3); };
+function voteStart() { voteStage(pick3(Object.keys(GAMEMODES)).length > 1 ? 'gm' : 'map'); }
+function voteStage(stage) {
+  const opts = stage === 'gm' ? pick3(Object.keys(GAMEMODES)) : pick3(Object.keys(MAPS).filter(id => !TEST_MAPS.has(id)));
+  VOTE = { stage, opts, votes: {}, end: Date.now() + VOTE_MS };
+  clearTimeout(voteT); voteT = setTimeout(voteClose, VOTE_MS);
+  pushLobby();
+}
+function voteCheck() {
+  if (!VOTE) return;
+  const ps = NET.players.map((p, i) => p ? i : -1).filter(i => i >= 0);
+  if (ps.length && ps.every(i => i in VOTE.votes)) voteClose(); else pushLobby();
+}
+function voteClose() {
+  if (!VOTE) return;
+  clearTimeout(voteT); voteT = 0;
+  const n = VOTE.opts.map((_, i) => Object.values(VOTE.votes).filter(v => v === i).length), top = Math.max(...n);
+  const best = VOTE.opts.filter((_, i) => n[i] === top), won = best[Math.floor(Math.random() * best.length)];
+  const stage = VOTE.stage; VOTE = null;
+  if (stage === 'gm') { NET.gm = won; voteStage('map'); return; }
+  NET.map = won; pushLobby(); maybeStart();
+  chatLocal(`Next: ${GAMEMODES[NET.gm].name} on ${MAPS[won].name}.`);
+}
+function voteStop() { clearTimeout(voteT); voteT = 0; VOTE = null; }
+function voteInfo() {
+  if (!VOTE) return null;
+  return { stage: VOTE.stage, opts: VOTE.opts, n: VOTE.opts.map((_, i) => Object.values(VOTE.votes).filter(v => v === i).length), left: VOTE.end - Date.now() };
+}
+// Everyone (the host too, through its own 'lobby' message): show the vote
+function voteSeen(v) {
+  if (!v) { SEEN = null; myVote = -1; votePanel.hidden = true; clearInterval(voteTick); voteTick = 0; return; }
+  if (!SEEN || SEEN.stage !== v.stage || SEEN.opts.join() !== v.opts.join()) myVote = -1;
+  SEEN = v; SEEN.end = Date.now() + v.left;
+  votePanel.hidden = false;
+  voteOpts.textContent = '';
+  v.opts.forEach((id, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(i === myVote));
+    if (v.stage === 'map') { const img = document.createElement('img'); img.src = 'previews/maps/' + id + '.jpg'; img.alt = ''; b.append(img); }
+    const t = document.createElement('span'); t.textContent = v.stage === 'gm' ? GAMEMODES[id].name : MAPS[id].name;
+    const c = document.createElement('b'); c.textContent = v.n[i] ? v.n[i] + (v.n[i] === 1 ? ' vote' : ' votes') : '';
+    b.append(t, c);
+    b.addEventListener('click', () => { myVote = i; NET.send({ t: 'cast', i }); for (const o of voteOpts.children) o.setAttribute('aria-pressed', String(o === b)); });
+    voteOpts.append(b);
+  });
+  const tick = () => { if (SEEN) voteTitle.textContent = `Vote: next ${SEEN.stage === 'gm' ? 'game mode' : 'map'} (${Math.max(0, Math.ceil((SEEN.end - Date.now()) / 1000))} s)`; };
+  tick(); if (!voteTick) voteTick = setInterval(tick, 250);
+}
+const votePanel = $('votePanel'), voteOpts = $('voteOpts'), voteTitle = $('voteTitle');
+function teamsFor() {
+  if (!(GAMEMODES[NET.gm] || {}).teams) return null;
+  const ps = NET.players.map((p, i) => p ? i : -1).filter(i => i >= 0);
+  for (let i = ps.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ps[i], ps[j]] = [ps[j], ps[i]]; }
+  const t = NET.players.map(() => -1); ps.forEach((s, k) => { t[s] = k % 2; }); return t;
+}
+
+// ---------- Text chat ----------
+// In the lobby: its own box. In a match: Y opens the box to type (Enter sends, Esc cancels); a new message pops the
+// window up for CHAT_SHOW ms. Messages go through the host like everything else: { t: 'chat', s }.
+const CHAT_MAX = 120, CHAT_SHOW = 7000;
+const chatEl = $('chat'), chatLog = $('chatLog'), chatIn = $('chatIn'), lChatLog = $('lobbyChatLog'), lChatIn = $('lobbyChatIn');
+let chatT = 0, lastChat = {};
+function chatLine(name, color, text) {
+  for (const log of [chatLog, lChatLog]) {
+    const d = document.createElement('div');
+    if (name) { const b = document.createElement('b'); b.textContent = name + ': '; b.style.color = color; d.append(b); } else d.className = 'sys';
+    d.append(text); log.append(d);
+    while (log.children.length > 60) log.firstChild.remove();
+    log.scrollTop = log.scrollHeight;
+  }
+  if (NET.phase !== 'lobby' && NET.phase !== 'off') { chatEl.hidden = false; chatEl.classList.add('pop'); clearTimeout(chatT); if (chatIn.hidden) chatT = setTimeout(chatFade, CHAT_SHOW); }
+}
+function chatShow(m) {
+  const s = String(m.s || '').slice(0, CHAT_MAX).trim(); if (!s) return;
+  if (NET.host) { const now = Date.now(); if (now - (lastChat[m.from] || 0) < 300) return; lastChat[m.from] = now; }   // (flood guard)
+  if (m.sys && m.from === 0) { chatLine('', '', s); return; }
+  const p = NET.players[m.from];
+  chatLine((p && p.name) || 'P' + (m.from + 1), COLORS[m.from], s);
+}
+function chatLocal(t) { NET.send({ t: 'chat', sys: 1, s: t }); }   // (host: a system line, in yellow)
+function chatSend(inp) { const s = inp.value.trim().slice(0, CHAT_MAX); inp.value = ''; if (s && NET.on) NET.send({ t: 'chat', s }); }
+function chatFade() { if (chatIn.hidden) chatEl.classList.remove('pop'); }
+function chatOpen() { keys.clear(); chatEl.hidden = false; chatEl.classList.add('pop'); chatIn.hidden = false; clearTimeout(chatT); chatIn.focus(); }
+function chatClose() { chatIn.value = ''; chatIn.hidden = true; chatIn.blur(); clearTimeout(chatT); chatT = setTimeout(chatFade, CHAT_SHOW); }
+addEventListener('keydown', e => {
+  if (e.key.toLowerCase() !== 'y' || e.repeat || !NET.on || NET.phase === 'lobby' || !overlay.hidden) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  e.preventDefault(); chatOpen();
+});
+chatIn.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { chatSend(chatIn); chatClose(); }
+  else if (e.key === 'Escape') chatClose();
+});
+chatIn.addEventListener('blur', () => { if (!chatIn.hidden) chatClose(); });
+lChatIn.addEventListener('keydown', e => { if (e.key === 'Enter') chatSend(lChatIn); });
 
 // ---------- Match flow ----------
 // The host sends 'start' with everyone's fighter. Each machine builds the same set of fighters in slot order, resets
@@ -246,12 +444,13 @@ function handle(m) {
 const MATCH_FRAMES = MATCH_MS / 1000 * 60;
 let endSeen = -1;
 function startCountdown(m) {
-  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.cd = 0; NET.winner = -1; endSeen = -1;
+  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.gm = m.gm || 'ffa'; NET.teams = m.teams || null; voteSeen(null); NET.cd = 0; NET.winner = -1; endSeen = -1;
   const chars = m.chars || NET.players.map(p => p && p.char);
-  removeOthers(); setLocalSlot(NET.me);
+  removeOthers(); setLocalSlot(NET.me); pendBots = [];
+  NET.botSlots = (m.bots || []).map((b, s) => b ? s : -1).filter(s => s >= 0);
   const skins = m.skins || [];
   if (chars[NET.me] && (chars[NET.me] !== S.charId || (skins[NET.me] | 0) !== S.skin)) setCharacter(chars[NET.me], skins[NET.me] | 0);
-  for (let s = 0; s < chars.length; s++) if (chars[s] && s !== NET.me) addTag(addFighter(s, chars[s], skins[s] | 0), 'P' + (s + 1));
+  for (let s = 0; s < chars.length; s++) if (chars[s] && s !== NET.me) addTag(addFighter(s, chars[s], skins[s] | 0), (cleanName((m.names || [])[s]) || 'P' + (s + 1)) + ((m.bots || [])[s] ? ' (CPU)' : ''));
   if (m.mode !== '2d') set2D(false); else { arenaExit(); set2D(true); }
   for (const C of FIGHTERS) withFighter(C, () => {
     resetFighter();
@@ -284,7 +483,7 @@ function endMatch(m) {
   NET.phase = 'end'; NET.winner = m.w; NET.backAt = performance.now() + 11000; S.playing = false; stageMusic(null);   // the song stops for the result, as in Melee
   timerEl.hidden = true;
   const p = NET.players[m.w], name = p && CHARS[p.char] ? CHARS[p.char].name : 'Nobody';
-  banner(m.why, 1400); NET.winText = m.w >= 0 ? `P${m.w + 1} ${name} wins!` : 'No contest';
+  banner(m.why, 1400); NET.winText = m.w >= 0 ? (p && p.name ? `${p.name} (${name}) wins!` : `P${m.w + 1} ${name} wins!`) : 'No contest';
   // "This game's winner is... <name>!", then the winner's fanfare
   const WC = p && CHARS[p.char];
   if (WC) setTimeout(() => narrate('this games winner is', () => narrate(WC.announce, () => fanfare(WC.victory))), 1200);
@@ -302,8 +501,9 @@ function restoreCam() { if (camSave) { S.camPitch = camSave.p; S.camDist = camSa
 function backToLobby() {
   if (NET.phase !== 'end') return;
   NET.phase = 'lobby'; restoreCam();
-  for (const p of NET.players) if (p) p.ready = false;
-  endOnline(); showLobby();
+  for (const p of NET.players) if (p && !p.bot) p.ready = false;   // (bots are always ready)
+  pendBots = []; endOnline(); showLobby();
+  if (NET.host) voteStart(); else pushLobby();
 }
 // Back to just my own fighter, alive
 function endOnline() {
@@ -312,9 +512,52 @@ function endOnline() {
   bannerEl.hidden = true; cardsEl.hidden = true; timerEl.hidden = true;
 }
 
+// ---------- Bots (Arena) ----------
+// The host adds them in the lobby (Add bot / Remove bots) or during a match (B). The host's machine runs their AI and sends
+// their inputs like a player's (net/session.js). Mid-match: 'botAdd' builds the bot everywhere, out of play; each machine
+// says 'botReady' once it has the model; then the host sends 'botGo' with the frame it comes into play on (10 s at most).
+let pendBots = [];   // { s, id, at, sent, by: slots that have it loaded (host) }
+const botAddBtn = $('botAddBtn'), botClearBtn = $('botClearBtn');
+const freeSeat = () => { for (let s = 1; s < roomCap(); s++) if (!NET.players[s] && !fighterBySlot(s) && !pendBots.some(p => p.s === s)) return s; return -1; };
+function newBotEntry() {
+  const ids = CHAR_IDS.filter(c => !WIP_IDS.has(c)), id = ids[(Math.random() * ids.length) | 0], sk = skinsOf(id), skin = (Math.random() * Math.max(1, sk.length)) | 0;
+  return { char: id, skin, ready: true, name: botName(NET.players.filter(Boolean).map(p => p.name), id, (sk[skin] || {}).name), bot: true };
+}
+botAddBtn.addEventListener('click', () => {
+  if (!NET.on || !NET.host || NET.phase !== 'lobby') return;
+  const s = freeSeat(); if (s < 0) { lobbyMsgEl.textContent = 'The room is full.'; return; }
+  NET.players[s] = newBotEntry(); pushLobby();
+});
+botClearBtn.addEventListener('click', () => {
+  if (!NET.on || !NET.host || NET.phase !== 'lobby') return;
+  NET.players.forEach((p, i) => { if (p && p.bot) NET.players[i] = null; }); pushLobby();
+});
+arenaHooks.netBot = () => {
+  if (!NET.on || !NET.host || NET.phase !== 'match' || !S.arena) return;
+  const s = freeSeat(); if (s < 0) { banner('The room is full', 1500); return; }
+  const b = newBotEntry();
+  NET.send({ t: 'botAdd', s, char: b.char, skin: b.skin, name: b.name });
+  chatLocal(b.name + ' (CPU) is joining');
+};
+function botAdd(m) {
+  if (NET.phase !== 'match' || fighterBySlot(m.s) || !CHARS[m.char]) return;
+  NET.players[m.s] = { char: m.char, skin: m.skin | 0, ready: true, name: cleanName(m.name), bot: true };
+  const C = addFighter(m.s, m.char, m.skin | 0); addTag(C, cleanName(m.name) + ' (CPU)'); botDormant(C);
+  pendBots.push({ s: m.s, id: m.char, at: performance.now(), sent: false, by: new Set() });
+}
+function botsFrame(now) {
+  for (const p of pendBots) if (!p.sent) {
+    const C = fighterBySlot(p.s);
+    if (C && (C.glbs[p.id]?.ready || !CHARS[p.id].model)) { p.sent = true; NET.send({ t: 'botReady', s: p.s }); }
+  }
+  if (NET.host) for (const p of pendBots) if (!p.go) {
+    const need = NET.players.map((q, i) => q && !q.bot ? i : -1).filter(i => i >= 0);
+    if (need.every(i => p.by.has(i)) || now - p.at > 10000) { p.go = true; NET.send({ t: 'botGo', s: p.s, f: rbFrame() + DELAY + 10 }); }
+  }
+}
+
 // ---------- Every frame: countdown, timer, HUD ----------
 // ---------- In-match menu (Esc, or the mouse let go): resume, end the match early (online: the host), leave ----------
-const createBtnEl = $('createBtn');
 const gmEl = $('gameMenu'), gmInfo = $('gmInfo'), gmEnd = $('gmEnd'), gmLeave = $('gmLeave');
 const inGame = () => NET.on ? NET.phase === 'match' : S.playing;
 function gameMenu(on) {
@@ -346,7 +589,7 @@ export function tickOK() {
 const STILL = { x: 0, z: 0, held: 0, press: 0, aim: NO_AIM, lock: 0 };
 export function onlineTick() {
   if (NET.phase === 'end') { simTick(FIGHTERS.map(() => STILL)); return; }
-  rbTick();
+  const t0 = performance.now(); rbTick(); nsSim(performance.now() - t0);
   if (!NET.host || NET.phase !== 'match') return;
   // the result stands once it's older than any rollback could reach
   const alive = FIGHTERS.filter(C => !C.ft.dead).length, won = S.arena && FIGHTERS.some(C => (C.ft.kills || 0) >= ARENA_KILLS);
@@ -363,6 +606,7 @@ export function camFocus() {
 export function onlineFrame() {
   if (!NET.on) return;
   const now = performance.now();
+  nsFrame(now);
   countdownFrame(now);
   if (now > bannerT) bannerEl.hidden = true;
   if (NET.phase === 'countdown') {
@@ -380,10 +624,11 @@ export function onlineFrame() {
       if (left > 0) countdownShow(left);   // (Melee's Ready counter: the time left)
       else {
         NET.phase = 'match'; S.playing = true; countdownShow(0); narrate('go');
-        rbStart(FIGHTERS.map(C => C.slot));
+        rbStart(FIGHTERS.map(C => C.slot), NET.botSlots || []);
       }
     }
   }
+  if (NET.phase === 'match') botsFrame(now);
   if (NET.phase === 'match') {
     if (RB.desync >= 0 && NET.desyncShown !== RB.desync) { NET.desyncShown = RB.desync; banner(`Drifted out of sync at frame ${RB.desync}: correcting from the host`, 3000); }   // the periodic state check disagreed (session.js corrects it)
     const sec = Math.ceil(Math.max(0, MATCH_FRAMES - RB.frame) / 60);
@@ -412,6 +657,7 @@ function renderCards() {
 // ---------- Buttons ----------
 $('createBtn').addEventListener('click', createRoom);
 $('joinBtn').addEventListener('click', joinRoom);
+$('findBtn').addEventListener('click', findMatch);
 joinInput.addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
 readyBtn.addEventListener('click', () => { const p = NET.players[NET.me]; if (p) NET.send({ t: 'ready', v: !p.ready }); });
 $('leaveBtn').addEventListener('click', () => leave(''));

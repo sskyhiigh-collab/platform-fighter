@@ -23,7 +23,8 @@ export function boxes(d) {
         hg: b.hitGrounded, ha: b.hitAirborne, hi: b.hitboxInteraction, snd: SND(b.sfx, b.element), quiet: i > 0 };
       if (b.element === 'fire' || b.element === 'electric') h.fx = b.damage >= 15 ? 1 : 0;
       if (b.element === 'ground') h.bury = true;
-      (b.element === 'grab' ? gb : hb).push(h);
+      if (b.element === 'empty') h.det = true;   // Melee's detect boxes (no damage): the move's onDetect(T) (Gerudo Dragon's reach)
+      (b.element === 'grab' || b.element === 'empty' ? gb : hb).push(h);
     });
   }
   return { hb, gb };
@@ -70,7 +71,8 @@ export function faFromAttr(a, base) {
   return { ...base, weight: a.weight / 100, gravity: a.gravity * MU, terminal: a.fallSpeed * MU, fastFall: a.fastFallSpeed * MU,
     walkMax: a.walkSpeed * MU, runMax: a.runSpeed * MU, dashInit: a.initialDash * MU, dashMax: Math.max(a.initialDashSpeed, a.runSpeed) * MU, dashFrames: a.dashFrames,
     friction: a.traction * MU, airFriction: a.airFriction * MU, airMax: a.airSpeed * MU, airAccel: (a.airAccelerationBase + a.airAccelerationAdditional) * MU,
-    jumpSquat: a.jumpSquat, fullHop: v(a.jumpHeight), shortHop: v(a.shortHopHeight), djump: v(a.doubleJumpHeight), landLag: a.emptyLandingLag, wallJump: !!a.canWallJump };
+    jumpSquat: a.jumpSquat, fullHop: v(a.jumpHeight), shortHop: v(a.shortHopHeight), djump: v(a.doubleJumpHeight), landLag: a.emptyLandingLag, wallJump: !!a.canWallJump,
+    maxJumps: a.maxJumps || base.maxJumps };   // jumps incl. the ground one (Samus's fa has none of its own: without this she had no double jump)
 }
 // A character's grabs and throws file: grab active frames and length, pummel damage, and each throw's launch
 // (a back throw written as if turned round, under 90 degrees, is mirrored). carry_* are the cargo throws.

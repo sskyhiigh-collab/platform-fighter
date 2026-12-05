@@ -52,8 +52,9 @@ def read_frame(rf):
         if ln == 126: ln = struct.unpack('>H', rf.read(2))[0]
         elif ln == 127: ln = struct.unpack('>Q', rf.read(8))[0]
         mask = rf.read(4) if h[1] & 0x80 else b'\0\0\0\0'
-        data = bytearray(rf.read(ln))
-        for i in range(len(data)): data[i] ^= mask[i & 3]
+        data = rf.read(ln)
+        if ln and mask != b'\0\0\0\0':                # unmask in one go (a per-byte Python loop held the relay thread up)
+            data = (int.from_bytes(data, 'big') ^ int.from_bytes((mask * (ln // 4 + 1))[:ln], 'big')).to_bytes(ln, 'big')
         if op >= 8: return op, bytes(data)            # control frames are never fragmented
         if op0 is None: op0 = op
         buf += data
@@ -106,6 +107,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf',
                       '.glb': 'model/gltf-binary', '.wav': 'audio/wav', '.json': 'application/json'}
+    # TCP_NODELAY: without it Nagle's algorithm holds each small relay message back until the last one is ACKed
+    # (and the other side delays its ACKs), adding tens of milliseconds to every input packet
+    disable_nagle_algorithm = True
 
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)

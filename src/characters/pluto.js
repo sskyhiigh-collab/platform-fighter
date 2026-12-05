@@ -11,6 +11,7 @@ import { airDrift, startMove } from '../fighter/actions.js';
 import { fireArrow, throwRang, pullBomb, throwBomb } from '../fighter/projectiles.js';
 import { fromFD as buildMove, nameMoves, pummelFD } from '../fighter/framedata.js';
 import { PLUTO_FD as FD } from './pluto-frames.js';
+import { BOW_ANIM } from './pluto-bow-anim.js';
 
 // The rig (48 joints, T-pose facing +z): spine 01-03, neck 04, head 05, cap 06-08; left arm 09 (collar) 10-12 with the
 // sword bone 13 and fingers 14-23; right arm 24 (collar) 25-27 with the item bone 28 and fingers 29-38; 39 on the back
@@ -31,11 +32,19 @@ const doing = re => (FT.state === 'attack' || FT.state === 'aerial') && FT.move 
 // before the wind-up, so it's set here; until then the boomerang shows in his hand
 const RANG_AT = 24;
 const bowOut = () => doing(/^nspecial/) || FT.wpn === 1 && FT.state !== 'attack' && FT.state !== 'aerial',   /* arena: the bow as his weapon */ hooking = () => doing(/^(dash)?grab$/), bombInHand = () => FT.bomb > 0,
+  // the bow item's state follows his nspecial (draw, hold, release; +3 in the air), on the motion's frame; the hold loops
+  bowState = () => {
+    if (FT.wpn === 1 && FT.upC && !doing(/^nspecial/)) {   // arena: the bow pose's air clips (arena.js), the item's air states on the same frame
+      const M = S.MOVES, st = FT.upC === (M.nspecialAir || {}).clip ? 3 : FT.upC === (M.nspecialLoopAir || {}).clip ? 4 : FT.upC === (M.nspecialEndAir || {}).clip ? 5 : -1;
+      return st < 0 ? null : [st, st === 4 ? FT.upT % Math.round(BOW_ANIM.states[4].end) : Math.round(FT.upT)];
+    }
+    if (!doing(/^nspecial/)) return null; const n = FT.move.name, s = /Loop/.test(n) ? 1 : /End/.test(n) ? 2 : 0, st = s + (/Air$/.test(n) ? 3 : 0), f = Math.max(0, FT.f - 1);
+    return [st, s === 1 ? f % Math.round(BOW_ANIM.states[st].end) : f]; },
   rangInHand = () => doing(/^sspecial(N|Alt|AirN|AirAlt)$/) && FT.f < RANG_AT;
 // Melee's Link model has his sword, sheath and shield in it (shown and hidden by its own motions), so only the tools
 // are props: they ride his hands' item bones (joint_36 left, joint_67 right)
 export const PLUTO_PROPS = [
-  { model: 'models/pluto-bow.glb', bone: 'joint_36', show: bowOut },
+  { model: 'models/pluto-bow.glb', bone: 'joint_64', article: 1, show: bowOut, anim: { data: BOW_ANIM, at: bowState } },   // Melee's RThumbNb (ftlinkspecialn.c it_802AF1A4), article 4: bone_attach_id 1, at his model scale
   { model: 'models/pluto-hookshot.glb', bone: 'joint_67', show: hooking },
   { model: 'models/pluto-bomb.glb', bone: 'joint_67', show: bombInHand },
   { model: 'models/pluto-boomerang.glb', bone: 'joint_67', show: rangInHand },

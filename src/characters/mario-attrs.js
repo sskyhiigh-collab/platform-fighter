@@ -1,0 +1,4 @@
+// Character index 12 (skin12): attributes and grabs/throws, generated from "attributes_skin12.json" and "throws_skin12.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const MARIO_ATTR = {"weight":100.0,"gravity":0.0949999988079071,"fallSpeed":1.7000000476837158,"fastFallSpeed":2.299999952316284,"walkSpeed":1.100000023841858,"runSpeed":1.5,"initialDash":1.5,"initialDashSpeed":1.5,"dashFrames":10,"traction":0.05999999865889549,"airFriction":0.01600000075995922,"airSpeed":0.8600000143051147,"airAccelerationBase":0.02500000037252903,"airAccelerationAdditional":0.019999999552965164,"jumpSquat":4,"jumpHeight":27.842104458082417,"shortHopHeight":10.315789251776614,"doubleJumpHeight":27.842104458082417,"emptyLandingLag":4,"canWallJump":true,"jumpHInitial":1.0,"jumpHMax":1.5,"maxJumps":2,"djumpHMul":0.8999999761581421};
+export const MARIO_THROWS = {};

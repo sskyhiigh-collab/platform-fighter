@@ -27,6 +27,10 @@ All characters are directly inspired by a Melee character, which the user descri
 | `falco` | Falco | Melee's own (index 9). Fox's code adapted, his own attributes and frame data; laser slower and stronger (`bolt` in index.js). |
 | `sheik` | Sheik | Melee's own (index 10). Needle Storm, Chain, Vanish, Transform (motion only). |
 | `pikachu` | Pikachu | Melee's own (index 11). Thunder Jolt, Skull Bash, Quick Attack, Thunder. |
+| `mario` | Mario | Melee's own (index 12). Fireball, Cape, Super Jump Punch, Mario Tornado. |
+| `ganondorf` | Ganondorf | Melee's own (index 13). Normals and frame data; specials are motion chains (see 2026-12-05). |
+| `ness` | Ness | Melee's own (index 14). Normals and frame data; specials are motion chains (see 2026-12-05). |
+| `peach` | Peach | Melee's own (index 15). Normals and frame data; specials are motion chains (see 2026-12-05). |
 
 The movesets and characters were created from SSBWiki descriptions and frame data of each archetype's moves, and directly using files from the original game.
 
@@ -421,7 +425,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
 
 - **Sounds** (`src/core/audio.js`): `narrate(name, then)` plays `sounds/narrator/<name>.wav` unpitched; `fanfare(file)` plays a `sounds/victory/*.ogg` (the packer and loader keep `.ogg` keys as they are) and ducks the menu music while it runs. Each `CHARS` entry has `victory` and `announce`. Where they play: "melee" on first load (it waits for the first click or key if autoplay is blocked); "choose your character" back from a match (`leave()`, and `sessionStorage.toMenu` across the offline quit's reload); the fighter's name and fanfare on picking them (`menu.js`); "this game's winner is", the name and the fanfare at match end; "wallsplat kill" on a wallsplat K.O. (`arena.js die()`).
 - **Countdown** (`src/countdown.js`): sprites cut from `textures/in game text.png` (black keyed out). Once everything has loaded, "Ready" and 3-2-1 start together, then "Go!" at zero (`online.js onlineFrame`). `serve.py` now serves `/textures/`; the build packs it as `textures/pack.js` (`window.PACKED_TEXTURES`, read through `texUrl` in `util.js`).
-- **Metal Strength rune** (`world.js setMetal`): while `FT.rune === 'strength'` (not King), every mesh but the outline gets a skinned matcap material (`textures/metal_effect.png`) with a rim sheen; the originals come back when the rune ends, at a K.O., and on `worldStop`.
+- **Metal Strength rune** (`world.js setMetal`): while `FT.rune === 'strength'` (not King), every mesh gets a skinned matcap material (`textures/metal_effect.png`) with a rim sheen; the originals come back when the rune ends, at a K.O., and on `worldStop`.
 - **Jigglypuff** (`src/characters/jigglypuff.js`, index 7, `skin7`):
   - **Rip:** scratch scripts (not in the repo) read `PlPrNr.dat`, `PlPrAJ.dat` and `GmRstMPr.dat`. Her rig is Melee's 50 joints (`joint_NN` is the JObj index), so `CHARS.jigglypuff.meleeBones` makes `boneBox` use each bone's own axes. TransN's motion is folded into joint_02, and locomotion clips have their x/z travel stripped. 153 clips, victory1-3 included.
   - **Facing ahead in Arena:** Melee turns her HipN (joint_04) toward the camera in most clips. `idle_front` (mrip `idle_front`: that joint's Euler Y at 0) and the run / jump family (`dash run skid jumpsquat rise_* fall* double_jump_* land`, made by `py tools/melee-rip/glb_front.py models/jigglypuff-anims.glb joint_04 idle_front <clips>`; re-run it after a re-rip) are copies facing ahead. glb_front turns the joint about world up, each frame, until the body heads the way idle_front does, which keeps a clip's lean and roll (zeroing Euler Y skewed the run);
@@ -579,7 +583,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
   - The Vanish travel speed, the Quick Attack zip frames and Thunder Jolt's ground damage are close to Melee but not taken from its code.
   - Pikachu's idle toes point mostly sideways in arena (not changed; Melee's side-on idle).
 - **Themed guns** (`GUNS` + procedural `gunModel` in arena.js):
-  - Falco: Hand Cannon (deagle-style, blue and gold, 11 dmg). He holds it in his blaster pose.
+  - Falco: Heavy Blaster, formerly Hand Cannon (deagle-style, blue and gold, 11 dmg). He holds it in his blaster pose.
   - Sheik: Needle SMG (30 rounds, 1.6 dmg each).
   - Pikachu: Volt SMG (electric).
   - Jigglypuff: Double-barrel (2 shots, 10 pellets). Her Echo Notes are gone.
@@ -612,7 +616,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
     - 1160 → model 0: the looping hexagon, held through loop / hit (`spawnFx` `loop`).
     - 1162 → model 2: the reflect flash.
   - They sit at HipN, scaled with the fighter; the hexagon faces the camera.
-- **Laser:** Fox's and Falco's blaster shots and Falco's arena Hand Cannon use the red laser (projectiles.js kind 6 look). The Hand Cannon fires it slower and heavier, with the click-then-laser sound.
+- **Laser:** Fox's and Falco's blaster shots and Falco's arena Heavy Blaster (formerly Hand Cannon) use the red laser (projectiles.js kind 6 look). The Hand Cannon fires it slower and heavier, with the click-then-laser sound.
 - **Ported from the decomp:**
   - **Sheik's Vanish** (ftseakspecialhi.c, PlSk.dat attributes 0x30-0x5C):
     - invisible, intangible travel for 20 frames at `1*stick + 1` units a frame (`uspecialTravel`);
@@ -719,3 +723,130 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
 - Fonts: every HUD and menu font is now Melee's own text font, `css/fonts/melee.ttf` (`--font-hud` in game.css, with `size-adjust: 88%`). `tools/melee-rip/mfont.py` builds it from main.dol: 32x32 I4 glyph tiles from file offset 0x3b6840 + 256 + 512·n (0–9 at 666, A–Z 676, a–z 702, punctuation 893–929), traced into outlines and written as TrueType by hand (fontTools isn't installed). Digits share one width, and the hyphen is a trimmed minus sign, since Melee's font has no hyphen. Characters it lacks (·, ✖, kana) fall back to Arial Black. The Google Fonts link (Chakra Petch) is gone. (The font sits under css/ so the server serves it without a change to its allowed folders.)
 - Main menu: the info box (`#mmBar`) is in `.mm-side` beside the panel, under the map preview on the map step. Its text (modes, maps, the Other and Options pages) is in `src/descriptions.js`. The footer's controller line wraps instead of widening the grid (`minmax(0, 1fr)`). The font has é/É (Melee's e/E with an acute drawn on, `mfont.py`). The `@font-face` is weight 700 only, with `font-synthesis-weight: none` on everything (and `font-synthesis: style` on body), so Firefox shouldn't embolden the already-bold font (untested in Firefox; see NEXT-SESSION.md). `previews/maps/fd.jpg` was retaken for the new Final Destination.
 - Next (asked for): the menus and HUD built from Melee's own assets. MnMaAll.usd is the main menu as HSD scenes (`MenMain*_Top_joint` / `_animjoint` / `_matanim_joint`: the backdrop, the base panels, the buttons); IfAll.usd is the HUD (`DmgNum`, `ScInf*`, `Stc_*`).
+
+## Jigglypuff rebalance, Mario / Ganondorf / Ness / Peach, Rapier plan (2026-12-05)
+
+**Jigglypuff**
+- Air control: `JIGGLYPUFF_FA.airCtl: 1.35`. The arena's `airMove` scales the air max speed and acceleration by `FA.airCtl` (fall speed and gravity are unchanged, so she stays floaty); index.js multiplies her platform `airAccel` / `airMax` by it.
+- Rollout cancels into anything from 25% of its charge time (`RO_CANCEL = round(PR.x34 * 0.25)` = 23 frames: `iasa` on `nspecialRoll(Air)`, with `keepStick` so a held stick doesn't block the IASA, stateMachine.js). A jump out of a **fully charged** roll (`FT.prFull`) is a full hop that keeps vx / vz (`rollJump`).
+- Arena shotgun (GUNS.jigglypuff): dmg 4.5 a pellet, range 16, near 6, and pellet radius `pr: 0.3` (`rayHits` takes a radius). Fire sound `aJigglyShot` = the user's `sounds/arena/jigglypuff_gun_shoot.wav`; DK's Coconut Gun fires `aCoconut` = `sounds/arena/coconut_gun_fire.wav`.
+
+**New fighters (indices 12-15).** Ripped like Falco / Sheik / Pikachu: model, costumes, anims, frame data, attrs, script events, sounds, announcer clip, stock and CSS icons. Character-select buttons are in Melee's order.
+- New tools: `tools/melee-rip/fd_game.py` (frame data and attributes read from the game's own scripts and PlXx.dat, no website file needed; checked against Pikachu's website file: only looped windows differ) and `art.py` (dumps an article's attrs and item-state hitboxes). `vis.py` survives empty / short display-list tables (Peach). `memblem.py` also writes `emblem-mother.png` (index 8).
+- Melee facts found on the way: script frames are 1-based; a figatree's frame count includes the end frame; aerial landing lags are ftData attrs 0xE8-0xF8; the website frame data's throw `baseKb` is the script's value >> 2 (Pikachu's fthrow shows 11 for 45).
+- Announcer clips (MxDt.dat table at file offset 57796, by external char id): Mario 510021, Ganondorf 510006, Ness 510026, Peach 510027.
+- Stock icons (`textures/stock-<id>-<code>.png`): mario 008-014, ness 064-069, peach 070-076, ganondorf 175-181.
+- **Mario** (`mario.js`): all four specials ported from ftMr*: Fireball (projectile kind 11 in projectiles.js: falls, bounces off floors and walls, 6% fire), Cape (counter / reflect window [6, 33] from the script's flag 1, turns the victim round in takeHit.js, air boost 0.7 once per landing via `FT.landN`), Super Jump Punch (root motion, helpless, landing lag 30), Mario Tornado (stick drift, tap-to-rise 1.2 capped at 1.4 once per landing). physics.js counts landings in `FT.landN`.
+  - Left: Fireball and Cape models (articles 0 and 2 are untextured placeholders now), helpless drift 0.6, Tornado's slope rotation, particle gfx.
+- **Ganondorf** (`ganondorf.js`): normals, throws and frame data are Melee's; specials ported from ftCaptain's C (second round, untested in play; see NEXT-SESSION.md). walkAccel is 0.08 (Melee's +0x4 is 0). Head joint is joint_19 (guessed from PlCo's HeadN; looks right in the viewer).
+  - Left: the C code of all four specials (Warlock Punch's turn-around, Gerudo Dragon's grab, Dark Dive's catch / throw, Wizard's Foot's landing). They play as motion chains now.
+- **Ness** (`ness.js`): normals and frame data. Left: PK Flash / PK Fire / PK Thunder (and PKT2) / PSI Magnet's absorb, the yo-yo charge holds (usmash / dsmash), the victory fanfare (ff_nes.hps is in the audio folder; `victory: null` for now).
+- **Peach** (`peach.js`): normals and frame data; height 1.8 (rip 19.07 units). Her forward tilt has one version only. Left: float, Toad (counter), Peach Bomber, Parasol (with its float and open-parasol drift), turnips (pull, item, the random faces), the random fsmash item (club / pan / racket).
+
+**Rapier.** `RAPIER-PLAN.md` (project root) is the plan for moving collision and vehicles to Rapier; nothing is rewritten yet, waiting on the user's go-ahead.
+
+**Model sets (second round).** Melee's FtPartsDesc model sets are handled by `setPartGroups` (rig.js) from `CHARS[id].partGroups`; Peach's fsmash props and Ganondorf's sword are hidden at spawn, and the rip now drops every set's low-poly copies. Details and the Ness / Peach findings are in NEXT-SESSION.md.
+
+## Matchmaking queue (2026-12-05)
+
+**Find match** (`#findBtn`, on the map step under Training / Create room) puts players into a room with strangers. It needs no server of its own (`findMatch` / `qScan` / `qClaim` / `qAuto` in `src/net/online.js`).
+- **Queue rooms:** 20 fixed room codes, `QA01`-`QA20` (`Q_ROOMS`), on the same broker as coded rooms. A friend can also join one by typing its code.
+- **Joining:** the player tries each code in turn through `guestWire`.
+  - A host in its lobby takes them in.
+  - A room that is full or in a match answers `full`, and the player moves to the next code. So does a host that doesn't answer within 8 s (`Q_STEP`).
+  - `peer-unavailable` means nobody hosts that code, so the player claims it and hosts it (`hostOpen(code, true)`).
+  - If two players claim the same code at once, the loser (`unavailable-id`) scans again, up to 4 times.
+- **Start:** a queue room starts by itself 20 s (`Q_WAIT`) after a second player joins, or sooner once everyone is ready. The host sends the time left in the `lobby` message (`q`). Back in the lobby after a match, the timer starts again.
+- **Tested:** two tabs through serve.py's relay (`RELAY`) matched into QA01 and reached the countdown on their own. Not yet tested on the public PeerJS broker or between two computers.
+- **Limits:** no region or skill matching. Connections that need a relay are slower, since they go through PeerJS's free TURN servers. The host decides who won.
+
+## Lobby cap, post-match vote, text chat (2026-12-05)
+
+- **Rooms hold up to 8 players** (`roomCap`, online.js; arena was 32). The user asked for this until the networking improves.
+- **Vote after every match, Halo-style** ("Post-match vote" in online.js): when the lobby comes back (`backToLobby`), the host runs `voteStart`.
+  - First the next game mode (`GAMEMODES`), then the next map. Each stage offers up to 3 random options and lasts 12 s (`VOTE_MS`), or ends once everyone has voted.
+  - Most votes wins. A tie, or no votes, is a random pick among the leaders.
+  - The test maps (`TEST_MAPS`, now exported from arena/map.js; menu.js imports it) are never offered.
+  - The game-mode stage is skipped while `GAMEMODES` holds one mode (only `ffa`, Free for all, for now).
+  - The vote state rides in the `lobby` message (`vote`), so a player who joins mid-vote sees it. A 'cast' message carries a vote to the host. Matches can't start (ready-up or the queue timer) until the vote ends. The result is posted as a yellow system chat line.
+  - **Teams (to come):** add the mode to `GAMEMODES` with `teams: true`. At every round's `start`, the host shuffles the players into two teams (`teamsFor`), and everyone stores them in `NET.teams` (a team per slot, -1 for empty). The arena doesn't use `NET.teams` yet.
+- **Text chat** ("Text chat" in online.js; `#chat` at the end of index.html, `.chat-lobby` in the lobby; CSS at the end of game.css):
+  - In the lobby, the chat box is always shown.
+  - In a match, Y opens the input (Enter sends, Esc cancels). A new message pops the window up for 7 s.
+  - Messages go `{ t: 'chat', s }` through the host, which echoes them to their sender too. 120 characters at most; the host drops a slot's messages that come within 300 ms of its last one.
+  - input.js ignores keys typed into text boxes, so typing doesn't move the fighter. Y was the platform mode's up-smash key; online it opens the chat.
+- **Tested in two tabs** (through serve.py's relay): the 8-player cap, lobby chat both ways, the map vote on host and guest with tallies and the result, and Y → type → Enter in a match state. Not tested: a real match ending into the vote. Background tabs stall the countdown, so the end of a match was faked by setting `NET.phase`.
+
+## Samus's cannon pose (2026-12-05)
+With her secondary out, Samus's upper body holds the first frame of her `nspecial_shoot` clip (Charge Shot's fire), the user's choice. It's set in `aimPose` (arena.js), which also covers the menu's weapon preview. Before this she used jab1's hit frame, the fallback for fighters with no hold of their own. Checked in the preview: `FT.upC` is `nspecial_shoot` at frame 0.
+
+## Fox's and Falco's blaster grip (2026-12-05)
+The blaster's grip hung below Fox's hand. The bone was already right (RThumbNb, `joint_67`; Falco's `joint_61`). The fault was the offset. Melee's `it_802742F4` → `it_80274F48` pins the article's `bone_attach_id` joint to the hand joint's position and rotation. That id is 1 for both blasters (the modelDesc at article +0x10, word +8), so it's `joint_01`, under the root. Pinning it cancels the root `joint_00`'s offset of (0, -1.6, -2.3), which our attach kept. The item keeps its own scale, 0.85 × its scale attribute (1.0), from `it_8026BAE8` in ftfoxspecialn.c. The `G.bone` loader in arena.js now zeroes `joint_00`'s position and gives it `G.boneScl` (0.85 for both). Checked in the preview: `joint_01` sits exactly on `joint_67`.
+
+## Fox's blaster pose (2026-12-05)
+With his secondary out, Fox's upper body rests on frame 3 of `nspecial_loop` (the user's pick; the pose viewer counts frames from 0). A shot still plays the loop for 12 frames, now starting from frame 3. Falco keeps frame 0 for now. Set in `aimPose` in arena.js. Checked in the preview: `FT.upC` is `nspecial_loop` and `FT.upT` is 3.
+- Raised slightly at the user's request: `aimUp: 0.105` (radians, about 6 degrees; first 0.06) on `CHARS.fox` (characters/index.js). The arena's aim lean in clips.js adds a fighter's `aimUp` to the crosshair pitch, so any fighter can take this trim. Checked in the preview: his hand pitched 3.4 degrees higher at 0.06.
+- Tail: Fox's tail (`joint_17`-`20`) hangs off HipN, the split joint, so the arena's split pose (clips.js `legSet`) had counted it as upper body and frozen it on the gun pose. Joints listed in a rig's `legTail` (`RIGS.fox.legTail: ['joint_17']`; `G.legTail` in rig.js) now join the legs' set and play the regular animation. Checked in the preview: the tail moves with the idle while the upper body holds `nspecial_loop` frame 3. Falco's tail (`joint_17`) is set the same way (`RIGS.falco.legTail`).
+
+## Fox's blaster in his victories (2026-12-05)
+Fox holds his blaster in `victory1` and `victory2` (and their loops). `victory3` is the arms-crossed pose and has none.
+- The user set this from the poses. A first pass followed `ftdemo.c`'s `on_create_fighter` table, which spawns the blaster for demo motions 0, 1, 5 and 6. Read as indices into Fox's demo table (Win1, Win1Wait, Win3, Win3Wait), that gave Win1 / Win3, and that was wrong for Win3. So that table isn't indexed the way it looked.
+- It's a held prop on `CHARS.fox`: `models/fox-blaster.glb` on `joint_67`, shown while `state === 'victory'` and `winN` is 1 or 2.
+- When it shows comes from the demo motions' own scripts (Fox's demo table at ftData +0x14, script pointer at +0xC; decode with `ftcmd.decode_script`). Their Held Item Visibility event (opcode 35, `ftAction_80071F34` → `ftCommon_8007F5CC`; 1 = shown) works like this:
+  - **Win1:** hidden, shown at frame 4, hidden at frame 90, once he's put it away after the spin. Win1Wait has no events, so it stays hidden.
+  - **Win2, Win2Wait1, Win2Wait2:** shown.
+  - **Win3:** has none.
+  - So victory1 shows it for `FT.f` 3 to 88 (script frames are 1-based).
+- Props can now take `article: <scale>` (rig.js). That pins the article as Melee holds it: `joint_00`'s offset is zeroed and the root is scaled relative to the bone. Fox's is `article: 1`, his own model scale, as Win1's `it_8026BAE8`.
+
+### Link's bow (2026-12-05)
+- The bow was huge and lopsided because of a bad export, not a wrong model. In `models/pluto-bow.glb`, the 142 vertices of the limb mesh (primitive 0) that carry more than one skin weight were stored in the grip joint's local space (joint_03's bind), not model space. That threw the lower limb about 14 Melee units below the grip.
+- Fixed in the file: those positions and normals were moved by joint_03's bind world matrix, using a one-off script. The bow is now about 10.2 units, symmetric about the grip, and 1.17 m in game against Link's 1.8 m.
+- The prop is now on `joint_64` (Melee's RThumbNb; the bow article's bone_attach_id is 1) with `article: 1`. rig.js zeroes `joint_00` through `joint_<attach>` so the attach joint sits on the bone, as `it_80274F48` does.
+- The bow's resting pose is its bind pose. Melee's bow item animations bend the limbs (joints 5/6 and 10/11, with an x-scale of 1.4 on 6/11) and pull the string (joint 8, z down to -8) while charging. They now play.
+  - The data is in `src/characters/pluto-bow-anim.js` (`BOW_ANIM`), exported from the item's 6 state AnimJoints. States 0/1/2 are draw, hold and release; 3-5 are the air versions.
+  - `pluto.js` `bowState` picks the state from his nspecial move (start, Loop, End, Air) and the frame from `FT.f - 1`. The hold state loops.
+  - A prop's optional `anim: { data, at(FT) }` is applied each frame by `poseArticle` in rig.js. Each track replaces that part of the joint's rest TRS, as HSD's AObj does, with rotations in Z·Y·X order. `at` returning null puts the joints back at rest.
+- Other Melee-ripped article glbs could share the export bug. Check them if one looks warped.
+- **Link's secondary (bow) pose (arena.js):**
+  - Between shots he holds `nspecial_start_air` at frame 26 (`BOW_REST`, the user's pick). The menu and viewer preview use the same pose through `aimPose`.
+  - Drawing plays the start on from frame 26, counted by `FT.bowT`, which has no cap. `FT.bow` is still the power and caps at `BOW_FULL`. Past the start's end the draw loops `nspecial_loop_air`, and the release plays `nspecial_end_air`.
+  - The bow item follows with its air states 3/4/5 on the same frame (`bowState` in pluto.js).
+- **Link's bow pose, the user's trim (2026-12-05):**
+  - The user posed `nspecial_start_air` frame 26 in Blender: only the head (`joint_39`) and `joint_40` changed.
+  - The turn from the clip to the user's pose is `CHARS.pluto.upFix` (index.js): per-bone quaternions, post-multiplied onto the clip's local pose. clips.js `animPose` applies it while one of `upFix.clips` (the three air bow clips) is the aim clip, so the whole draw, hold and release carry it.
+  - To redo it, use the scripts in `tools/gun-poses/`:
+    1. `py clip_pose.py models/pluto-anims.glb nspecial_start_air 26 <pose.json>`
+    2. `blender -b -P blend_clip.py -- <pose.json> models/pluto.glb <out.blend> models/pluto-bow.glb joint_64 <bow pose.json>`
+    3. Edit the .blend.
+    4. `blender -b <out.blend> -P read_clip.py -- models/pluto.glb <edit.json>`
+    5. The deltas are `clip⁻¹ · edit` per bone.
+  - The files are in `work folder (temp files)/gun poses/pluto_bow_*`.
+- **Arena leg split fix (clips.js `legSet` / `legPose`), all fighters:**
+  - A leg's top is now any keyed leg bone whose parent isn't a keyed leg bone, including through joints no clip keys. Link's right leg hangs off the hips through `joint_11`, which nothing keys, so it used to inherit the hips' blend toward the aim clip and turn his knee in.
+  - The tops' positions are also mapped onto the legs' hips. With an aim clip up, the legs now match their own clip exactly, measured at 0° on every leg joint.
+  - **Chest turn:** `joint_17` (the chest) is also turned −27.7° about up, the user's number, with `joint_18` riding it. The bones hanging off `joint_18` (19, 39, 51, 69, 72) carry the opposite turn plus `upFix.pos`, offsets in the parent's frame, so they keep their world pose at frame 26.
+  - **Unkeyed bones:** `joint_72` isn't keyed by any clip, so clips.js builds its trim from its rest pose each frame and restores it when the bow is away.
+  - **How it was made:** a scratch script that takes the edit pose, turns 17/18, keeps every other bone's world matrix, then recomputes locals minus the clip's.
+- **Unfinished fighters (2026-12-05):** `WIP_IDS` (registry.js: mario, peach, ganondorf, ness) are left out of bot picks: arena.js `addBot`'s random fighter and the Training CPU picker's list. Their menu buttons were already `hidden` in index.html. The V / controller-back swap still cycles through every fighter. Remove an id from `WIP_IDS` when that fighter is done.
+- **Player outlines (2026-12-05), `src/core/outline.js`:** drawn like Halo Infinite's, as a clean line around each fighter's silhouette in the slot's colour. The line shows through walls, and the hidden body is never filled in. There is no model copy any more: the old normal-pushed shell meshes and the body materials' stencil writes are gone.
+  - After the frame (and bloom) is drawn, `renderOutlines` (main.js) draws each fighter in `OUTLINED` into a mask render target with depth ignored. The skinned meshes use `G.outline` and the rigid props use `G.outlineR`. Each mesh's material is swapped for the mask material and put back afterwards.
+  - A full-screen pass then draws the ring outside the mask: 16 directions at the full and half width, `WIDTH` 2.2 CSS px times the pixel ratio, with coverage as alpha.
+  - fighter.js still sets `G.outline.color` and `.visible`; it's hidden in the menu.
+  - The cost is about 1.8 ms a frame at 1536×1152, against about 3.3 ms for the scene.
+  - Only fighters within `RANGE` (45 m from the camera) and in view are outlined. The mask clear and the edge pass are scissored to the union of their screen rectangles (projected from each model's culling sphere).
+- **8-player lobby performance (2026-12-05):** Training allows 7 CPUs (`MAX_CPUS` in arena.js; cpupick.js disables Add at the cap). `COLORS` in targets.js has 8 slot colours. `?prof` adds sim / anim / misc / draw / out timings (gl.finish waits) to the FPS readout.
+  - **Culling:** fighter meshes are frustum-culled again. `cullSphere` (rig.js) gives each mesh a whole-body bounding sphere: the bind bounds ×1.5 plus 1.5 m, so animation never pops a limb out (`model.userData.cull`).
+  - **Shared skeletons:** GLTFLoader makes one Skeleton per SkinnedMesh. `shareSkeleton` pools identical ones, so each fighter's bone matrices are computed and uploaded once, not once per mesh.
+  - **LOD (Melee's own low-poly models):** each fighter model has its `-lo.glb` beside it (`models/<id>[-<Code>]-lo.glb`, from `MLOD=1 py mrip.py`: the model lookup's lo groups replace the hi ones in the main group). `addLod` loads it and binds its meshes to the hi model's bones by name. `lodFrame` (fighter.js, every tick) switches by camera distance: lo past `LOD_FAR` 24 m, hi again under `LOD_NEAR` 21 m. A fighter in a part state (Samus's morph ball) stays hi. About a tenth of the triangles (Samus ~40%).
+  - **Layers:** the camera sees layer 0. The sun's shadow camera also sees `LAYER_SHADOW` (1). The lo meshes always cast the shadow (layer 1, plus layer 0 when far). The hi meshes cast none and go to `LAYER_OFF` (2) when far. Ragdoll clones hide the lo meshes and put the hi ones back on layer 0 with shadows.
+  - Measured in the pane, 7 bots ~30 m out: 9.0 ms a frame with hi models, 5.7 ms with lo (render plus outlines).
+
+## Samus's double jump (2026-12-05)
+- **Cause:** `faFromAttr` (fighter/framedata.js) never read `maxJumps` from the attributes file. Every other fighter sets `maxJumps` in its own `fa`; Samus's `SAMUS_FA` doesn't, so her `S.FA.maxJumps` was undefined, `FT.jumps` became NaN and `FT.jumps > 0` was never true (Platform, 2D and Arena all read it). Fix: `faFromAttr` now takes `a.maxJumps`, else the base's. All the other attribute files agree with their fighters' own values.
+- Checked by script in Platform: full hop, falling, air jump rises (vel.y -0.06 -> +0.22), a third press does nothing, landing restores 2. `determinismTest()` passes. 2D and Arena use the same field; not played there.
+
+## Online bots, direct connections, net readout (2026-12-05)
+- **Bots online (Arena):** the host adds them in the lobby (`#botAddBtn` / `#botClearBtn`) or mid-match with B. Lobby entries are `NET.players[s] = { ..., bot: true, ready: true }`; a joiner arriving at a full lobby replaces a bot. The host runs their AI (`arenaHooks.botIn`) and sends their inputs as `'in'` with `bot: slot` (session.js: `bots`, `humans()` for acks / frame advantage, `remotes()` for waiting). Mid-match: `botAdd` builds the fighter everywhere out of play (`botDormant`: `FT.dead`), each machine sends `botReady` once it has the model, then the host sends `botGo` with frame f (`rbBotGo`; `doActs` brings it in as f starts, `arenaHooks.botActivate`; a rollback past f takes it out again). Saved states are now matched to fighters by slot (`fs[i].s`); the hash skips dead fighters and includes the slot.
+- Checked with two tabs (driven by a worker timer: background tabs in the pane don't run requestAnimationFrame): a lobby bot plays from GO, a mid-match bot joins on both machines with matching K.O.s; ~2000 frames, 783 rollbacks on the joiner. The host flagged one desync at frame 2040 (about 550 frames after the bot joined): unknown yet whether bots cause it or it's the desync the user already saw without bots.
+- Netcode plan and the direct WebRTC path / F9 readout: `NETCODE-PLAN.md`.
