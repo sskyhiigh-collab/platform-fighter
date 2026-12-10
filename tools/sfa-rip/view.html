@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SFA rip viewer</title>
+<style>html,body{margin:0;background:#223;overflow:hidden}#i{position:fixed;left:6px;top:4px;color:#fff;font:12px monospace}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/"}}</script>
+</head><body><div id="i"></div>
+<!-- Star Fox Assault rips (sfa2glb.py). Usage: tools/sfa-rip/view.html?model=out/s07.glb&eye=0,800,600&at=0,0,0&maxr=400
+     eye / at: camera position and target; maxr: hide nodes whose bounding sphere is bigger (sky domes); fov; drag to orbit. -->
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+const q = new URLSearchParams(location.search), V = (k, d) => (q.get(k) || d).split(',').map(Number);
+const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setSize(innerWidth, innerHeight); document.body.append(R.domElement);
+const S = new THREE.Scene(); S.background = new THREE.Color(0x8fb0d8);
+S.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.9)); const sun = new THREE.DirectionalLight(0xffffff, 0.6); sun.position.set(1, 2, 1); S.add(sun);
+const C = new THREE.PerspectiveCamera(+(q.get('fov') || 55), innerWidth / innerHeight, 1, 40000);
+C.position.fromArray(V('eye', '0,900,900')); const O = new OrbitControls(C, R.domElement); O.target.fromArray(V('at', '0,0,0')); O.update();
+const maxr = +(q.get('maxr') || 1e9);
+window.SCENES = [];
+for (const m of q.get('model').split(',')) new GLTFLoader().load(m, g => {   // (several: comma-separated)
+  g.scene.traverse(o => { if (o.userData && o.userData.sphere && o.userData.sphere[3] > maxr) o.visible = false; if (o.isMesh) o.material.side = THREE.DoubleSide; });
+  g.scene.name = m; S.add(g.scene); SCENES.push(g.scene); document.getElementById('i').textContent = q.get('model'); document.title = 'ready';
+});
+(function f() { requestAnimationFrame(f); R.render(S, C); })();
+window.CAM = C; window.CTL = O;
+</script></body></html>

@@ -139,10 +139,6 @@
    68,
    73,
    74
-  ],
-  "idle_front": [
-   90,
-   4
   ]
  },
  "dk": {
@@ -419,7 +415,30 @@
    "dspecial_air": 313,
    "dspecial_air_end": 314,
    "dspecial_end_air": 315,
-   "dspecial_air_end_air": 316
+   "dspecial_air_end_air": 316,
+   "sword_jab": 108,
+   "sword_ftilt": 109,
+   "sword_fsmash": 110
+  },
+  "overlay": {
+   "sword_jab_air": [
+    108,
+    "Fall",
+    [
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16
+    ]
+   ]
   }
  },
  "ness": {

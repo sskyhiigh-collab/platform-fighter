@@ -10,6 +10,9 @@ import { scene } from '../core/renderer.js';
 import { addMeshCollider, buildCollision } from '../world/collision.js';
 import { MESA, buildMesa, mesaFrame } from './mesa.js';
 import { MELEE_MAPS } from './melee-maps.js';
+import { CORNERIA, buildCorneria } from './corneria.js';
+import { TESTRANGE, buildTestRange } from './testrange.js';
+import { ammoPack, packY, snapAmmo } from './ammo.js';
 
 const O = new THREE.Vector3(600, 0, 600);
 // ARENA: the map in play (its fields are swapped by useMap); Foundry is built here, Red Mesa (mesa.js) on first use
@@ -91,23 +94,24 @@ function pack(x, y, z, heal) {
   m.position.set(x, y + 0.9, z); G.add(m);
   ARENA.packs.push({ x: O.x + x, y: O.y + y, z: O.z + z, heal, t: 0, m });
 }
-for (const s of [-1, 1]) { pack(s * 29.5, 6, 0, 50); pack(0, 3.6, s * 24, 50); }
+for (const s of [-1, 1]) { pack(s * 29.5, 6, 0, 50); pack(0, 3.6, s * 24, 50); ammoPack(ARENA, G, s * 20, 0, s * 6); }
+snapAmmo(ARENA);
 
 // Spawn points (world): tower tops, the ground east and west, the north and south ends
 for (const [x, y, z] of [[-24, 6, -24], [24, 6, 24], [24, 6, -24], [-24, 6, 24], [-24, 0, 0], [24, 0, 0], [0, 0, -29], [0, 0, 29]]) ARENA.spawns.push(new THREE.Vector3(O.x + x, O.y + y, O.z + z));
 
 // Per-frame visuals: spin the packs, pulse the pad beams
 function foundryFrame(t) {
-  for (const p of ARENA.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * 1.8; p.m.position.y = p.y - O.y + 0.9 + Math.sin(t * 2.4) * 0.12; }
+  for (const p of ARENA.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * (p.ammo ? 0.9 : 1.8); p.m.position.y = p.y - O.y + packY(p, t); }
   for (const p of ARENA.pads) p.beam.material.opacity = 0.14 + 0.08 * Math.sin(t * 5);
 }
 
 // ---------- Maps ----------
 const FOUNDRY = { ...ARENA, frame: foundryFrame };
-export const TEST_MAPS = new Set(['foundry', 'mesa']);   // test maps: the stage select's lower row; never in lobby votes
-export const MAPS = { foundry: FOUNDRY, mesa: MESA, ...MELEE_MAPS };   // the Melee-themed maps: melee-maps.js
+export const TEST_MAPS = new Set(['foundry', 'mesa', 'testrange', 'corneria']);   // test maps: the stage select's lower row; never in lobby votes
+export const MAPS = { foundry: FOUNDRY, mesa: MESA, ...MELEE_MAPS, corneria: CORNERIA, testrange: TESTRANGE };   // the Melee-themed maps: melee-maps.js; Star Fox Assault's: corneria.js
 export function useMap(id) {
-  const M = id === 'mesa' ? buildMesa() : MELEE_MAPS[id] ? MELEE_MAPS[id].build() : FOUNDRY;
+  const M = id === 'mesa' ? buildMesa() : id === 'corneria' ? buildCorneria() : id === 'testrange' ? buildTestRange() : MELEE_MAPS[id] ? MELEE_MAPS[id].build() : FOUNDRY;
   for (const m of Object.values(MAPS)) m.group.visible = false;
   for (const k of Object.keys(ARENA)) delete ARENA[k];
   Object.assign(ARENA, M);

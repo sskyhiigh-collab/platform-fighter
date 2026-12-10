@@ -4,8 +4,8 @@ import { S } from '../state.js';
 import { groundAt, insideSolid, sphereVsWorld } from '../world/collision.js';
 import { SOUNDS_COMMON, sfx, sfxLand } from '../core/audio.js';
 import { IN } from '../core/input.js';
-import { FT, hsp, say, setState } from './state.js';
-import { dustRing, startMove } from './actions.js';
+import { WD_SLIDE_T, FT, hsp, say, setState } from './state.js';
+import { dustRing, startMove, wdLag } from './actions.js';
 import { hitGround, wallTech } from './recovery.js';
 import { arenaBounce, arenaLand, arenaLCancel, arenaWall } from '../arena/arena.js';
 
@@ -34,8 +34,11 @@ function resolveBody() {
 }
 function leaveGround() {
   FT.grounded = false; FT.vel.y = 0; FT.jumps = S.FA.maxJumps - 1; FT.ff = false; FT.airAnim = 'fall'; FT.airF = 99;
+  // a tech roll (arena, sped up 4x) off an edge: not flung across the map. Only tech rolls: a dodge roll off an edge keeps
+  // all its speed (slidedashing, the user's movement tech: dodge forward at a platform's edge)
+  if (S.arena && FT.state === 'roll' && FT.rollClip && FT.rollClip.startsWith('tech_roll_')) { const h = Math.hypot(FT.vel.x, FT.vel.z), cap = 0.3; if (h > cap) { FT.vel.x *= cap / h; FT.vel.z *= cap / h; } FT.rollClip = null; FT.rollSp = 1; }
   if (FT.state === 'attack' && FT.move && FT.move.offEdge) { if (typeof FT.move.offEdge === 'function') FT.move.offEdge(); else startMove(FT.move.offEdge); }   // e.g. sliding off the edge mid-move (a function: its own swap)
-  else if (FT.state !== 'airdodge' && FT.state !== 'hitstun') setState('air');
+  else if (FT.state !== 'airdodge' && FT.state !== 'hitstun' && FT.state !== 'carry') setState('air');   // (cargo: falls still holding them)
 }
 function landNow() {
   const vy = FT.vel.y, s = FT.state;
@@ -47,9 +50,10 @@ function landNow() {
   FT.ledgeFresh = true; FT.landN = (FT.landN || 0) + 1;   // (landings counted: a once-per-air-trip move compares against it)
   if (S.arena && (s === 'air' || s === 'airdodge' || s === 'wallrun' || s === 'wallclimb')) { arenaLand(); return; }   // arena: no landing lag
   FT.vel.y = 0; FT.grounded = true; FT.ff = false; FT.jumps = S.FA.maxJumps; FT.kbN = 0;
+  if (s === 'carry') { dustRing(8, 1.5); if (!sfx(SOUNDS_COMMON.land, 0.4)) sfxLand(0.4); return; }   // cargo: lands back in carry, no lag
   let lag = S.FA.landLag, clip = 'land', fit = false;
   FT.sideUsed = false;
-  if (s === 'aerial' && FT.move.onLand) { FT.move.onLand(vy); return; }   // vy: the speed it came down at   // the move turns into its landing move
+  if (s === 'aerial' && FT.move.onLand && FT.move.onLand(vy) !== false) return;   // vy: the speed it came down at; the move turns into its landing move (false: it only noted the landing, which goes on as normal)
   if (s === 'aerial' && FT.move.special) lag = FT.move.acFrom && FT.f >= FT.move.acFrom ? S.FA.landLag : FT.move.landLag ?? 20;   // acFrom: landing in the end lag auto-cancels
   else if (s === 'aerial') {
     const m = FT.move;
@@ -59,7 +63,7 @@ function landNow() {
     }
   } else if (s === 'airdodge' || s === 'fallspecial') {
     lag = s === 'fallspecial' && FT.helpLag || 10;   // helpLag: the move's own FallSpecial landing lag
-    if (s === 'airdodge' && hsp() > 0.1) { say('Wavedash'); FT.slideT = 44; FT.slideHold = IN.mag > 0.25; }
+    if (s === 'airdodge' && hsp() > 0.1) { say('Wavedash'); FT.slideT = WD_SLIDE_T; FT.slideHold = IN.mag > 0.25; lag = wdLag(lag); }
   }
   setState('land'); FT.lag = lag; FT.landClip = clip; FT.landFit = fit;
   const st = Math.min(1, -vy / 0.3);

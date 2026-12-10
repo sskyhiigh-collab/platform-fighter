@@ -22,10 +22,12 @@ import { grabSet } from '../fighter/grabs.js';
 import { startMove } from '../fighter/actions.js';
 import { MU } from '../fighter/melee.js';
 import { fromFD as buildMove, nameMoves, pummelFD } from '../fighter/framedata.js';
-import { fireChargeShot, fireMissile, dropSamusBomb, gearModel } from '../fighter/projectiles.js';
+import { spawnExplosion } from '../core/particles.js';
+import { fireChargeShot, fireMissile, dropSamusBomb, gearModel, gearPreload, cshotPose } from '../fighter/projectiles.js';
 import { CH_SND, charSfx } from '../fighter/sounds.js';
-import { sfxStop } from '../core/audio.js';
+import { sfx, sfxStop } from '../core/audio.js';
 import { SAMUS_FD as FD } from './samus-frames.js';
+import { wrap } from '../core/util.js';
 
 // Melee's joints (PlCo.dat's parts table for kind 13): 02 the hips, 19 the chest, 41 the head; left arm 25-27, right arm
 // (the cannon) 47-49; left leg 06-10, right leg 13-17
@@ -70,6 +72,14 @@ const full = () => (FT.ssC || 0) >= 7;
 // the charging hum: one of five by level (ftsamusspecialn.c), restarted as each level is reached
 const hum = () => { const l = CH_SND().charge; sfxStop(FT.humH); FT.humH = l ? charSfx(l[Math.min(4, Math.floor(5 * (FT.ssC || 0) / 7))], 0.45) : null; };
 const humOff = () => { sfxStop(FT.humH); FT.humH = null; };
+// The arena cannon's charge (arena.js placeWeapon, every frame, the fighter bound): the same five hums by its charge k
+// (0-1), heard from where she stands, each restarted as its level comes; off (cut short) the moment the charge ends
+export function cannonHum(on, k = 0) {
+  if (!on) { if (FT.cHumH) sfxStop(FT.cHumH); FT.cHumH = null; FT.cHumL = -1; return; }
+  const t = CH_SND(), i = Math.min(4, Math.floor(5 * k));
+  if (FT.cHumH && FT.cHumL === i) return;
+  sfxStop(FT.cHumH); FT.cHumL = i; FT.cHumH = t.charge ? sfx([t.dir + '/' + t.charge[i]], 0.45, 1, FT.pos) : null;
+}
 M.nspecial.tick = () => { friction(S.FA.friction); return true; };
 M.nspecial.then = () => full() ? 'nspecialShoot' : 'nspecialCharge';
 // Melee's model effects (EfSsData.dat, efalt.c): 0 Screw Attack (1154, on YRotN, turned and scaled with her), 1 the
@@ -77,14 +87,21 @@ M.nspecial.then = () => full() ? 'nspecialShoot' : 'nspecialCharge';
 const FX = 'models/samus-effects.glb'; fxLoad(FX);
 const mScale = () => S.GLB.model ? S.GLB.model.scale.x : 0.11;
 // while charging, the shot sits on her cannon, growing by level (itsamuschargeshot.c: 0.5 -> 2.0 over the 7 levels)
+// (k: the charge, 0-1; the arena's cannon passes its own)
 const _bp = new THREE.Vector3();
-function chargeBall(on) {
+// at: where the ball sits (world; the arena passes the cannon's muzzle), else her right hand
+export function chargeBall(on, k = (FT.ssC || 0) / 7, at, flash = on) {
+  if (flash && !FT.chFlash) FT.chT = FT.t;   // (the blink starts lit, on the frame the charge does)
+  FT.chFlash = !!flash;   // while charging she flashes like a charging smash (fighter.js); flash: from the click (arena), before the ball
   let b = fRoot.userData.ssBall;
   if (on && !b && (b = gearModel('cshot'))) { fRoot.add(b); fRoot.userData.ssBall = b; }
   if (!b) return;
   b.visible = on; if (!on) return;
-  fRoot.updateMatrixWorld(true); b.position.copy(fRoot.worldToLocal(jointWorld('fistR', _bp)));
-  b.scale.setScalar(mScale() * (0.5 + 1.5 * (FT.ssC || 0) / 7) / fRoot.scale.x);
+  // (at: the arena cannon's muzzle; else her cannon's tip, joint_51: her rig's fistR is the elbow)
+  fRoot.updateMatrixWorld(true); const tip = !at && S.GLB.model && S.GLB.model.getObjectByName('joint_51');
+  b.position.copy(fRoot.worldToLocal(at ? _bp.copy(at) : tip ? tip.getWorldPosition(_bp) : jointWorld('fistR', _bp)));
+  b.scale.setScalar(mScale() * (0.5 + 1.5 * k) / fRoot.scale.x);   // itsamuschargeshot.c: 0.5 -> 2.0 over the levels
+  cshotPose(b, FT.t);
 }
 M.nspecialCharge.tick = () => {
   friction(S.FA.friction); chargeBall(true);
@@ -104,12 +121,25 @@ for (const s of ['', 'Air']) {
 }
 M.nspecialAir.then = () => 'nspecialShootAir';
 
+// ---------- Forward air: its script's graphic effect 1041 on the cannon (bone 49) on frames 6, 13, 20, 27 and 32, the
+// little fiery bursts along the arc. Drawn as small explosions just past the cannon's tip (joint_51), no sound of
+// their own (the move has its sound). Stand-ins for Melee's particle effect.
+const _fa = new THREE.Vector3(), _fb = new THREE.Vector3();
+M.fair.onGfx = e => {
+  if (e[2] !== 1041 || !S.GLB.model) return;
+  const tip = S.GLB.model.getObjectByName('joint_51'), arm = S.GLB.model.getObjectByName('joint_49'); if (!tip) return;
+  tip.getWorldPosition(_fa); if (arm) _fa.addScaledVector(_fb.subVectors(_fa, arm.getWorldPosition(_fb)).normalize(), 0.25);
+  spawnExplosion(_fa, 0.28, false);
+};
+
 // ---------- Missile ----------
 for (const n of ['sspecialHoming', 'sspecialSmash', 'sspecialHomingAir', 'sspecialSmashAir']) {
   const sup = /Smash/.test(n), inAir = /Air$/.test(n), at = !inAir ? 22 : sup ? 15 : 24;
+  M[n].arenaMob = true;   // arena: fired on the run, and in the air without the stall
   M[n].tick = f => {
-    if (f === 1 && inAir) { FT.vel.y = 0; FT.vel.x *= 0.5; FT.vel.z *= 0.5; }
     if (f === at) fireMissile(sup);
+    if (S.arena) return false;
+    if (f === 1 && inAir) { FT.vel.y = 0; FT.vel.x *= 0.5; FT.vel.z *= 0.5; }
     if (inAir && f < at) { FT.vel.y = Math.max(FT.vel.y - U(0.0025), -U(0.6)); return true; }   // the stall
     return false;
   };
@@ -129,7 +159,8 @@ M.uspecialAir.tick = f => { if (f === 1) { screwFx(); screwUp(); } return false;
 // frame 3 state 1 (DObj 19), 10 state 2 (DObj 39), 43 state 1, 49 state 0 (her body). PlSs.dat model lookup, ftData x8.
 // The states come from the scripts' Change Model State events (fighter/events.js, FT.evMs).
 export const SAMUS_PARTS = { 1: [19], 2: [39] };
-M.dspecial.tick = f => { if (f === 10) dropSamusBomb(); friction(S.FA.friction); return true; };
+M.dspecial.tick = f => { if (f === 10) dropSamusBomb(); if (S.arena) return false; friction(S.FA.friction); return true; };
+M.dspecial.arenaMob = M.dspecialAir.arenaMob = true;   // arena: she rolls around while laying it (the stick drives her, stateMachine.js arenaMobile)
 M.dspecialAir.tick = f => { if (f === 1) FT.vel.y = U(0.9); if (f === 10) dropSamusBomb(); return false; };
 // Bomb Jump: her own blast pops her up, the stick tilting it up to 45 degrees (special attributes 0x4, 0x8)
 function bombJump() {
@@ -153,6 +184,17 @@ Object.assign(SAMUS_MOVES, grabSet({
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
 M.fthrow.throw.f = 16; M.bthrow.throw.f = 12; M.uthrow.throw.f = 32; M.dthrow.throw.f = 22;
+// Arena: the only grab she can move in. She keeps running (arenaMob, at GRAB_MOB of her speed; the beam and its grab box
+// are placed from her position and facing every frame, so they go with her) and the beam turns toward the crosshair
+// by at most GRAB_TURN a frame while it's out. Its end lag is cut (arenaIasa): she can act GRAB_LAG frames after the
+// beam is back in (grab 62 of 93, dash grab 58 of 73), still long enough to punish a miss.
+const GRAB_MOB = 0.6, GRAB_TURN = 0.025, GRAB_LAG = { grab: 7, dashgrab: 11 };
+for (const [n, g] of [['grab', M.grab], ['dashgrab', M.dashgrab]]) {
+  Object.assign(g, { arenaMob: true, mobK: GRAB_MOB, arenaIasa: g.hook.back + GRAB_LAG[n] });
+  g.tick = f => { if (S.arena && f <= g.hook.hold) FT.yaw += Math.max(-GRAB_TURN, Math.min(GRAB_TURN, wrap(IN.ay - FT.yaw))); return false; };
+}
 nameMoves(SAMUS_MOVES);
 export const SAMUS_ROOTV = {};
 export const samusBombJump = bombJump;
+
+setTimeout(() => gearPreload('samus'), 0);   // her Charge Shot, Missile and Bomb models (CHARS.samus.gear), ready before the first shot

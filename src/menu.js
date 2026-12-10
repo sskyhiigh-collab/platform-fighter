@@ -7,6 +7,10 @@ import { camera, scene } from './core/renderer.js';
 import { SND_OPTS, VOL, initAudio, menuMusic, narrate, setSndOpt, setVolume, sfx, SOUNDS_COMMON } from './core/audio.js';
 import { MOUSE, setMouseSens } from './core/input.js';
 import { openControls } from './controls-menu.js';
+import { achHooks, achList, achStamp, openAch, skinUnlocked } from './achievements.js';
+import { renderSkins, saveSkin, savedSkin, setCharacter, skinHooks, skinsOf } from './fighter/registry.js';
+import { SKIN_WEAPON_TEXT, WEAPON_TEXT } from './weapon-descriptions.js';
+import { texUrl } from './core/util.js';
 import { FT, setState } from './fighter/state.js';
 import { CHARS } from './fighter/registry.js';
 import { fighterSpawnAt, fighterTick } from './fighter/fighter.js';
@@ -16,12 +20,18 @@ import { dRoot } from './fighter/dummy.js';
 import { NET } from './net/net.js';
 import { TEST_MAPS } from './arena/map.js';
 
-import { MAP_TEXT, MODE_TEXT, PAGE_TEXT } from './descriptions.js';
+import { MAP_TEXT, MODE_TEXT, PAGE_TEXT, flavorImage, imageOnly } from './descriptions.js';
 import { initMenu3d, menu3dFrame } from './menu3d.js';
 import { fighterStats, previewWeapon, hideWeapon } from './arena/arena.js';
 import { glyphs } from './hud-glyphs.js';
 const $ = id => document.getElementById(id);
 const overlay = $('overlay'), barEl = $('mmBar'), nameEl = $('mmName'), createBtn = $('createBtn');
+// the info box's text, and under it the picture some flavour lines carry (descriptions.js FLAVOR_IMAGES), scaled to the box
+function setBar(text) {
+  const src = flavorImage(text), only = imageOnly(text);
+  barEl.textContent = only ? '' : text; barEl.classList.toggle('img-only', only);
+  if (src) { const img = document.createElement('img'); img.className = 'mm-bar-img'; img.src = src; img.alt = ''; barEl.appendChild(img); }
+}
 
 // ---------- Game modes, then maps ----------
 // (the text itself: src/descriptions.js)
@@ -40,6 +50,31 @@ function showPrev(id) {
   if (!id || gameMode !== 'arena') { prevEl.hidden = true; return; }
   prevImg.src = 'previews/maps/' + id + '.jpg'; prevName.textContent = MODES[gameMode].maps[id].name; prevEl.hidden = false;
 }
+// A stage select grid (the main menu's map step, and a room's lobby: online.js): an icon per map (its preview still,
+// cropped square; its name where there's no still), the test maps (TEST_MAPS) on rows of their own under a heading.
+// el: the .mm-stages box (emptied first); maps: id -> { name }; pick(id) on a click. Returns the buttons.
+export function stageGrid(el, maps, pick) {
+  el.textContent = '';
+  const rows = [[], []];
+  for (const [id, M] of Object.entries(maps)) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.map = id; b.title = M.name; b.setAttribute('aria-label', M.name);
+    const img = document.createElement('img'); img.src = 'previews/maps/' + id + '.jpg'; img.alt = ''; img.addEventListener('error', () => { img.remove(); b.textContent = M.name; });
+    b.append(img); b.addEventListener('click', () => pick(id)); rows[TEST_MAPS.has(id) ? 1 : 0].push(b);
+  }
+  rows.forEach((r, i) => {
+    if (!r.length) return;
+    if (i) { const h = document.createElement('p'); h.className = 'mm-stage-head'; h.textContent = 'Test maps'; el.append(h); }   // (the test maps under a heading of their own)
+    const d = document.createElement('div'); d.className = 'mm-stage-row'; d.append(...r); el.append(d);
+  });
+  return [...rows[0], ...rows[1]];
+}
+// A room's lobby: show its map (still and description) as it changes; online.js calls this on every lobby redraw
+let lobbyShown = null;
+export function lobbyMapShow(id) {
+  if (id === lobbyShown || !MODES.arena.maps[id]) return;
+  lobbyShown = id; setBar(MODES.arena.maps[id].text); showPrev(id);
+}
+export function lobbyMapReset() { lobbyShown = null; }
 // The menu is laid out for a window about 1280 x 900 and scaled up as one piece for larger ones, so on a desktop
 // screen the panels grow with it instead of sitting small in the corners.
 initMenu3d($('mmBg'));
@@ -48,7 +83,7 @@ addEventListener('resize', fitMenu); fitMenu();
 function pickMap(id) {
   gameMap = id;
   for (const b of mapList.querySelectorAll('[data-map]')) b.setAttribute('aria-pressed', String(b.dataset.map === id));
-  barEl.textContent = MODES[gameMode].maps[id].text;
+  setBar(MODES[gameMode].maps[id].text);
   showPrev(id);
   NET.mode = gameMode; NET.map = gameMode === 'arena' ? id : NET.map || 'foundry';   // a room created now starts in this mode and map (the host can still change them)
   save();
@@ -60,7 +95,7 @@ if (OTHER.has(gameMode)) { gameMode = 'arena'; gameMap = 'foundry'; }
 function showOther(on) {   // "Other": Platform and 2D side view
   modesEl.hidden = on; otherEl.hidden = !on; mapsEl.hidden = true; showPrev(null);
   tabEl.textContent = on ? 'Other' : 'Game mode';
-  barEl.textContent = on ? PAGE_TEXT.other : MODES[gameMode].text;
+  setBar(on ? PAGE_TEXT.other : MODES[gameMode].text);
 }
 otherBtn?.addEventListener('click', () => showOther(true));
 $('otherBack').addEventListener('click', () => showOther(false));
@@ -69,21 +104,10 @@ function showMaps(on) {   // the second step: this mode's maps, Training / Creat
   modesEl.hidden = on || sub; otherEl.hidden = on || !sub; mapsEl.hidden = !on;
   tabEl.textContent = on ? 'Map' : sub ? 'Other' : 'Game mode';
   otherBtn?.setAttribute('aria-pressed', String(sub));
-  if (!on) { barEl.textContent = MODES[gameMode].text; showPrev(null); return; }
+  if (!on) { setBar(MODES[gameMode].text); showPrev(null); return; }
   // Stage select: an icon per map (its preview still, cropped square), Melee's stages on top and the test maps
   // (Foundry, Red Mesa) on their own row below; the picked map's name and full still show in the side panel
-  mapList.textContent = '';
-  const rows = [[], []];
-  for (const [id, M] of Object.entries(MODES[gameMode].maps)) {
-    const b = document.createElement('button'); b.type = 'button'; b.dataset.map = id; b.title = M.name; b.setAttribute('aria-label', M.name);
-    const img = document.createElement('img'); img.src = 'previews/maps/' + id + '.jpg'; img.alt = ''; img.addEventListener('error', () => { img.remove(); b.textContent = M.name; });
-    b.append(img); b.addEventListener('click', () => pickMap(id)); rows[TEST_MAPS.has(id) ? 1 : 0].push(b);
-  }
-  rows.forEach((r, i) => {
-    if (!r.length) return;
-    if (i) { const h = document.createElement('p'); h.className = 'mm-stage-head'; h.textContent = 'Test maps'; mapList.append(h); }   // (the test maps under a heading of their own)
-    const d = document.createElement('div'); d.className = 'mm-stage-row'; d.append(...r); mapList.append(d);
-  });
+  stageGrid(mapList, MODES[gameMode].maps, pickMap);
   pickMap(MODES[gameMode].maps[gameMap] ? gameMap : Object.keys(MODES[gameMode].maps)[0]);
 }
 function pickMode(m) {
@@ -135,11 +159,19 @@ for (const box of document.querySelectorAll('[data-vol]')) {
 for (const box of document.querySelectorAll('[data-vol]')) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'ctrl-open'; b.textContent = 'Controls…';
   b.addEventListener('click', () => openControls(true)); box.append(b);
+  const a = document.createElement('button'); a.type = 'button'; a.className = 'ctrl-open'; a.textContent = 'Achievements…';   // (achievements.js)
+  a.addEventListener('click', () => openAch(true)); box.append(a);
 }
+achHooks.closed = () => renderSkins();
 const optsEl = $('mmOpts'), optsBtn = $('optsBtn');
-function showOpts(on) { modesEl.hidden = on; optsEl.hidden = !on; tabEl.textContent = on ? 'Options' : 'Game mode'; if (!on) barEl.textContent = MODES[gameMode].text; else barEl.textContent = PAGE_TEXT.options; }
+function showOpts(on) { modesEl.hidden = on; optsEl.hidden = !on; tabEl.textContent = on ? 'Options' : 'Game mode'; setBar(on ? PAGE_TEXT.options : MODES[gameMode].text); }
 optsBtn.addEventListener('click', () => showOpts(true));
 $('optsBack').addEventListener('click', () => showOpts(false));
+// Escape in the pre-game Options goes back to the main menu (not while the controls dialog is open: Escape closes that first)
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || optsEl.hidden || overlay.hidden || document.querySelector('.ctrlm:not([hidden])')) return;
+  e.preventDefault(); showOpts(false);
+}, true);
 $('gmOpts').addEventListener('click', () => { const v = $('gmVol'); v.hidden = !v.hidden; $('gmOpts').setAttribute('aria-expanded', String(!v.hidden)); });
 
 // ---------- Sounds: a click on any menu button, "back" on leaving; the first touch of the page starts audio ----------
@@ -173,12 +205,17 @@ const fbox = $('fbox'), fbHp = $('fbHp'), fbSpd = $('fbSpd'), fbGun = $('fbGun')
 function showWeapon(w) {
   S.wpnPreview = w === 1 && !!fighterStats().gun;
   for (const b of fbBtns) b.setAttribute('aria-pressed', String(+b.dataset.w === (S.wpnPreview ? 1 : 0)));
-  spin.yaw = -0.3; spin.wait = 0; fbox.classList.toggle('spin', S.wpnPreview);
+  spin.yaw = spinStart(); spin.wait = 0; fbox.classList.toggle('spin', S.wpnPreview);
   if (shown) pose();
 }
 for (const b of fbBtns) b.addEventListener('click', () => showWeapon(+b.dataset.w));
 // The weapon preview turns slowly on its own; dragging in the box turns it by hand (and it waits a moment before turning on)
 const spin = { yaw: -0.3, drag: null, wait: 0 };
+// where the secondary's turn starts (radians; 0 faces the camera, negative turns toward screen left); -0.3 unless set here
+const SPIN_START = { dk: -1.1 };   // (DK: side-on, the Coconut Gun pointing left)
+// the win poses the menu may show (all three in matches): DK's flex (3) spreads past the fighter box
+const MENU_WINS = { dk: [1, 2] };
+const spinStart = (id = S.charId) => SPIN_START[id] ?? -0.3;
 fbox.addEventListener('pointerdown', e => {
   if (!S.wpnPreview || e.button !== 0 || e.target.closest('button')) return;
   spin.drag = { x: e.clientX, yaw: spin.yaw, id: e.pointerId }; fbox.setPointerCapture(e.pointerId); fbox.classList.add('grab'); e.preventDefault();
@@ -199,28 +236,78 @@ function frameBox() {
   // (placed by the bar's one-line height, so a long line that wraps doesn't push the box down: the bar stops short of it instead)
   // (on a narrow screen the box sits right under the bar, so there it still goes below the bar's full height)
   const mode = document.querySelector('.mm-panel').getBoundingClientRect();
-  const left = Math.max(mode.right + 40, fp.left - fp.width * 0.5, prev ? side.right + 30 : 0);   // (out to the left, short of the Game mode panel)
+  let left = Math.max(mode.right + 40, fp.left - fp.width * 0.5, prev ? side.right + 30 : 0);   // (out to the left, short of the Game mode panel)
+  if (!prev && fp.right - (side.right + 20) >= fp.width * 0.9) left = Math.max(left, side.right + 20);   // (the info box keeps its full width, as in a window, when the display still has room: fullscreen)
   const room = left - 20 - side.left, beside = !prev && room >= 150;
   const k = bar.width / (barEl.offsetWidth || 1) || 1;   // (the menu is scaled up on big screens: screen px per CSS px)
   const maxW = beside ? room / k + 'px' : '';   // the bar ends just before the display box
   if (barEl.style.maxWidth !== maxW) barEl.style.maxWidth = maxW;
   const bcs = getComputedStyle(barEl), barH = !beside ? barEl.getBoundingClientRect().height : k * (parseFloat(bcs.lineHeight) + parseFloat(bcs.paddingTop) + parseFloat(bcs.paddingBottom) + parseFloat(bcs.borderTopWidth) + parseFloat(bcs.borderBottomWidth));
   const top = Math.max(side.top, 0) + barH + 30, bottom = fp.top - 30, right = fp.right, h = bottom - top;
-  if (h < 90) { fbox.style.display = 'none'; camera.clearViewOffset(); camera.zoom = 1; camera.updateProjectionMatrix(); return; }
+  if (h < 90) { fbox.style.display = 'none'; $('fbFig').hidden = true; camera.clearViewOffset(); camera.zoom = 1; camera.updateProjectionMatrix(); return; }
   Object.assign(fbox.style, { display: '', left: left + 'px', top: top + 'px', width: (right - left) + 'px', height: h + 'px', right: 'auto' });
+  // wide: achievements on the left, the fighter in its own box in the middle (.fb-figure), stats and weapons on the right;
+  // narrow: the fighter a little left of centre as before, no achievements
+  const wide = right - left >= 700 && h >= 340; fbox.classList.toggle('wide', wide);   // (the box's own px: its text isn't scaled with the menu)
+  const fig = wide ? fbox.querySelector('.fb-figure').getBoundingClientRect() : null, fe = $('fbFig');
+  fe.hidden = !fig; if (fig) Object.assign(fe.style, { left: fig.left + 'px', top: fig.top + 'px', width: fig.width + 'px', height: fig.height + 'px' });
   camera.clearViewOffset(); camera.zoom = 1; camera.aspect = W / H; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
   _a.set(0, 0, 0).project(camera); _b.set(0, 2.4, 0).project(camera);   // (2.4 m fits the tallest win poses)
-  camera.zoom = Math.min(3, (h - 16) / ((_b.y - _a.y) / 2 * H)); camera.updateProjectionMatrix();
+  camera.zoom = Math.min(3, ((fig ? fig.height : h) - 16) / ((_b.y - _a.y) / 2 * H)); camera.updateProjectionMatrix();
   _a.set(0, 0, 0).project(camera);
   const fx = (_a.x + 1) / 2 * W, fy = (1 - _a.y) / 2 * H;
-  camera.setViewOffset(W, H, fx - (left + (right - left) * 0.42), fy - (bottom - 10), W, H); camera.aspect = W / H; camera.updateProjectionMatrix();
+  const cx = fig ? fig.left + fig.width / 2 : left + (right - left) * 0.42, cy = fig ? fig.bottom - 8 : bottom - 10;
+  camera.setViewOffset(W, H, fx - cx, fy - cy, W, H); camera.aspect = W / H; camera.updateProjectionMatrix();
 }
 function fboxFrame() {
-  if (fbFor === S.charId) return; fbFor = S.charId;
+  const key = S.charId + ':' + S.skin + ':' + achStamp();
+  if (fbFor === key) return; fbFor = key;
   const st = fighterStats(); glyphs(fbHp, st.hp + 'H', 'dmg'); fbHp.setAttribute('aria-label', st.hp + ' HP');
   fbSpd.textContent = st.speed.toFixed(1); fbGun.textContent = st.gun || 'None'; fbGunBtn.disabled = !st.gun;
   if (!st.gun && S.wpnPreview) showWeapon(0);
+  // the flavour text under each button (weapon-descriptions.js; an achievement skin can have its own)
+  const sk = skinsOf(S.charId)[S.skin] || {}, own = WEAPON_TEXT[S.charId] || {}, alt = sk.ach && SKIN_WEAPON_TEXT[S.charId + ':' + sk.code] || {};
+  linkText($('fbMeleeTxt'), alt.melee ?? own.melee ?? ''); linkText($('fbGunTxt'), alt.secondary ?? own.secondary ?? '');
+  achPanel();
 }
+// Flavour text with [text](https://…) links (weapon-descriptions.js); built as nodes, never as HTML
+function linkText(el, s) {
+  el.textContent = ''; let i = 0;
+  for (const m of s.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+    el.append(s.slice(i, m.index));
+    const a = document.createElement('a'); a.href = m[2]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = m[1]; el.append(a);
+    // (the game's own click handling stops a plain click following it: open the tab here, never in this one)
+    a.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); window.open(a.href, '_blank', 'noopener'); });
+    i = m.index + m[0].length;
+  }
+  el.append(s.slice(i));
+}
+// The achievements (achievements.js): a bar each, the total toward the skin, and the skin's button. A locked skin can be
+// previewed (shown on the fighter, not saved); leaving the menu puts the saved skin back (hide)
+const achIx = () => skinsOf(S.charId).findIndex(s => s.ach);
+function achPanel() {
+  const L = achList(S.charId), list = $('fbAchList'); list.textContent = '';
+  for (const a of L) {
+    const li = document.createElement('li'); li.className = a.done ? 'done' : '';
+    li.innerHTML = '<div><b></b><em></em></div><small></small><div class="fb-bar"><i></i></div>';
+    li.querySelector('b').textContent = a.name; li.querySelector('em').textContent = a.n + '/' + a.goal; li.querySelector('small').textContent = a.text;
+    li.querySelector('i').style.width = (100 * a.n / a.goal) + '%'; list.append(li);
+  }
+  const got = L.reduce((s, a) => s + a.n / a.goal, 0) / (L.length || 1);
+  $('fbAchBar').style.width = (100 * got) + '%';
+  const i = achIx(), s = skinsOf(S.charId)[i], b = $('fbSkin'), open = s && skinUnlocked(s);
+  b.hidden = !s; if (!s) return;
+  $('fbSkinImg').src = texUrl(s.icon); $('fbSkinName').textContent = s.name;
+  b.classList.toggle('locked', !open); b.setAttribute('aria-pressed', String(S.skin === i));
+  b.title = open ? 'Use ' + s.name : 'Locked: preview ' + s.name + ' (complete all three achievements to use it)';
+}
+$('fbSkin').addEventListener('click', () => {
+  const i = achIx(), s = skinsOf(S.charId)[i]; if (!s) return;
+  if (S.skin === i) { const n = savedSkin(S.charId); setCharacter(S.charId, n === i ? 0 : n); }   // (clicked again: back to the saved skin)
+  else if (skinUnlocked(s)) { saveSkin(S.charId, i); if (skinHooks.pick) skinHooks.pick(i); else setCharacter(S.charId, i); }
+  else setCharacter(S.charId, i);   // a preview only: not saved, and never sent to a lobby
+  pose();
+});
 function show() {
   if (shown) return; shown = true;
   look.bg = scene.background && scene.background.getHex(); look.fog = scene.fog && scene.fog.color.getHex();
@@ -234,7 +321,8 @@ function show() {
 function hide() {
   if (!shown) return; shown = false;
   document.body.classList.remove('menu');
-  camera.clearViewOffset(); camera.zoom = 1; camera.updateProjectionMatrix(); fbox.removeAttribute('style');
+  camera.clearViewOffset(); camera.zoom = 1; camera.updateProjectionMatrix(); fbox.removeAttribute('style'); $('fbFig').hidden = true;
+  if (!skinUnlocked(skinsOf(S.charId)[S.skin])) setCharacter(S.charId, savedSkin(S.charId));   // (a locked skin's preview: into the game with the saved one)
   if (S.wpnPreview) { S.wpnPreview = false; fbox.classList.remove('spin', 'grab'); spin.drag = null; withFighter(LOCAL, () => { FT.wpn = 0; FT.upC = null; }); for (const b of fbBtns) b.setAttribute('aria-pressed', String(b.dataset.w === '0')); }   // (into a match with the melee out)
   if (look.bgObj && !scene.background) scene.background = look.bgObj;   // (unless a map has set its own sky meanwhile)
   if (!S.arena) {   // (arena mode set its own look when it started)
@@ -245,7 +333,7 @@ function hide() {
   menuMusic(false);
 }
 // A new fighter (or skin) picked: start its win from the top
-for (const b of document.querySelectorAll('[data-char]')) b.addEventListener('click', () => { const C = CHARS[b.dataset.char]; if (C && C.announce) narrate(C.announce); if (shown) pose(b.dataset.char); });
+for (const b of document.querySelectorAll('[data-char]')) b.addEventListener('click', () => { const C = CHARS[b.dataset.char]; if (C && C.announce) narrate(C.announce); spin.yaw = spinStart(b.dataset.char); spin.wait = 0; if (shown) pose(b.dataset.char); });   // (a new fighter's turn starts from its own angle)
 // Every frame while the menu is up: tick the fighter's win at 60 Hz, frame it on the right, keep the music going
 export function menuFrame(dt) {
   const open = menuOpen();
@@ -261,7 +349,7 @@ export function menuFrame(dt) {
       if (S.wpnPreview) previewWeapon();   // (its aim pose, kept up each tick)
       fighterTick(STILL);
       if (S.wpnPreview) { if (!spin.drag && !(spin.wait > 0 && spin.wait--)) spin.yaw += 0.008; FT.yaw = spin.yaw; }   // (about 13 s a turn)
-      if (FT.f === 2) FT.winN = 1 + ((Math.random() * 3) | 0);   // (the clip picks one on its first frame; any of the three)
+      if (FT.f === 2) { const W = MENU_WINS[S.charId] || [1, 2, 3]; FT.winN = W[(Math.random() * W.length) | 0]; }   // (the clip picks one on its first frame; any allowed here)
     });
   }
   const h = 2;   // one camera for every fighter, so they stand at their in-game sizes (Jigglypuff 1.01, DK 2.95)

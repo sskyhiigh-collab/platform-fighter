@@ -17,6 +17,10 @@ export const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 300);
 
 scene.add(new THREE.HemisphereLight(0xffe2c4, 0x3a4a6b, 0.75));
 export const sun = new THREE.DirectionalLight(0xfff0dd, 0.9);
+// fill: a shadowless light from the far side, tinted per place (arena.js setLook); off on the menu
+export const fill = new THREE.DirectionalLight(0xffffff, 0);
+fill.position.set(-1, 0.35, -0.8);   // (only its direction counts: target stays at the origin)
+scene.add(fill);
 sun.castShadow = true;
 sun.shadow.camera.layers.enable(1);   // (rig.js LAYER_SHADOW: fighters' low-poly models cast the shadows)
 sun.shadow.mapSize.set(2048, 2048);

@@ -4,7 +4,7 @@ import { camera } from '../core/renderer.js';
 import { rnd, v1 } from '../core/util.js';
 import { groundAt } from '../world/collision.js';
 import { SPAWN, SPAWNS, blastMesh, outsideBlast } from '../world/stage.js';
-import { koBurst, updateRings } from '../core/particles.js';
+import { koBurst, updateRings, updateExplosions } from '../core/particles.js';
 import { sfxRespawn } from '../core/audio.js';
 import { BUF, IN, NO_AIM, applyInput, captureInput } from '../core/input.js';
 import { CUR, FT, fwdX, fwdZ, lockEl, say, setState } from './state.js';
@@ -22,7 +22,7 @@ import { HOOK_GUN, HOOK_Y, hookOut, processHitboxes } from './hitboxes.js';
 import * as THREE from 'three';
 import { jointWorld } from './rig.js';
 import { NET } from '../net/net.js';
-import { COLORS, lockTarget } from './targets.js';
+import { COLORS, colorOf, lockTarget } from './targets.js';
 import { ACTIVE, FIGHTERS, LOCAL, addFighter, bindFighter, primaryFighter, removeOthers, withFighter } from './context.js';
 import { GRIP } from './grabs.js';
 import { CHARS, CHAR_IDS } from './registry.js';
@@ -33,9 +33,11 @@ import { flushHits } from './takeHit.js';
 import { animTick } from './clips.js';
 import { KB_DECAY, applyDI } from './melee.js';
 import { recoveryIntangible } from './recovery.js';
-import { arenaFall, arenaHoldGun, arenaRenderWeapon, arenaTick, botInput } from '../arena/arena.js';
+import { landmark, landmarkBegin, landmarkEnd } from '../arena/landmark.js';
+import { BLOCK, arenaFall, arenaHoldGun, arenaRenderWeapon, arenaTick, botInput } from '../arena/arena.js';
 import { ARENA } from '../arena/map.js';
 import { SPAWN2, SPAWNS2, Z2, blast2Mesh } from '../world/stage2d.js';
+import { floatTick } from '../arena/float.js';
 
 // --- Main fighter tick (60 Hz) ---
 // F: this tick's input frame. Live play reads the devices; a rollback replay passes in recorded frames.
@@ -68,6 +70,7 @@ export function fighterTick(F) {
   applyInput(F);
   if (S.hitstop > 0) {
     S.hitstop--; DM.prev.copy(DM.pos);
+    if (S.arena && FT.tumble && FT.state === 'hitstun' && BUF.dodge > 0 && !FT.techQ) { BUF.dodge = 0; FT.techQ = true; say('Tech ready'); }   // dodge in a knockdown's hitlag: the tech is queued (recovery.js)
     if (S.hitstop === 0 && FT.diPend) { FT.diPend = false; if (FT.kbN > 0) { applyDI(FT.vel, FT.kbDir, IN.x, IN.z, IN.y || 0); FT.kbN = Math.floor(FT.vel.length() / KB_DECAY); } }
     return;
   }
@@ -83,13 +86,15 @@ export function fighterTick(F) {
   if (FT.lcFlash > 0) FT.lcFlash--;
   if (FT.msgT > 0) FT.msgT--;
   FT.airF++;
-  if (FT.state !== 'shield') FT.shield = Math.min(60, FT.shield + 0.08);
+  if (S.arena) { if (!FT.blocking) FT.shield = Math.min(BLOCK.max, FT.shield + BLOCK.regen); }   // (arena: the right-click guard, arena.js)
+  else if (FT.state !== 'shield') FT.shield = Math.min(60, FT.shield + 0.08);
   // shots and hooks read the hands before this tick re-poses the model: put it back where the last tick left it, not
   // where the renderer last drew it (an in-between spot that differs from machine to machine: a desync online)
   fRoot.position.copy(FT.prev); fRoot.rotation.y = FT.yaw; onLedgeTop(); simMatrices(fRoot);
   if (S.arena) arenaTick();
   moveEvents();   // Melee's script events for this frame (flags, body state, model state, invisibility)
   stateLogic();
+  if (S.arena) floatTick();   // Ganondorf's float (arena/float.js): after gravity, before the step
   fighterSounds();
   fighterPhysics();
   if (S.d2) onPlane();
@@ -107,7 +112,7 @@ export function fighterTick(F) {
   if (!NET.on && main && !S.arena) dummyTick();
   boltsTick(); orbsTick(); gearTick();
   const C = CHARS[S.charId]; if (C.partStates) setPartState(S.GLB, FT.evMs || 0, C.partStates);   // model part states from the scripts (Samus's morph ball)
-  if (C.partGroups) setPartGroups(S.GLB, C.partGroups, ((C.skins || [])[S.skin] || {}).code, g => FT['evM' + g] ? FT['evM' + g] - 2 : undefined);   // Melee's other model sets (Peach's fsmash props)
+  if (C.partGroups) setPartGroups(S.GLB, C.partGroups, ((C.skins || [])[S.skin] || {}).code, g => FT['evM' + g] ? FT['evM' + g] - 2 : C.partSel ? C.partSel(g) : undefined);   // (partSel: a set the game shows itself: Ganondorf's sword as his arena weapon)   // Melee's other model sets (Peach's fsmash props)
   if (fRoot.userData.ssBall && (FT.moveName !== 'nspecialCharge' || !FT.move)) fRoot.userData.ssBall.visible = false;   // Samus's held Charge Shot: only while charging
   processHitboxes();
   if (S.arena) { if (FT.pos.y < ARENA.killY && !FT.dying) arenaFall(); }
@@ -154,18 +159,20 @@ function renderOne(alpha, dt) {
   { const hd = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && (FT.evHide || FT.move.hide && FT.move.hide(FT.f));   // a move that hides the fighter (Sheik's Vanish)
     if (hd) fRoot.visible = false; else if (fRoot.userData.hid) fRoot.visible = !(NET.on && FT.dead); fRoot.userData.hid = !!hd; }
   fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw; onLedgeTop();
+  if (ACTIVE.sOff) fRoot.position.add(ACTIVE.sOff);   // online Arena: eased from where a host snapshot moved it (net/authority.js)
   { const r = FT.state === 'wallrun' ? FT.wrRoll || 0 : 0; fRoot.rotation.z += (r - fRoot.rotation.z) * 0.25; }   // wall-running: tipped toward the wall
-  const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;
+  const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.chFlash && !((FT.t - (FT.chT || 0)) & 4) || FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;   // (chFlash: Samus charging her shot, samus.js)
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
   lodFrame(S.GLB);   // near: the hi model; far: Melee's low-poly one
-  if (S.GLB.outline) { S.GLB.outline.color.set(COLORS[ACTIVE.slot] || '#ffffff'); S.GLB.outline.visible = !document.body.classList.contains('menu'); }   // the see-through outline in the player's colour (none on the main menu)
+  if (S.GLB.outline) { S.GLB.outline.color.set(colorOf(ACTIVE.slot) || '#ffffff'); S.GLB.outline.visible = !document.body.classList.contains('menu'); }   // the see-through outline in the player's colour (none on the main menu)
   if (S.GLB.props) for (const p of S.GLB.props) { p.o.visible = p.show(FT); if (p.anim && p.o.visible) poseArticle(p, p.anim.at(FT)); }   // held props (sword, shield, bow...)
   shieldMesh.visible = FT.state === 'shield' || !!FT.blocking;
   reflectorRender(dt);   // Fox's / Falco's Reflector: Melee's model effects (reflector.js)
   renderBolts(alpha); renderOrbs(alpha); renderGear(alpha); renderHook();
   if (S.arena || S.wpnPreview) arenaRenderWeapon();
-  if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / 60);
+  if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / (S.arena ? BLOCK.max : 60));
+  landmark(S.arena && fRoot.visible && !FT.dead);   // arena: the drop shadow and the landing ring (landmark.js)
   FT.blinkT -= dt;
   const blink = FT.blinkT < 0.12 && FT.blinkT > 0 ? 0.15 : 1;
   if (FT.blinkT <= 0) FT.blinkT = 2 + Math.random() * 3;
@@ -189,13 +196,14 @@ function renderOne(alpha, dt) {
 }
 export function fighterRender(alpha, dt) {
   const P = primaryFighter();
-  try { for (const C of FIGHTERS) { bindFighter(C); renderOne(alpha, dt); } } finally { bindFighter(P); }
+  landmarkBegin();
+  try { for (const C of FIGHTERS) { bindFighter(C); renderOne(alpha, dt); } } finally { bindFighter(P); landmarkEnd(); }
   dRoot.position.lerpVectors(DM.prev, DM.pos, alpha); dBody.quaternion.copy(DM.q);
   if (DM.bury > 0) dRoot.position.y -= 0.6;
   if (S.hitstop > 0) { dRoot.position.x += (Math.random() - 0.5) * 0.1; dRoot.position.z += (Math.random() - 0.5) * 0.1; }
   M_BAG2.emissive.setHex(DM.flash > 0 ? 0x993322 : 0);
   blastMesh.visible = S.showHB && !S.d2; blast2Mesh.visible = S.showHB && S.d2;
-  updateRings(dt);
+  updateRings(dt); updateExplosions(dt);
   // damage % floats above the dummy
   v1.copy(dRoot.position).y += 2.1; v1.project(camera);
   dmgEl.hidden = v1.z > 1 || NET.on || S.arena;
@@ -242,7 +250,7 @@ function sparringKO() {
 }
 // A name tag over a fighter that isn't yours ('CPU', or 'P2' online)
 export function addTag(C, label) {
-  C.label = label; C.tag = document.createElement('div'); C.tag.className = 'ptag'; C.tag.style.color = COLORS[C.slot];
+  C.label = label; C.tag = document.createElement('div'); C.tag.className = 'ptag'; C.tag.style.color = colorOf(C.slot);
   document.getElementById('tags').appendChild(C.tag);
 }
 // Online: a K.O. costs a stock; respawn halfway in from your corner with 2 s of invincibility, or you're out.

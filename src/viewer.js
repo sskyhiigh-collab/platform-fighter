@@ -1,13 +1,14 @@
 // Pose viewer: index.html?viewer. Arena Training with no bots, the fighter standing still, and an orbit camera (drag to
 // turn, wheel to zoom, right-drag to pan) so poses can be looked at from every side. The panel picks the fighter, the
-// weapon (the gun holds and their stances, arena.js GUNS[].hold), the aim's pitch, and a clip to show on the whole
+// weapon (the gun holds and their stances, arena.js GUNS[].hold; or a pickup, world.js WEAPONS), the aim's pitch, and a clip to show on the whole
 // body at a frame (clips.js animTick reads S.view), or plays it. Keys and mouse never reach the game here.
 import * as THREE from 'three';
 import { S } from './state.js';
 import { FT } from './fighter/state.js';
 import { CHARS, setCharacter } from './fighter/registry.js';
+import { WEAPONS } from './arena/world.js';
 
-const V = { clip: '', t: 0, play: false, rate: 1, yaw: 0.6, pitch: 0.15, dist: 3.2, pan: new THREE.Vector3(), wpn: 0, aim: 0 };
+const V = { clip: '', t: 0, play: false, rate: 1, yaw: 0.6, pitch: 0.15, dist: 3.2, pan: new THREE.Vector3(), wpn: 0, pick: null, aim: 0 };
 let panel, clipSel, frameIn, frameOut, lastG = null;
 
 export function viewerInit() {
@@ -18,7 +19,7 @@ export function viewerInit() {
   const ids = Object.keys(CHARS);
   panel.innerHTML = `<b>Pose viewer</b>
     <label>Fighter <select id="vF">${ids.map(i => `<option value="${i}"${i === S.charId ? ' selected' : ''}>${CHARS[i].name}</option>`).join('')}</select></label>
-    <label>Weapon <select id="vW"><option value="0">Melee</option><option value="1">Weapon out</option></select></label>
+    <label>Weapon <select id="vW"><option value="0">Melee</option><option value="1">Weapon out</option>${Object.keys(WEAPONS).map(k => `<option value="p:${k}">Pickup: ${WEAPONS[k].name}</option>`).join('')}</select></label>
     <label>Aim pitch <input id="vA" type="range" min="-0.6" max="0.6" step="0.01" value="0" style="width:100%"></label>
     <label>Clip <select id="vC" style="width:100%"><option value="">(game pose: idle / weapon hold)</option></select></label>
     <label>Frame <span id="vFo">0</span> <input id="vT" type="range" min="0" max="0" step="1" value="0" style="width:100%"></label>
@@ -29,7 +30,8 @@ export function viewerInit() {
   const $ = id => panel.querySelector('#' + id);
   clipSel = $('vC'); frameIn = $('vT'); frameOut = $('vFo');
   $('vF').onchange = e => { setCharacter(e.target.value); V.clip = ''; clipSel.value = ''; };
-  $('vW').onchange = e => { V.wpn = +e.target.value; };
+  // a pickup (world.js WEAPONS): held as in a match, its hold pose and model (world.js renderPick)
+  $('vW').onchange = e => { const v = e.target.value; V.pick = v.startsWith('p:') ? v.slice(2) : null; V.wpn = V.pick ? 2 : +v; };
   $('vA').oninput = e => { V.aim = +e.target.value; };
   clipSel.onchange = () => { V.clip = clipSel.value; V.t = 0; syncFrame(); };
   frameIn.oninput = () => { V.t = +frameIn.value; frameOut.textContent = V.t; };
@@ -66,6 +68,7 @@ export function viewerFrame(dt, camera) {
     for (const c of Object.keys(G.clips).sort()) clipSel.add(new Option(c, c));
     clipSel.value = G.clips[cur] ? cur : ''; V.clip = clipSel.value; syncFrame();
   }
+  if (V.pick && (!FT.pick || FT.pick.id !== V.pick)) FT.pick = { id: V.pick, n: WEAPONS[V.pick].uses };
   FT.wpn = V.wpn;
   S.camPitch = -V.aim; S.camYaw = Math.PI;   // the fighter faces +z, aiming at the slider's pitch
   if (V.play && V.clip && G.clips && G.clips[V.clip]) {

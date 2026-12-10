@@ -11,8 +11,8 @@ export const BIND_ACTS = [
   ['left', 'Move left', 'Movement', ['a', 'arrowleft']], ['right', 'Move right', 'Movement', ['d', 'arrowright']],
   ['jump', 'Jump', 'Movement', [' ']], ['crouch', 'Fast fall / crouch', 'Movement', ['c']], ['dodge', 'Dodge', 'Movement', ['shift']],
   ['hopMode', 'Short / full hops (air)', 'Movement', ['z']],
-  ['atk', 'Attack / fire', 'Combat', ['mouse0']], ['block', 'Block', 'Combat', ['mouse2']], ['smash', 'Smash / aerial', 'Combat', ['q']],
-  ['grab', 'Grab', 'Combat', ['f']], ['airF', 'Forward air', 'Combat', []], ['airU', 'Up air', 'Combat', []], ['airD', 'Down air', 'Combat', []],
+  ['atk', 'Attack / fire / parry', 'Combat', ['mouse0']], ['block', 'Alt fire / shield', 'Combat', ['mouse2']], ['smash', 'Smash / aerial', 'Combat', ['q']],
+  ['grab', 'Grab', 'Combat', ['f']], ['airF', 'Forward air', 'Combat', ['q']], ['airU', 'Up air', 'Combat', ['f']], ['airD', 'Down air', 'Combat', ['mouse2']],
   ['ab1', 'Neutral special', 'Abilities', ['e']], ['ab2', 'Side special', 'Abilities', ['r']], ['ab3', 'Up special', 'Abilities', ['x']], ['ab4', 'Down special', 'Abilities', ['v']],
   ['wpn0', 'Melee', 'Weapons', ['1']], ['wpn1', 'Secondary', 'Weapons', ['2']], ['wpn2', 'Pickup', 'Weapons', ['3']], ['reload', 'Reload', 'Weapons', ['t']],
   ['use', 'Vehicle in / out', 'Weapons', ['g']],
@@ -31,6 +31,9 @@ if (!localStorage.getItem('controls')) {   // the earlier aerial-only settings (
 }
 let ver = 0;
 const save = () => { ver++; localStorage.setItem('controls', JSON.stringify(C)); };
+if ((C.v || 0) < 2) {   // v2 defaults (aimed aerials off; fair Q, uair F, dair right click) replace earlier master settings
+  delete C.master.aim; for (const a of ['airF', 'airU', 'airD']) delete C.master.binds[a]; C.v = 2; save();
+}
 
 // The slots of an action in a scope ('master' or a fighter id), and whether that scope sets them itself
 export function slotsOf(scope, a) {
@@ -39,7 +42,7 @@ export function slotsOf(scope, a) {
 }
 export function aimOf(scope) {
   const ch = scope !== 'master' && C.chars[scope];
-  const m = C.master.aim !== false;
+  const m = C.master.aim === true;   // default off
   return { on: ch && ch.aim != null ? ch.aim : m, own: scope === 'master' ? C.master.aim != null : !!(ch && ch.aim != null) };
 }
 const box = scope => scope === 'master' ? C.master : (C.chars[scope] = C.chars[scope] || { binds: {} });

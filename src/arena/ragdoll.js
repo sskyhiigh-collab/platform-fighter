@@ -299,8 +299,11 @@ export function ragPoint(p, r) {   // the nearest part within reach r of p
 }
 const partMid = (R, k, out) => P(R, PARTS[k].seg[0], out).add(P(R, PARTS[k].seg[1], _b)).multiplyScalar(0.5);
 // Damage to one part: it is knocked the way the hit goes, and bursts off at 0 (the torso: the whole body). True if it burst.
+// Online (world.js): gate(R, part, dmg, dir) false skips the hit (a client: only the host's hits count, applied with apply set)
+export const RAGNET = { gate: null, apply: false };
 export function ragHurt(R, part, dmg, dir) {
   if (!R.parts || !(R.parts[part] > 0)) return false;
+  if (RAGNET.gate && !RAGNET.gate(R, part, dmg, dir)) return false;
   wake(R);
   if (dir) {
     _e.copy(dir).normalize(); const k = Math.min(0.14, 0.012 + dmg * 0.004), [a, b] = PARTS[part].seg;

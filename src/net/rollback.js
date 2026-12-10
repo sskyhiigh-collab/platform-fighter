@@ -21,6 +21,7 @@ import { FIGHTERS, primaryFighter, withFighter } from '../fighter/context.js';
 import { ARENA } from '../arena/map.js';
 import { hashWorld, loadWorld, saveWorld } from '../arena/world.js';
 import { whispyLoad, whispySave } from '../arena/whispy.js';
+import { ctfLoad, ctfSave } from '../arena/ctf.js';
 import { randallLoad, randallSave } from '../arena/randall.js';
 
 // Vectors and quaternions are copied, sets duplicated; everything else (numbers, strings, the current move) by value or reference
@@ -54,7 +55,7 @@ function loadOne(st) {
 // Every simulated fighter, plus the dummy and the simulation RNG
 export function saveState() {
   primaryFighter();
-  return { fs: FIGHTERS.map(C => withFighter(C, () => ({ s: C.slot, ...saveOne() }))), dm: cloneOf(DM), seed: getSeed(), packs: ARENA.packs.map(p => p.t), w: saveWorld(), wh: ARENA.whispy ? whispySave(ARENA.whispy) : null, rd: ARENA.randall ? randallSave(ARENA.randall) : null };   // packs: arena health-pack timers; w: Red Mesa's world; wh: Dreamland's Whispy
+  return { fs: FIGHTERS.map(C => withFighter(C, () => ({ s: C.slot, ...saveOne() }))), dm: cloneOf(DM), seed: getSeed(), packs: ARENA.packs.map(p => p.t), w: saveWorld(), wh: ARENA.whispy ? whispySave(ARENA.whispy) : null, rd: ARENA.randall ? randallSave(ARENA.randall) : null, cf: ctfSave() };   // cf: Capture the Flag's flags and score   // packs: arena health-pack timers; w: Red Mesa's world; wh: Dreamland's Whispy
 }
 export function loadState(st) {
   // by slot: a fighter added after this state was saved (an online bot joining mid-match) goes back to waiting out of play
@@ -64,6 +65,7 @@ export function loadState(st) {
   if (st.wh && ARENA.whispy) whispyLoad(ARENA.whispy, st.wh);
   if (st.rd != null && ARENA.randall) randallLoad(ARENA.randall, st.rd);
   if (st.w) loadWorld(st.w);
+  if (st.cf) ctfLoad(st.cf);
 }
 // ---------- A saved state as plain JSON, for sending over the network (the host's corrections, net/session.js) ----------
 // Vectors, quaternions and sets are tagged; references become names: a fighter by its slot, the dummy, a move by its

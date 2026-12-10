@@ -8,11 +8,13 @@ import figatree, hsdinspect, xform
 import os, re
 F = r'C:/Users/shaya/Documents/Games/melee/melee ace filesystem/files/'
 CODE = os.environ.get('MC', 'Pr'); COST = os.environ.get('MCOST', 'Nr')
-PL = Archive(open(F + 'Pl%s.dat' % CODE, 'rb').read()); FT = PL.root[[k for k in PL.root if k.startswith('ftData') and not k.endswith(('Share', 'Copy'))][0]]
-AJ = open(F + 'Pl%sAJ.dat' % CODE, 'rb').read()
+MPL = os.environ.get('MPL', F)   # (MPL: a folder with a mod's Pl<code>.dat / Pl<code>AJ.dat, read in place of the filesystem's; model and costume stay the filesystem's)
+PL = Archive(open(MPL + 'Pl%s.dat' % CODE, 'rb').read()); FT = PL.root[[k for k in PL.root if k.startswith('ftData') and not k.endswith(('Share', 'Copy'))][0]]
+AJ = open(MPL + 'Pl%sAJ.dat' % CODE, 'rb').read()
 RSTC = CODE   # (GmRstM<code>.dat for every fighter ripped so far)
 RST = open(F + 'GmRstM%s.dat' % RSTC, 'rb').read()[0x20:]   # the result-screen motions sit back to back in the archive's data
-NR = Archive(open(F + 'Pl%s%s.dat' % (CODE, COST), 'rb').read())
+MCF = os.environ.get('MCF')   # (MCF: a mod costume's own .dat, read in place of Pl<code><MCOST>.dat; MCOST still names the costume whose layout it follows)
+NR = Archive(open(MCF or F + 'Pl%s%s.dat' % (CODE, COST), 'rb').read())
 JS = hsdinspect.jobj_walk(NR, NR.roots[0][1], out=[])
 NJ = len(JS)
 # parent index per joint

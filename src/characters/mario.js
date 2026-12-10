@@ -20,8 +20,9 @@ import { cmdVar } from '../fighter/events.js';
 import { MARIO_FD as FD } from './mario-frames.js';
 
 // PlCo.dat's parts table for kind 0 (no BustN: WaistN, joint 5, carries the head and arms): HeadN 22; arms 7 / 8 / 9 and
-// 30 / 31 / 32; legs 48-52 and 54-58. L1stNb (the fireball's hand) and RThumbNb (the cape's) are looked up by name below.
-RIGS.mario = { hips: 'joint_02', spine: ['joint_05'], torso: 'joint_05', head: 'joint_22', shL: 'joint_07', elL: 'joint_08', fistL: 'joint_09', shR: 'joint_30', elR: 'joint_31', fistR: 'joint_32', hipL: 'joint_48', knL: 'joint_49', footL: 'joint_51', toeL: 'joint_52', hipR: 'joint_54', knR: 'joint_55', footR: 'joint_57', toeR: 'joint_58' };
+// 30 / 31 / 32; legs 48-52 and 54-58. In the arena rig the elbow and fist are joints 9 / 10 and 32 / 33 (10 and 33 carry
+// the fingers): 8 / 31 sit on the shoulder, so the parts table's 9 / 32 put the glowing hands and grips at the elbow. L1stNb (the fireball's hand) and RThumbNb (the cape's) are looked up by name below.
+RIGS.mario = { hips: 'joint_02', spine: ['joint_05'], torso: 'joint_05', head: 'joint_22', shL: 'joint_07', elL: 'joint_09', fistL: 'joint_10', shR: 'joint_30', elR: 'joint_32', fistR: 'joint_33', hipL: 'joint_48', knL: 'joint_49', footL: 'joint_51', toeL: 'joint_52', hipR: 'joint_54', knR: 'joint_55', footR: 'joint_57', toeR: 'joint_58' };
 // PlMr.dat common attributes: walk accel +0x4, run accel +0x20, jump h +0x3C, max +0x48, air jump h multiplier +0x54
 export const MARIO_FA = { walkAccel: 0.1 * MU, runAccel: 0.06 * MU, wdSpeed: 0.2, jumpH: 1.0 * MU, jumpHMax: 1.5 * MU, djumpH: 0.9 * MU, maxJumps: 2 };
 
@@ -58,7 +59,8 @@ const _o = new THREE.Vector3(), _d = new THREE.Vector3();
 // normal fall and drift. The fireball itself is projectiles.js item kind 11 (PlMr.dat article 0).
 function fireball() {
   if (!FT.evThrow) return; FT.evThrow = 0;
-  const h = jointWorld('joint_11'); _o.copy(h || FT.pos);
+  const L1 = S.GLB.ready && S.GLB.model && S.GLB.model.getObjectByName('joint_11');   // (not one of the rig's named joints: jointWorld would throw)
+  if (L1) L1.getWorldPosition(_o); else jointWorld('fistL', _o);
   if (!(S.arena && arenaAimDir(_o, _d))) _d.set(fwdX(), 0, fwdZ());
   _d.y = 0; if (_d.lengthSq() < 1e-6) _d.set(fwdX(), 0, fwdZ());
   fireItemShot(11, _o, _d.normalize());
@@ -86,6 +88,28 @@ M.sspecialAir.tick = f => {
   return true;
 };
 M.sspecial.offEdge = keep('sspecialAir'); M.sspecialAir.onLand = () => { keep('sspecial')(); FT.vel.y = 0; };
+// Arena: a whiffed Cape (no reflect, its hitbox hit no one) costs more. Past its hitbox (frame 14) with nothing caught,
+// the rest of the motion (to its last frame, 34) plays slowed so the move runs CAPE.extra frames longer, with no
+// cancelling until it ends, then a CAPE.cd cooldown (1.5 s, arena.js cd_sspecial). A reflect or a hit any time puts
+// the motion back on its normal clock (it catches up at double speed), so success ends on the usual frame: no extra
+// lag, no cooldown. FT.capeT: the motion's frame; FT.capeOK: a reflect landed (the hit: FT.hit).
+export const CAPE = { cd: 90, extra: 24, from: 14, end: 34 };
+const capeOK = () => FT.capeOK || FT.hit.size > 0;
+const capeLong = () => S.arena && !capeOK() && FT.f > CAPE.from;
+const CAPE_R = (CAPE.end - CAPE.from) / (CAPE.end - CAPE.from + CAPE.extra);
+for (const m of [M.sspecial, M.sspecialAir]) {
+  const base = m.total, own = m.tick;
+  m.onCounter = () => { FT.capeOK = 1; };
+  for (const k of ['total', 'iasa']) Object.defineProperty(m, k, { get: () => capeLong() ? base + CAPE.extra : base });
+  Object.defineProperty(m, 'clipHold', { get: () => S.arena ? FT.capeT : undefined });
+  m.tick = (f, rm) => {
+    if (f === 1) { FT.capeT = 0; FT.capeOK = 0; }   // (a ground / air swap keeps its frame: never 1 again)
+    else if (capeOK()) FT.capeT = Math.min(f - 1, FT.capeT + (FT.capeT < f - 1 ? 2 : 1));
+    else FT.capeT = Math.min(CAPE.end, FT.capeT + (f > CAPE.from + 1 ? CAPE_R : 1));
+    return own ? own(f, rm) : false;
+  };
+  m.then = () => { if (S.arena && !capeOK()) FT.cd_sspecial = CAPE.cd; return null; };
+}
 
 // ---------- Super Jump Punch: ftmariospecialhi.c ----------
 // The motion carries him (its root motion, rootV 'apply'); intangible frames 3-6 from the script. Air: no fall speed,
@@ -129,5 +153,9 @@ Object.assign(MARIO_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
+// Release frames (grabs.js launches on throw.f; without them nothing was thrown): PlMr.dat's throw scripts have no
+// release command (the throw code lets go), so each is the frame its throw effect fires (gfx 1300; dthrow's slam 1301),
+// which is the release on Falcon's and Ganondorf's scripts (11 / 12 / 11)
+M.fthrow.throw.f = 12; M.bthrow.throw.f = 44; M.uthrow.throw.f = 18; M.dthrow.throw.f = 18;
 nameMoves(MARIO_MOVES);
 export const MARIO_ROOTV = { uspecial: 'apply', uspecial_air: 'apply' };

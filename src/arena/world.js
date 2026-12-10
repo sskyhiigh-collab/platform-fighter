@@ -22,7 +22,7 @@ import { camera, scene } from '../core/renderer.js';
 import { rnd, srnd, texUrl, wrap } from '../core/util.js';
 import { NET } from '../net/net.js';
 import { ac, master, sfxAt, spatial } from '../core/audio.js';
-import { emit, isQuiet, matSpark, spawnRing } from '../core/particles.js';
+import { emit, fxNote, isQuiet, matSpark, spawnRing } from '../core/particles.js';
 import { BUF, IN, held, took } from '../core/input.js';
 import { FT, SIM, hsp, say, setState } from '../fighter/state.js';
 import { applyGlbPose, armIK, brighten, loadGlb } from '../fighter/rig.js';
@@ -30,14 +30,17 @@ import { pose } from '../fighter/poses.js';
 import { fRoot } from '../fighter/body.js';
 import { gearHit } from '../fighter/projectiles.js';
 import { ACTIVE, FIGHTERS, LOCAL, withFighter } from '../fighter/context.js';
+import { allies } from '../fighter/targets.js';
 import { CHARS } from '../fighter/registry.js';
 import { groundAt, sphereVsWorld } from '../world/collision.js';
 import { ARENA } from './map.js';
-import { RAGS, RHIT, makeRagdoll, ragBlast, ragClear, ragHips, ragHurt, ragPoint, ragPush, ragRay, ragRemove } from './ragdoll.js';
+import { RAGNET, RAGS, RHIT, makeRagdoll, ragBlast, ragClear, ragHips, ragHurt, ragPoint, ragPush, ragRay, ragRemove } from './ragdoll.js';
 import { arenaDamage, arenaReflect, mapColliders, rayHits, tracer } from './arena.js';
 
 export const W = { on: false, runes: [], weps: [], vehicles: [], npcs: [], rockets: [], gibs: [], decals: [], props: [], tick: 0, nid: 0, lastT: 0 };
-const ragSim = () => !NET.on;   // ragdolls block and take shots offline only (online they're looks, not state)
+// Ragdolls block and take shots offline and on the online host. They aren't in the snapshots (looks, not state): the host
+// sends each citizen's death and each hit on a body as an event (netGib), and the other machines play those instead
+const ragSim = () => !NET.on || NET.host;
 const G = new THREE.Group(); scene.add(G); G.visible = false;
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const bySlot = s => FIGHTERS.find(C => C.slot === s);
@@ -90,7 +93,25 @@ function emitterBase(color) {
 export const WEAPONS = {
   rocket: { name: 'Rocket Launcher', uses: 4, model: 'models/arena/rocket-launcher.glb', len: 1.15, color: 0xff7a3a },
   ham: { name: 'Ham', uses: 4, model: 'models/arena/ham.glb', len: 0.55, color: 0xffa0b4 },
+  // Star Fox Assault's guns (Corneria City), fired by arena.js sfaWeapon. Models: s_07_01.fpc entry 40 (textures 39), meshes 188
+  // (Blaster), 197 (Machine Gun), 189 (Gatling Gun), 196 (Sniper Rifle), 190 (Homing Launcher). Shots: SFA_SHOT.
+  // Ammo: the game's (Machine Gun 200, Gatling 100, Sniper 10, Homing 10; the Blaster never runs out).
+  sfaBlaster: { name: 'Blaster', uses: 999, inf: true, model: 'models/arena/sfa-blaster.glb', len: 0.6, color: 0x6fd0ff, sfa: 'charge', cd: 10, charge: [30, 60, 90], shots: [1, 2, 3, 4] },
+  sfaMachineGun: { name: 'Machine Gun', uses: 200, model: 'models/arena/sfa-machinegun.glb', len: 0.9, color: 0xc0c8d0, sfa: 'auto', cd: 6, shots: [5] },
+  sfaGatling: { name: 'Gatling Gun', uses: 100, model: 'models/arena/sfa-gatling.glb', len: 0.7, color: 0x4f8cff, sfa: 'auto', cd: 4, shots: [6] },
+  sfaSniper: { name: 'Sniper Rifle', uses: 10, model: 'models/arena/sfa-sniper.glb', len: 1.2, color: 0x6fe07a, sfa: 'semi', cd: 45, shots: [7] },
+  sfaHoming: { name: 'Homing Launcher', uses: 10, model: 'models/arena/sfa-homing.glb', len: 0.9, color: 0xff5a3a, sfa: 'homing', cd: 50, shots: [11] },
 };
+// Star Fox Assault's VS shot table (the disc's _vs_shot.bin: 0x28-byte records of s16, the shot's id at +0x22), read as
+// speed (+0x00, 0.1 m/s), life (+0x02, frames), turn (+0x06, homing), spread (+0x08, f32 degrees), damage to a pilot
+// (+0x0E; a Landmaster, an Arwing next). Ids: 1 the Blaster, 2-4 its yellow, blue and red charge, 5 the Machine Gun,
+// 6 the Gatling Gun, 7 the Sniper Rifle (8 the Demon Sniper), 11 the Homing Launcher (10 the Demon Launcher).
+// Damage here is SFA's x SFA_DMG, then arena.js DMG_MUL (2.5): 0.3 in all, a pilot's health against ours (175 or so), so
+// the Sniper Rifle still kills in one shot (660 -> 198), a Blaster bolt takes 18 and a homing missile up to 54.
+export const SFA_DMG = 0.12;
+const sfaRec = (v, life, dmg, spread = 0, turn = 0) => ({ sp: v / 600, life, dmg: Math.round(dmg * SFA_DMG * 10) / 10, spread: spread * Math.PI / 180, turn });
+export const SFA_SHOT = { 1: sfaRec(600, 80, 60), 2: sfaRec(600, 160, 120), 3: sfaRec(600, 160, 180), 4: sfaRec(600, 160, 240),
+  5: sfaRec(700, 80, 15, 0.6), 6: sfaRec(700, 80, 60, 1.2), 7: sfaRec(4000, 500, 660), 11: sfaRec(270, 220, 180, 0, 10) };
 // A weapon model lined up along +z (longest side), centred; grip a third from the back
 function weaponMesh(id) {
   const g = new THREE.Group(), D = WEAPONS[id];
@@ -210,8 +231,9 @@ function rocketMesh(o) {
   const fl = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), flameMat); fl.position.z = -0.35; g.add(fl);
   g.position.copy(o); G.add(g); return g;
 }
-export function fireRocket(o, d, slot) {
-  W.rockets.push({ id: W.nid++, pos: o.clone(), vel: d.clone().normalize().multiplyScalar(ROCKET_SPEED), owner: slot, life: 140, age: 0, m: rocketMesh(o) });
+// H (optional): a homing missile (the SFA Homing Launcher): { sp, life, dmg, R, turn (rad/frame), tgt (a fighter's slot) }
+export function fireRocket(o, d, slot, H = null) {
+  W.rockets.push({ id: W.nid++, pos: o.clone(), vel: d.clone().normalize().multiplyScalar(H ? H.sp : ROCKET_SPEED), owner: slot, life: H ? H.life : 140, age: 0, H, m: rocketMesh(o) });
   sfxAt('aPad', o, 0.8, 0.9); sfxAt('hRocketFly', o, 0.35);
   npcAlarm(o, 20);
 }
@@ -219,24 +241,33 @@ const ray = new THREE.Raycaster();
 function rocketsTick() {
   for (let i = W.rockets.length - 1; i >= 0; i--) {
     const R = W.rockets[i]; R.age++;
+    if (R.H && R.H.tgt != null) {   // homing: turn toward the target's chest, at most H.turn a frame
+      const T = bySlot(R.H.tgt);
+      if (T && !T.ft.dead && !T.ft.dying) {
+        const sp = R.vel.length(), want = _v2.set(T.pos.x - R.pos.x, T.pos.y + height(T) * 0.5 - R.pos.y, T.pos.z - R.pos.z).normalize(), cur = _v3.copy(R.vel).divideScalar(sp);
+        const ang = Math.acos(Math.max(-1, Math.min(1, cur.dot(want))));
+        if (ang > 1e-4) { cur.lerp(want, Math.min(1, R.H.turn / ang)).normalize(); R.vel.copy(cur).multiplyScalar(sp); }
+      }
+    }
     const len = R.vel.length(), dir = _v.copy(R.vel).divideScalar(len);
     ray.set(R.pos, dir); ray.far = len;
     const hw = ray.intersectObjects(mapColliders(), false)[0];
     let best = hw ? hw.distance : Infinity, hitF = null;
     for (const C of FIGHTERS) {
-      if (C.ft.dead || C.ft.dying || C.slot === R.owner && R.age < 8) continue;
+      if (C.ft.dead || C.ft.dying || C.slot === R.owner && R.age < 8 || allies(C.slot, R.owner)) continue;   // (Teams: through teammates)
       const t = rayHits(C, R.pos, dir, Math.min(best, len)); if (t < best) { best = t; hitF = C; }
     }
     const nt = npcRay(R.pos, dir, Math.min(best, len), false); if (nt < best) { best = nt; hitF = null; }
     for (const V of W.vehicles) if (!V.dead) { const t = vehicleRay(V, R.pos, dir, Math.min(best, len)); if (t < best && !(V.seats.some(c => c && c.slot === R.owner) && R.age < 8)) { best = t; hitF = null; } }
     if (hitF && runeHas(hitF.ft, 'reflect')) {   // Reflect: it turns round, now the target's
       const back = bySlot(R.owner); R.owner = hitF.slot; R.age = 0;
-      if (back) R.vel.set(back.pos.x - R.pos.x, back.pos.y + 1 - R.pos.y, back.pos.z - R.pos.z).normalize().multiplyScalar(ROCKET_SPEED); else R.vel.negate();
+      if (back) R.vel.set(back.pos.x - R.pos.x, back.pos.y + 1 - R.pos.y, back.pos.z - R.pos.z).normalize().multiplyScalar(R.vel.length()); else R.vel.negate();
+      if (R.H) R.H = { ...R.H, tgt: null };
       sfxAt('aReflector', R.pos, 0.7); spawnRing(R.pos, 1); continue;
     }
     if (best <= len || --R.life <= 0) {
       const at = R.pos.clone().addScaledVector(dir, Math.min(best, len) - 0.15);
-      explode(at, R.owner); G.remove(R.m); W.rockets.splice(i, 1); continue;
+      if (R.H) explode(at, R.owner, R.H.R, R.H.dmg); else explode(at, R.owner); G.remove(R.m); W.rockets.splice(i, 1); continue;
     }
     R.pos.add(R.vel); R.m.position.copy(R.pos); R.m.lookAt(_v2.copy(R.pos).add(R.vel));
     if (!isQuiet()) for (let k = 0; k < 2; k++) emit(_v3.copy(R.pos).addScaledVector(dir, -0.4 - k * 0.7), _v2.set(rnd() - 0.5, rnd() * 0.6, rnd() - 0.5), smokeMat, 0.7, 0.32, -0.05);
@@ -348,7 +379,7 @@ function orient(V) {
 }
 const toWorld = (V, a, out) => out.set(a[0], a[1], a[2]).applyQuaternion(V.q).add(V.pos);
 // The vehicle's transform this render frame (a: 0..1 between the last two ticks; 1: the latest tick)
-function vehMatrix(V, a, out) { _v2.lerpVectors(V.prev, V.pos, a); _q.slerpQuaternions(V.prevQ, V.q, a); return out.compose(_v2, _q, ONE); }
+function vehMatrix(V, a, out) { _v2.lerpVectors(V.prev, V.pos, a); if (V.sOff) _v2.add(V.sOff); _q.slerpQuaternions(V.prevQ, V.q, a); return out.compose(_v2, _q, ONE); }
 const seatWorld = (V, s, out) => toWorld(V, V.def.seats[s].at, out);
 function enterNearest() {
   let best = null, bd = 3.4 * 3.4;
@@ -608,7 +639,7 @@ function vehicleTick(V) {
     V.vel.multiplyScalar(1 - 0.08 * 30 / B.mass);
   }
   // abandoned far from home: back to its spawn after a while
-  if (!V.seats.some(Boolean) && V.pos.distanceTo(V.sp.at) > 25) { if (++V.idle > 2700) respawnVehicle(V); } else V.idle = 0;
+  if (!ARENA.vehStay && !V.seats.some(Boolean) && V.pos.distanceTo(V.sp.at) > 25) { if (++V.idle > 2700) respawnVehicle(V); } else V.idle = 0;
   vehicleGun(V);
 }
 function vehiclesBump() {
@@ -701,7 +732,7 @@ export function damageVehicle(V, dmg, from, dir) {
 function destroyVehicle(V, from) {
   const at = V.pos.clone().setY(V.pos.y + 1);
   V.seats.forEach((C, s) => { if (C) withFighter(C, () => { leaveSeat(true); FT.vel.y = 0.35; }); });
-  V.dead = 1200; V.root.visible = false; V.seats.fill(null);
+  V.dead = ARENA.vehRespawn || 1200; V.root.visible = false; V.seats.fill(null);   // (the Test Range: 3 s)
   explode(at, from ?? -1, 8, 30);
 }
 function respawnVehicle(V) {
@@ -984,14 +1015,9 @@ function killNpc(N, dir, dmg = 0, hit = null) {
   const key = N.i + ':' + N.life;
   let R = RAGS.find(r => r.key === key);
   if (R) return R;   // a rollback re-running this death: the body is already down
-  if (N.m) {
-    N.m.position.copy(N.pos); N.m.updateMatrixWorld(true);
-    R = makeRagdoll(N.m, CIT_RIG, { kind: 'npc', life: 1800, parts: true, vel: _v.subVectors(N.pos, N.prev), onGib: npcGib });
-    N.m.visible = false; if (R) R.key = key;
-  }
-  if (!R) { gibBurst(_v.copy(N.pos).setY(N.pos.y + 1.1), dir, true, GIB_MODELS); return null; }
-  sfxAt('cPain', N.pos, 0.8);
-  const old = RAGS.filter(r => r.kind === 'npc'); if (old.length > 14) ragRemove(old[0]);
+  netGib({ ty: 'g', w: 'k', i: N.i, l: N.life, d: dir ? arr(dir) : null });
+  R = npcBody(N, key, dir);
+  if (!R) return null;
   if (dmg > 0) {
     let part = 'torso';
     if (hit && hit.d && ragRay(hit.o, hit.d, 999) < Infinity && RHIT.R === R) part = RHIT.part;
@@ -1000,6 +1026,57 @@ function killNpc(N, dir, dmg = 0, hit = null) {
   } else if (dir) ragPush(R, dir, 0.05);
   return R;
 }
+// The body a citizen drops (none, the model not loaded: a burst of gibs instead)
+function npcBody(N, key, dir) {
+  let R = null;
+  if (N.m) {
+    N.m.position.copy(N.pos); N.m.updateMatrixWorld(true);
+    R = makeRagdoll(N.m, CIT_RIG, { kind: 'npc', life: 1800, parts: true, vel: _v.subVectors(N.pos, N.prev), onGib: npcGib });
+    N.m.visible = false; if (R) R.key = key;
+  }
+  if (!R) { gibBurst(_v.copy(N.pos).setY(N.pos.y + 1.1), dir, true, GIB_MODELS); return null; }
+  sfxAt('cPain', N.pos, 0.8);
+  const old = RAGS.filter(r => r.kind === 'npc'); if (old.length > 14) ragRemove(old[0]);
+  return R;
+}
+// ---------- online: bodies and gibs from the host ----------
+// The host notes each citizen's death (w: 'k') and each hit on a body's part (w: 'h') with its snapshot's effects
+// (authority.js playFx); the other machines make the same body and take the same parts off it. Their own simulation
+// still drops a body the moment they kill a citizen themselves, but only the host's hits tear parts off.
+let gibN = 0;
+const arr = v => [v.x, v.y, v.z].map(x => Math.round(x * 1000) / 1000);
+function netGib(ev) { if (NET.on && NET.host) fxNote('g' + gibN++, ev); }
+RAGNET.gate = (R, part, dmg, dir) => {
+  if (!NET.on) return true;
+  if (!NET.host) return RAGNET.apply;
+  if (R.key) netGib({ ty: 'g', w: 'h', key: R.key, part, dmg, d: dir ? arr(dir) : null });
+  return true;
+};
+export function worldNetFx(e) {
+  if (!W.on || NET.host) return;
+  const d = e.d ? new THREE.Vector3().fromArray(e.d) : null;
+  if (e.w === 'k') {
+    const N = W.npcs[e.i], key = e.i + ':' + e.l;
+    if (!N || RAGS.some(r => r.key === key)) return;   // (my own kill: the body is down already)
+    npcBody(N, key, d);
+  } else if (e.w === 'h') {
+    const R = RAGS.find(r => r.key === e.key); if (!R) return;
+    RAGNET.apply = true; try { ragHurt(R, e.part, e.dmg, d); } finally { RAGNET.apply = false; }
+  }
+}
+// Online, a client: vehicles a host snapshot moved are drawn where they were and eased to where they are (like the
+// fighters, net/authority.js)
+export const vehPos = () => W.on ? W.vehicles.map(V => V.pos.clone()) : null;
+export function vehEase(b) {
+  if (!b) return;
+  W.vehicles.forEach((V, i) => {
+    if (!b[i]) return;
+    _v.subVectors(b[i], V.pos); const d = _v.length();
+    if (d >= 4 || V.dead) { V.sOff = null; return; }   // (a respawn or a teleport: no easing)
+    if (d > 0.001) V.sOff = (V.sOff || new THREE.Vector3()).add(_v);
+  });
+}
+export function vehEaseTick() { for (const V of W.vehicles) if (V.sOff) { V.sOff.multiplyScalar(0.8); if (V.sOff.lengthSq() < 1e-6) V.sOff = null; } }
 const PART_GIBS = { head: ['skull'], armL: ['scapula'], armR: ['scapula'], handL: ['rib'], handR: ['rib'], legL: ['spine'], legR: ['spine'], footL: ['rib'], footR: ['rib'] };
 function npcGib(R, part, at, dir) {
   if (part === 'torso') gibBurst(at, dir, true, GIB_MODELS);
@@ -1129,7 +1206,7 @@ const _hp = new THREE.Vector3();
 export function renderPick(jointWorld) {
   const U = fRoot.userData;
   if (U.pickM) for (const k in U.pickM) U.pickM[k].visible = false;
-  if (!W.on || FT.wpn !== 2 || !FT.pick || FT.dying || FT.state === 'ride' || !S.GLB.ready) return;
+  if (!W.on && !S.view || FT.wpn !== 2 || !FT.pick || FT.dying || FT.state === 'ride' || !S.GLB.ready) return;
   U.pickM = U.pickM || {};
   let m = U.pickM[FT.pick.id];
   if (!m) { m = U.pickM[FT.pick.id] = weaponMesh(FT.pick.id); fRoot.add(m); }
@@ -1168,7 +1245,7 @@ export function saveWorld() {
   return { tick: W.tick, nid: W.nid, runes: W.runes.map(r => r.t), weps: W.weps.map(w => w.t),
     veh: W.vehicles.map(V => ({ ...snap(V, VKEYS), seats: V.seats.map(C => C ? C.slot : -1), hitCD: [...V.hitCD].map(([C, t]) => [C.slot, t]) })),
     props: W.props.map(B => snap(B, PKEYS)), npcs: W.npcs.map(N => snap(N, NKEYS)),
-    rockets: W.rockets.map(R => ({ id: R.id, pos: R.pos.clone(), vel: R.vel.clone(), owner: R.owner, life: R.life, age: R.age })) };
+    rockets: W.rockets.map(R => ({ id: R.id, pos: R.pos.clone(), vel: R.vel.clone(), owner: R.owner, life: R.life, age: R.age, H: R.H })) };
 }
 export function loadWorld(s) {
   if (!s || !W.on) return;

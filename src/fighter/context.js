@@ -14,6 +14,7 @@ import { BODY, bindBody, makeBody } from './body.js';
 import { GLBS, bindGlbs } from './rig.js';
 import { SHOTS, bindShots, makeShots } from './projectiles.js';
 import { setCharacter } from './registry.js';
+import { OUTLINED } from '../core/outline.js';
 
 export const FIGHTERS = [];   // in slot order, so every machine ticks them in the same order
 export let ACTIVE = null, LOCAL = null;   // LOCAL: this machine's fighter (devices, camera, HUD)
@@ -56,6 +57,7 @@ export function removeFighter(C) {
   FIGHTERS.splice(i, 1);
   for (const D of FIGHTERS) if (D.grip.P === C) D.grip.P = null;
   scene.remove(C.body.fRoot);
+  for (const k in C.glbs) OUTLINED.delete(C.glbs[k]);   // its outlines go with it (else a ghost outline stays where it stood)
   for (const b of [...C.shots.bolts, ...C.shots.orbs]) scene.remove(b.m);
   if (C.tag) C.tag.remove();
 }

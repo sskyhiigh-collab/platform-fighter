@@ -49,7 +49,7 @@ addEventListener('blur', () => { S.board = false; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (!S.playing) return;
-  if (!S.d2 && document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} }
+  if (!S.d2) lockPointer(canvas);
   keys.add('mouse' + e.button);
   if (S.arena) { arenaKey('mouse' + e.button, e); return; }
   if (e.button === 0) fPress('atk');
@@ -61,8 +61,19 @@ addEventListener('mouseup', e => { keys.delete('mouse' + e.button); if (S.arena)
 const sens0 = parseFloat(localStorage.getItem('mouseSens'));
 export const MOUSE = { sens: sens0 >= 0.25 && sens0 <= 2.5 ? sens0 : 1 };
 export function setMouseSens(v) { MOUSE.sens = Math.max(0.25, Math.min(2.5, v)); localStorage.setItem('mouseSens', String(MOUSE.sens)); }
+// Capture the mouse with raw input (no OS acceleration) where the browser allows it, else plain. Chrome on Windows,
+// with plain capture, now and then reports one huge bogus movement that throws the camera to a random angle
+export function lockPointer(c) {
+  if (document.pointerLockElement === c || !c.requestPointerLock) return;
+  const plain = () => { try { const r = c.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {} };
+  try { const r = c.requestPointerLock({ unadjustedMovement: true }); if (r && r.catch) r.catch(plain); } catch (err) { plain(); }
+}
+let lastMove = 0;   // size of the last real mouse movement, to spot the bogus spikes above
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas || S.d2) return;
+  const m = Math.max(Math.abs(e.movementX), Math.abs(e.movementY));
+  if (m > 600 || (m > 150 && m > 6 * (lastMove + 10))) return;   // a spike: far bigger than any hand movement in one event
+  lastMove = m;
   const k = MOUSE.sens;
   if (S.arena) { S.camYaw -= e.movementX * 0.0022 * k; S.camPitch = Math.max(-1.25, Math.min(1.3, S.camPitch + e.movementY * 0.0022 * k)); return; }
   if (!S.lockOn) S.camYaw -= e.movementX * 0.0025 * k;
@@ -140,11 +151,12 @@ function arenaKey(k, e) {
   if (A.includes('board')) S.board = true;   // held: the full scoreboard (arena.js drawScores)
   if (e.repeat) return;
   for (const a of A) if (HOOK[a]) HOOK[a]();
-  if (!FT.grounded) {
+  if (!FT.grounded && !(arenaHooks.noAirBinds && arenaHooks.noAirBinds())) {   // (Ganondorf's sword out: its keys stay Smash / Grab / Alt fire, arena.js actions)
     const air = A.find(a => AIR.includes(a));
     if (air) { fPress(air); return; }
     if (!aimedAerials() && A.includes('smash')) { fPress('airF'); A.splice(A.indexOf('smash'), 1); }
   }
+  else if (FT.state === 'jumpsquat') for (const a of A) if (AIR.includes(a)) fPress(a);   // pressed in jump squat: buffered into the aerial once airborne
   for (const a of A) if (BIT[a] && !AIR.includes(a)) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
 }
 export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)

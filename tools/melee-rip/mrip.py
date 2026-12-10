@@ -135,6 +135,10 @@ for i, j in enumerate(JS):
     L = srt(j['S'], j['R'], j['T']); W[i] = W[PARENT[i]] @ L if PARENT[i] >= 0 else L
 def read_inv(o):
     M = np.eye(4); M[:3] = np.array(struct.unpack_from('>12f', NR.data, o)).reshape(3, 4); return M
+# the bind pose skinning is relative to: the rest pose, or (USE_INV, set by mitem.py) each joint's stored inverse bind
+# matrix (JObj +0x38) where it has one. Mario's cape rests at scale 0.04 but is bound open at scale 1: against the rest
+# pose its envelope vertices blew up when the animation scaled it open
+BIND = [np.linalg.inv(read_inv(j['inv'])) if globals().get('USE_INV') and j.get('inv') else W[i] for i, j in enumerate(JS)]
 
 # ---------- meshes (envelope skinning, like the game) ----------
 a = NR
@@ -243,10 +247,10 @@ for di, owner, d in dobjs():
                 elif envs:
                     ws = envs[v.get(0, 0) // 3]
                     if len(ws) == 1:   # one joint: the vertex is in that joint's space
-                        M = W[ws[0][0]]
+                        M = BIND[ws[0][0]]
                     else: M = np.eye(4)   # several: already in the bind pose
                 else:
-                    ws = [(rig, 1.0)]; M = W[rig] if RM is None else RM
+                    ws = [(rig, 1.0)]; M = BIND[rig] if RM is None else RM
                 pp = (M @ np.append(v[9], 1))[:3]; nn = M[:3, :3] @ v.get(10, np.array([0, 1, 0.]))
                 ws = sorted(ws, key=lambda x: -x[1])[:4]; tot = sum(w for _, w in ws)
                 jj = [x[0] for x in ws] + [0] * (4 - len(ws)); ww = [x[1] / tot for x in ws] + [0] * (4 - len(ws))
@@ -334,7 +338,7 @@ def model(path):
                  'TEXCOORD_0': g.acc(q['uv'], 'VEC2', target=34962), 'JOINTS_0': g.acc(q['j'], 'VEC4', 5121, 34962), 'WEIGHTS_0': g.acc(q['w'], 'VEC4', target=34962)}
         ps.append({'attributes': attrs, 'indices': g.acc(q['tris'].reshape(-1), 'SCALAR', 5125, 34963), 'material': len(g.j['materials']) - 1})
     g.j['meshes'] = [{'name': 'mesh_00', 'primitives': ps}]
-    ibm = np.array([np.linalg.inv(W[i]).T.reshape(-1) for i in range(NJ)], np.float32)
+    ibm = np.array([np.linalg.inv(BIND[i]).T.reshape(-1) for i in range(NJ)], np.float32)
     g.j['skins'] = [{'joints': list(range(NJ)), 'inverseBindMatrices': g.acc(ibm, 'MAT4'), 'skeleton': 0}]
     nodes.append({'name': 'mesh_00', 'mesh': 0, 'skin': 0})
     nodes.append({'name': 'armature', 'children': [0, NJ]})
@@ -442,6 +446,15 @@ def anims(path):
             R, T, S = R[:end + 1].copy(), T[:end + 1], S[:end + 1]; R[:, jn, 1] = 0; R[end] = R[0]
             return end, R, T, S
         lens['idle_front'] = clip(g, 'idle_front', figa(AJ, *src_of(LOCO['idle'])), True, front)
+    # SPEC overlay: { name: [source, base, [joints]] }: the source clip with those joints held at the base clip's first
+    # frame (Ganondorf's sword_jab_air: the beam sword's Swing1 over his fall's legs)
+    for name, (src, base, js) in SPEC.get('overlay', {}).items():
+        _, Rb, Tb, Sb = sample(figa(AJ, *src_of(base)))
+        def over(n, R, T, S, Rb=Rb, Tb=Tb, Sb=Sb, js=js):
+            R, T, S = R.copy(), T.copy(), S.copy()
+            for ji in js: R[:, ji] = Rb[0, ji]; T[:, ji] = Tb[0, ji]; S[:, ji] = Sb[0, ji]
+            return n, R, T, S
+        lens[name] = clip(g, name, figa(AJ, *src_of(src)), False, over)
     VIC = {'victory%d' % i: 'Win%d' % i for i in (1, 2, 3)}; VIC.update({'victory%d_loop' % i: ['Win%dWait' % i, 'Win%dWait1' % i] for i in (1, 2, 3)})
     VIC.update(SPEC.get('victory', {}))
     for name, src in VIC.items():

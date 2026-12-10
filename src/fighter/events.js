@@ -7,6 +7,7 @@
 //                default, CHARS[id].partGroups); revert -> all back to default (Melee's ftParts_80074A8C)
 //   hide on   -> FT.evHide (renderOne hides the fighter)
 //   throw     -> FT.evThrow (Projectile Flag: the move's code spawns its article)
+//   gfx id b  -> the move's onGfx(e), if it has one (Samus's forward air)
 // The rest (graphic effects, colour animations, auras, sword trails) are visual and not drawn yet: Melee draws most of
 // them with its particle system (see HANDOFF "Script events").
 import { FT } from './state.js';
@@ -31,6 +32,7 @@ export function moveEvents() {
       case 'revert': FT.evMs = 0; clearGroups(); break;
       case 'hide': FT.evHide = e[2] ? 1 : 0; break;
       case 'throw': FT.evThrow = 1; break;   // Projectile Flag: the move's code spawns its article (and clears it)
+      case 'gfx': if (FT.move.onGfx) FT.move.onGfx(e); break;   // a graphic effect the move draws itself (e: [f, 'gfx', id, bone, ...])
     }
   }
 }

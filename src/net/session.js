@@ -19,16 +19,16 @@ import { S } from '../state.js';
 export let DELAY = 2;   // input delay in frames; 3 in rooms of more than 8 (re-simulating 30 fighters costs more, so roll back less)
 export const MAX_RB = 8, RING = 32, SEND_MAX = 24, HASH_EVERY = 120;
 export const RB = { on: false, frame: 0, stalls: 0, rollbacks: 0, resimmed: 0, maxRb: 0, desync: -1, adv: 0 };
-// Input frames travel as [x, z, held, press, aim, lock, quit, ay, ap, tpx, tpy, tpz]: the last five are arena mode's
-// crosshair (yaw and pitch in milliradians, the world point under it in centimetres), whole numbers so every machine
-// reads exactly the same values
-const N = 12;
-const NEUTRAL = [0, 0, 0, 0, NO_AIM, 0, 0, 0, 0, 0, 0, 0], QUIT = [0, 0, 0, 0, NO_AIM, 0, 1, 0, 0, 0, 0, 0];
+// Input frames travel as [x, z, held, press, aim, lock, quit, ay, ap, tpx, tpy, tpz, sx, sz]: ay to tpz are arena mode's
+// crosshair (yaw and pitch in milliradians, the world point under it in centimetres), sx / sz its stick not turned by the
+// camera (vehicles steer by it), whole numbers so every machine reads exactly the same values
+export const N = 14;
+export const NEUTRAL = [0, 0, 0, 0, NO_AIM, 0, 0, 0, 0, 0, 0, 0, 0, 0], QUIT = [0, 0, 0, 0, NO_AIM, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 const q = (v, k) => v == null || !Number.isFinite(v) ? 0 : Math.round(v * k) | 0;
-const toA = F => [F.x, F.z, F.held, F.press, F.aim, F.lock, 0, q(F.ay, 1000), q(F.ap, 1000), ...(F.tp ? F.tp.map(v => q(v, 100)) : [0, 0, 0])];
-const toF = a => {
+export const toA = F => [F.x, F.z, F.held, F.press, F.aim, F.lock, 0, q(F.ay, 1000), q(F.ap, 1000), ...(F.tp ? F.tp.map(v => q(v, 100)) : [0, 0, 0]), F.sx | 0, F.sz | 0];
+export const toF = a => {
   const F = { x: a[0], z: a[1], held: a[2], press: a[3], aim: a[4], lock: a[5], quit: a[6] };
-  if (S.arena) { F.ay = a[7] / 1000; F.ap = a[8] / 1000; F.tp = [a[9] / 100, a[10] / 100, a[11] / 100]; }
+  if (S.arena) { F.ay = a[7] / 1000; F.ap = a[8] / 1000; F.tp = [a[9] / 100, a[10] / 100, a[11] / 100]; F.sx = a[12] | 0; F.sz = a[13] | 0; }
   return F;
 };
 const same = (a, b) => { for (let i = 0; i < N; i++) if (a[i] !== b[i]) return false; return true; };
@@ -53,7 +53,7 @@ export function rbStop() { RB.on = false; }
 const remotes = () => slots.filter(s => s !== NET.me && gone[s] === Infinity && !(NET.host && bots.has(s)));
 const humans = () => slots.filter(s => s !== NET.me && gone[s] === Infinity && !bots.has(s));
 function minConf() { let m = Infinity; for (const s of remotes()) m = Math.min(m, conf[s]); return m === Infinity ? RB.frame + DELAY : m; }
-function predict(s) { const a = IN[s][conf[s]] || NEUTRAL; return [a[0], a[1], a[2], 0, NO_AIM, a[5], 0, a[7], a[8], a[9], a[10], a[11]]; }   // held, no new presses, same aim
+function predict(s) { const a = IN[s][conf[s]] || NEUTRAL; return [a[0], a[1], a[2], 0, NO_AIM, a[5], 0, a[7], a[8], a[9], a[10], a[11], a[12] | 0, a[13] | 0]; }   // held, no new presses, same aim
 // Inputs for frame f, one per fighter (FIGHTERS is in slot order on every machine)
 function inputsFor(f) {
   return FIGHTERS.map(C => {

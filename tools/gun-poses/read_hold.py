@@ -15,9 +15,10 @@ bpy.context.view_layer.update()
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE'); AW = arm.matrix_world
 W = {}
 for b in arm.data.bones:
-    if b.name not in idx: continue
-    X = ((AW.inverted() @ C @ rest(idx[b.name])).inverted() @ b.matrix_local)
-    W[b.name] = CI @ AW @ arm.pose.bones[b.name].matrix @ X.inverted()
+    jn = b.get('joint', b.name)   # (sym_names.py: a renamed bone keeps its game joint here)
+    if jn not in idx: continue
+    X = ((AW.inverted() @ C @ rest(idx[jn])).inverted() @ b.matrix_local)
+    W[jn] = CI @ AW @ arm.pose.bones[b.name].matrix @ X.inverted()
 def world(i):   # posed glTF-space matrix of node i (non-bone nodes keep their rest transform)
     nm = N[i].get('name'); return W[nm] if nm in W else (world(par[i]) if i in par else Matrix()) @ trs(N[i])
 bones = {}
@@ -25,7 +26,7 @@ for nm in W:
     i = idx[nm]; L = (world(par[i]) if i in par else Matrix()).inverted() @ W[nm]
     t, q, s = L.decompose()
     bones[nm] = {'q': [round(v, 6) for v in (q.x, q.y, q.z, q.w)], 'p': [round(v, 5) for v in t], 's': [round(v, 5) for v in s]}
-gun = bpy.data.objects['gun']; G = CI @ gun.matrix_world @ C
+gun = bpy.data.objects.get('gun') or bpy.data.objects['shield']; G = CI @ gun.matrix_world @ C   # (Marth's shield pose: the shield, relative to the bone given as fistR, his forearm)
 rel = W[fistR].inverted() @ G
 out = {'bones': bones, 'hand': fistR, 'gun': [round(rel[r][c], 6) for c in range(4) for r in range(4)]}
 json.dump(out, open(out_p, 'w'))

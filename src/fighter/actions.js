@@ -5,7 +5,7 @@ import { rnd, v1, v2, wrap } from '../core/util.js';
 import { emit, matDust, matSpark } from '../core/particles.js';
 import { SOUNDS_COMMON, sfx, sfxHop, sfxScuff } from '../core/audio.js';
 import { BUF, IN, held, took } from '../core/input.js';
-import { CUR, FT, faceTarget, friction, fwdX, fwdZ, hsp, rotateVel, say, setState, targetAng, turnFace } from './state.js';
+import { WD_SLIDE_T, CUR, FT, faceTarget, friction, fwdX, fwdZ, hsp, rotateVel, say, setState, targetAng, turnFace } from './state.js';
 import { GRIP, tryGrab } from './grabs.js';
 import { DM } from './dummy.js';
 import { lockTarget, targets } from './targets.js';
@@ -53,6 +53,8 @@ export function startMove(n) {
   if (m.throw) { const T = GRIP.P || (DM.held ? DM : null); if (T) for (let g = 0; g < 16; g++) FT.hit.add(g + (T.k || 0) * 100); }   // a throw's hitboxes are for bystanders
   if (m.storable && FT.stored > 0) { FT.charge = FT.stored; FT.stored = 0; }
   moveSoundStart(n, m);
+  // started while a wavedash still slides: the move carries the slide (FT.wdVx/z, set aside from its own movement in stateMachine.js)
+  if (!m.air && FT.grounded && FT.slideT > 0 && hsp() > 0.02 && !(FT.state === 'attack' && (FT.wdVx || FT.wdVz))) { FT.wdVx = FT.vel.x; FT.wdVz = FT.vel.z; }
   setState(m.air ? 'aerial' : 'attack');
   if (m.storable && FT.charge > 0) FT.f = m.charge;   // a stored charge picks up where it left off
   if (m.boost) {
@@ -107,7 +109,7 @@ function trySpecial(ground) {
   else if (took('specDown')) n = 'dspecial';
   else if (took('spec')) n = held('upMod') ? 'uspecial' : held('downMod') ? 'dspecial' : (IN.mag > 0.3 || AIM.t > 0) && (ground || !FT.sideUsed) ? 'sspecial' : 'nspecial';
   if (!n) return false;
-  if (n === 'sspecial') { if (!ground) FT.sideUsed = true; if (FT.lock) faceTarget(); else FT.yaw = AIM.t > 0 ? AIM.ang : IN.ang; }
+  if (n === 'sspecial') { if (!ground && S.charId !== 'jigglypuff') FT.sideUsed = true; if (FT.lock) faceTarget(); else FT.yaw = AIM.t > 0 ? AIM.ang : IN.ang; }
   else if (FT.lock) faceTarget();
   if (n !== 'uspecial') autoFace(false);
   AIM.t = 0;
@@ -189,12 +191,16 @@ export function doubleJump() {
   FT.jumps--; FT.ff = false; setState('air'); FT.airAnim = 'djump'; FT.airF = 0;
   dustRing(10, 2); if (!sfx(SOUNDS_COMMON.jump, 0.4, 1.12)) sfxHop(1.35); voice('djump', 0.5);
 }
-// Wavedash: the fighter simply lands (normal landing lag, landing pose, then idle) while sliding in the held direction
+// Wavedash: the fighter simply lands (normal landing lag, landing pose, then idle) while sliding in the held direction.
+// WD_OVR: a fighter's own wavedash (the user's call, not Melee; its attributes untouched): speed x and landing lag x,
+// also on an air dodge's landing (physics.js)
+export const WD_OVR = { jigglypuff: { speed: 1.2, lag: 0.6 } };
+export const wdLag = l => { const o = WD_OVR[S.charId]; return o ? Math.round(l * o.lag) : l; };
 export function wavedash() {
-  const sp = S.FA.wdSpeed ?? 0.3, m = Math.min(1, IN.mag / 0.8);
+  const sp = (S.FA.wdSpeed ?? 0.3) * ((WD_OVR[S.charId] || {}).speed || 1), m = Math.min(1, IN.mag / 0.8);
   if (IN.mag > 0.25) { FT.vel.x = IN.x / IN.mag * sp * m; FT.vel.z = IN.z / IN.mag * sp * m; } else { FT.vel.x *= 0.3; FT.vel.z *= 0.3; }
   BUF.shield = 0; BUF.jump = 0;
-  setState('land'); FT.lag = S.FA.landLag; FT.landClip = 'land'; FT.landFit = false; FT.slideT = 44; FT.slideHold = IN.mag > 0.25;
+  setState('land'); FT.lag = wdLag(S.FA.landLag); FT.landClip = 'land'; FT.landFit = false; FT.slideT = WD_SLIDE_T; FT.slideHold = IN.mag > 0.25;
   dustRing(10, 1.8); kickDust(6, -1.5);
   if (!sfx(SOUNDS_COMMON.land, 0.3)) sfxScuff();
   if (IN.mag > 0.25) say('Wavedash'); else say('Waveland');
@@ -253,7 +259,8 @@ export function airDrift(mul) {
   if (hsp() > S.FA.airMax) friction(S.FA.airFriction);
 }
 export function gravity() {
-  if (!FT.ff && FT.vel.y < 0 && held('crouch')) { FT.ff = true; if (FT.state === 'aerial') FT.hf = true; v1.copy(FT.pos).y += 1; v2.set(0, 3, 0); emit(v1, v2, matSpark, 0.25, 0.8, 0); }
+  if (BUF.crouch > 0 && !FT.grounded) FT.ffQ = FT.t;   // a crouch tap on the way up is remembered (up to 40 frames) and fast falls at the peak
+  if (!FT.ff && FT.vel.y < 0 && (held('crouch') || FT.ffQ != null && FT.t - FT.ffQ < 40)) { FT.ffQ = null; FT.ff = true; if (FT.state === 'aerial') FT.hf = true; v1.copy(FT.pos).y += 1; v2.set(0, 3, 0); emit(v1, v2, matSpark, 0.25, 0.8, 0); }
   const ky = launchVY(FT.kbDir, FT.kbN);   // a launch still carrying them: the fall-speed cap leaves it alone
   FT.vel.y = FT.ff ? Math.min(ky, 0) - S.FA.fastFall : fallWithLaunch(FT.vel.y, ky, S.FA.gravity, S.FA.terminal);
 }

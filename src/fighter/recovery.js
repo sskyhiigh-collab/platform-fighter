@@ -7,7 +7,7 @@ import { S } from '../state.js';
 import { wrap } from '../core/util.js';
 import { sfxScuff } from '../core/audio.js';
 import { voice } from './sounds.js';
-import { IN, took } from '../core/input.js';
+import { BUF, IN, held, took } from '../core/input.js';
 import { CUR, FT, friction, say, setState } from './state.js';
 import { clipLen, clipStep } from './clips.js';
 import { STAGE_R } from '../world/stage.js';
@@ -122,6 +122,7 @@ export function climbTick(f) {
 // rolling the way the stick points; on a wall or ceiling the fighter stops against it. Missing it, a tumbling or
 // hard-hitting fighter goes into knockdown.
 const TECH = 20;
+const TECH_IN_INV = 16;   // arena: a tech in place is intangible this long (it's over after 8 frames, clips.js TECH_IN_T)
 const teched = () => FT.t - (FT.techAt ?? -999) <= TECH;
 // A get-up or tech roll on the character's own clip (base + forward/back + suf): turns so the clip's forward or
 // backward roll heads where the stick points (back: straight backward), then follows the clip (stateMachine.js)
@@ -135,9 +136,20 @@ function clipRoll(base, suf = '', back = false) {
 // The fighter (in hitstun, or tumbling) hit the floor at vy. Returns true when it handled the landing.
 export function hitGround(vy) {
   FT.kbN = 0; FT.jumps = S.FA.maxJumps; FT.ledgeFresh = true;
-  if (teched()) {
+  const q = FT.techQ; FT.techQ = false;
+  if (teched() || S.arena && (held('dodge') || q)) {   // (arena: holding dodge as you land is a tech too, or a dodge pressed in the hitlag, FT.techQ)
     FT.grounded = true; FT.vel.set(0, 0, 0); FT.techAt = -999; say('Tech!');
-    voice('tech', 0.5); if (IN.mag > 0.5) { if (!clipRoll('tech_roll_')) startRoll(); } else setState('tech');
+    voice('tech', 0.5);
+    if (S.arena) {   // arena: only four tech rolls, in / out / left / right of the camera; no dodge lock after; in place: intangible
+      BUF.dodge = 0; FT.atkLock = 0; FT.stun = 0; FT.techD = 0;
+      if (IN.mag > 0.5) {
+        const a0 = IN.ang, q = Math.PI / 2; FT.yaw = IN.ay; IN.ang = IN.ay + Math.round(wrap(IN.ang - IN.ay) / q) * q;
+        if (!clipRoll('tech_roll_')) startRoll();
+        IN.ang = a0;
+      } else { setState('tech'); FT.inv = Math.max(FT.inv || 0, TECH_IN_INV); }
+      return true;
+    }
+    if (IN.mag > 0.5) { if (!clipRoll('tech_roll_')) startRoll(); } else setState('tech');
     return true;
   }
   if (FT.tumble || -vy > 0.12) {
@@ -166,12 +178,12 @@ export function downTick(f) {
     if (IN.mag > 0.6) { if (!clipRoll('getup_roll_', u)) startRoll(); }
     else if (!clipRoll('getup_roll_', u, true)) { FT.rollDir = FT.yaw + Math.PI; FT.rollFlip = -1; FT.rollEnd = FT.yaw; FT.rollClip = null; setState('roll'); sfxScuff(); }
   }
-  else if (took('jump') || took('up') || f > 26 + 120) setState('getup');
+  else if (took('jump') || took('up') || f > 26 + 120) { FT.resetUp = false; setState('getup'); }
 }
 // Intangible spells: hanging (first 30 frames of a fresh grab), climbing, a tech, a get-up, and any move's `intang`
 export function recoveryIntangible() {
   const s = FT.state, f = FT.f, m = FT.move;
-  return s === 'ledge' && f <= (FT.ledgeInv || 0) || s === 'ledgeClimb' || s === 'tech' && f <= TECH || s === 'getup' && f <= 22
+  return s === 'ledge' && f <= (FT.ledgeInv || 0) || s === 'ledgeClimb' || s === 'tech' && f <= TECH || s === 'getup' && f <= 22 && !FT.resetUp
     || (s === 'attack' || s === 'aerial') && m && m.intang && f >= m.intang[0] && f <= m.intang[1];
 }
 // The get-up attacks and ledge attacks: the character's frame data (intangible until the first hit), else a stand-in,

@@ -49,5 +49,6 @@ aim.empty_display_type = 'SINGLE_ARROW'; aim.empty_display_size = 1.0
 chest = (C @ wf('joint_17')).translation if 'joint_17' in arm.data.bones else Vector((0, 0, 1.2))
 aim.matrix_world = Matrix.Translation(chest) @ Matrix.Rotation(math.radians(90), 4, 'X')   # its +Z onto glTF +z (Blender -Y)
 bpy.context.scene['clip'] = cap.get('clip', ''); bpy.context.scene['frame'] = cap.get('frame', 0)
+import os as _os; sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); from wire_bones import wire_bones; wire_bones()   # joints see-through (wire_bones.py)
 bpy.ops.wm.save_as_mainfile(filepath=out_p)
 print('saved', out_p)

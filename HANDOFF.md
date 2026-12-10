@@ -534,6 +534,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
   - **Grapple Beam:** grab / dash grab use `m.hook` (Link's system) with itsamusgrapple.c's numbers: article 3 attrs, 30 links of 1 unit (max 30 × MU), out at 2.6 units a frame from the data's frame 17. The data's grab boxes from frame 20 are on the beam item's bone 11, so they're dropped (`beamGb`). `hook.look` sets the drawn style (hers glows green). Not done: zair / ledge tether, the rope's physics sway.
   - **Visor:** DObjs 69 (head) and 72 have only a reflection-mapped TObj (coord 1, colormap REPLACE). mrip now exports a reflection-only part's texture with `extras.matcap`, and rig.js swaps it for a skinned `MeshMatcapMaterial`.
   - **Gun pose:** `work folder (temp files)/gun poses/samus_gun_hold.blend` (gun empty on joint_49 with a marker sphere: the cannon is her arm). Waiting on the user's pose.
+  - **Gear models fixed (2026-12-07):** the Charge Shot, Missile and Bomb models are skinned, and `dress()` cloned them with `clone()`, which keeps the template's bones: they drew off at the template, never on the shot. Now `cloneGear` (SkeletonUtils.clone). The Charge Shot's look comes from its MObjs (unlit; shells dobj 0/1 additive at alpha 0.5, flare dobj 2 alpha-blended; TObjs mirrored, repeat 2×2, offset V −1 as `mstagebg.py uvxf`), and its item animation (`itemanim.py 1` → `src/characters/samus-cshot-anim.js`: shells spin, the flare on joint_07 pulses 0.5→1 and faces the camera, RBILLBOARD). `cshotPose` drives it on the held ball, the flying shot and the arena cannon's charged shot (kind 5, `cshotModel`). The green placeholder ball is gone. Arena cannon: `full` 99 (2.4 s from the press, with `tap` 45).
   - **Still procedural:** the particle effects (charge-shot sparks 0x480 / 0x481, missile trails 1156 / 1157, missile smoke 1155, the bomb blast). They are Melee particle generators (`EfSsData` cmd / tex banks, `psInitDataBankLocate`), and the engine has no port of that particle system.
 
 ## Bunny-hop height toggle (2026-12-03)
@@ -770,7 +771,7 @@ Fox's old voice clips stay (the user's decision, 2026-12-02), alongside the new 
   - The test maps (`TEST_MAPS`, now exported from arena/map.js; menu.js imports it) are never offered.
   - The game-mode stage is skipped while `GAMEMODES` holds one mode (only `ffa`, Free for all, for now).
   - The vote state rides in the `lobby` message (`vote`), so a player who joins mid-vote sees it. A 'cast' message carries a vote to the host. Matches can't start (ready-up or the queue timer) until the vote ends. The result is posted as a yellow system chat line.
-  - **Teams (to come):** add the mode to `GAMEMODES` with `teams: true`. At every round's `start`, the host shuffles the players into two teams (`teamsFor`), and everyone stores them in `NET.teams` (a team per slot, -1 for empty). The arena doesn't use `NET.teams` yet.
+  - **Teams:** see "Teams mode" (2026-12-08). Matchmaking rooms now get a game-mode vote (Free for all / Teams).
 - **Text chat** ("Text chat" in online.js; `#chat` at the end of index.html, `.chat-lobby` in the lobby; CSS at the end of game.css):
   - In the lobby, the chat box is always shown.
   - In a match, Y opens the input (Enter sends, Esc cancels). A new message pops the window up for 7 s.
@@ -851,3 +852,231 @@ Fox holds his blaster in `victory1` and `victory2` (and their loops). `victory3`
 - **Bots online (Arena):** the host adds them in the lobby (`#botAddBtn` / `#botClearBtn`) or mid-match with B. Lobby entries are `NET.players[s] = { ..., bot: true, ready: true }`; a joiner arriving at a full lobby replaces a bot. The host runs their AI (`arenaHooks.botIn`) and sends their inputs as `'in'` with `bot: slot` (session.js: `bots`, `humans()` for acks / frame advantage, `remotes()` for waiting). Mid-match: `botAdd` builds the fighter everywhere out of play (`botDormant`: `FT.dead`), each machine sends `botReady` once it has the model, then the host sends `botGo` with frame f (`rbBotGo`; `doActs` brings it in as f starts, `arenaHooks.botActivate`; a rollback past f takes it out again). Saved states are now matched to fighters by slot (`fs[i].s`); the hash skips dead fighters and includes the slot.
 - Checked with two tabs (driven by a worker timer: background tabs in the pane don't run requestAnimationFrame): a lobby bot plays from GO, a mid-match bot joins on both machines with matching K.O.s; ~2000 frames, 783 rollbacks on the joiner. The host flagged one desync at frame 2040 (about 550 frames after the bot joined): unknown yet whether bots cause it or it's the desync the user already saw without bots.
 - Netcode plan and the direct WebRTC path / F9 readout: `NETCODE-PLAN.md`.
+
+## Host-authoritative Arena netcode (2026-12-05)
+Online Arena runs on `src/net/authority.js` instead of rollback (`session.js` still runs Platform / 2D). See NETCODE-PLAN.md steps 3-4 for how it works. Wiring: online.js picks `auStart` / `auTick` when `NET.mode === 'arena'`; messages `ai` (client inputs, to the host only) and `snap` (host state) go on the unreliable channel; `gone`, `botGo` and `swap` go to `auGone` / `auBotGo` / `auSwap` while `AU.on`. `session.js` exports its input packing (`toA`, `toF`, `NEUTRAL`, `QUIT`, `N`). Effects travel with the snapshots (`fx`; `particles.js` fxNote / fxEvent / setFx, see NETCODE-PLAN.md). Next: lag compensation for hitscan (step 5), delta snapshots.
+
+## Balance pass, Marth's Shield, ammo (2026-12-07)
+- **Ammo:** every secondary has a reserve (Link's bow too, since 2026-12-08: 12 arrows, no magazine, one spent a shot) (`GUNS[id].res`, `FT.res`); reload draws from it, out of ammo says so. Ammo packs (`src/arena/ammo.js`, `models/arena/ammopack-medium.glb`) are on every map, away from the health packs. They're scarce on purpose, to push melee: none for the first `AMMO_FIRST` frames of a match (45 s, `resetPacks` in arena.js), back `AMMO_BACK` frames (45 s) after being taken. Clips: Falcon 4, Fox 18, Falco 8.
+- **Blocking is gone** (superseded: blocking is back, see "Arena shield, teching, landing marks" below) for everyone; right click (the `block` bind, now labelled "Alt fire / shield") is Falco's stun laser (2 rounds, projectile kind 13, hitstun) and Marth's Shield.
+- **Marth:** no gun; his secondary is the Shield (`src/arena/guard.js`, `models/marth-shield.glb`). The pose and placement there are temporary: the user is posing `work folder (temp files)/gun poses/marth_shield_pose.blend` (shield parented to joint_29); read it back and replace `guardPose` / `renderShield`'s placement.
+- **Pikachu:** gun-pose file `work folder (temp files)/gun poses/pikachu_gun_hold.blend` (blend_hold.py), waiting on the user. Up special: one tap one zip, a tap within 14 frames the second.
+- **Samus:** the arena cannon's charge shows Melee's Charge Shot on her cannon (`CHARS.samus.chargeBall`, through the character entry to avoid an import cycle) and the shot itself uses that model (projectiles.js kind 5, `b.cs`). Gear models preload (`gearPreload`). The Missile is fired on the run in the arena (`arenaMob` moves keep driving and striding; no air stall).
+- **Mario:** his cape (`models/mario-cape.glb`, PlMr article 2) is a prop on joint_42 during the side special; static (the article's own cloth animation isn't ripped). Its reflect was already there (`capeWindow`, `arenaReflect`). His broken moves: the user will report them after playtesting.
+- Other: tech rolls x2 distance; grab magnetism on a grab's first frames; Falcon's nair second hit homes if the first hit; Jigglypuff's Pound reusable in the air, no headshots on her; Sheik's air needles no longer leave her falling on the ground (and any air move that ends grounded now lands).
+- Not checked in play: Falco's alt fire and reserve ammo under real input (the browser pane was throttled), grab and nair homing.
+
+## Muzzles and bloom (2026-12-07)
+- **Every secondary fires from the drawn gun's muzzle** (`recordMuzzle` after `placeWeapon` in arena.js: the visible gun's far face along the aim, from its meshes' box in its own axes; kept as an offset from the fighter, `fRoot.userData.muzzleOff`). Glowing hands and Samus's cannon (`kind: 'burst'`) still fire from the hands. Shots go straight at the crosshair's point (`IN.tp`); aim assist is now a slight magnetism (cone 0.012 + 0.2/dist, at most 0.05 rad).
+- **Bloom (Halo: Reach):** `FT.bloom` 0-1 of `bloomMax(G)` (single-round guns: their old `spread`; projectiles 0.03; shotguns 0, their pellet pattern stays, centred). The first shot from a settled reticle is exact; each shot adds `bloomUp` (0.35); it settles over `BLOOM_REC` (18) frames, `BLOOM_HOLD` (4) after the last shot. Per gun: `G.bloomMax`, `G.bloomUp`. The reticle (`#xhair`, `--bl`) opens to the same cone in screen pixels.
+
+## Mario's cape, Mario's pose file (2026-12-07)
+- **Item rips skin against the stored inverse binds.** `mitem.py` sets `USE_INV`, so `mrip.py` binds each joint with a stored inverse bind (JObj +0x38) to that matrix rather than to the rest pose. Mario's cape rests at scale 0.04 but is bound open at scale 1. Against the rest pose, its envelope vertices exploded once `CAPE_ANIM` scaled it open. `models/mario-cape.glb` has been re-ripped (`MC=Mr py mitem.py 2 ...`).
+- **Mario's arm joints:** joint_07 / joint_30 are the shoulder twist joints (they sit on the shoulder), joint_08 / joint_31 the upper arm, joint_09 / joint_32 the elbow, joint_10 / joint_33 the wrist. `RIGS.mario` now uses them (2026-12-08): `elL/elR` joint_09 / joint_32, `fistL/fistR` joint_10 / joint_33. They were one joint short, so his glowing hands and throw grips sat at the elbows.
+- **Pose file:** `work folder (temp files)/gun poses/mario_flame_pose.blend` starts from idle frame 0. It has arm and leg IK, plus a free waist (joint_04) and chest (joint_05). **Applied 2026-12-08:** the user posed it in `mario_flame_pose_old.blend`; read back with `read_clip.py` (`mario_flame_pose.json`), joint_04 and the torso (joint_05) up went into `src/characters/mario-hold.js` (`MARIO_HOLD`, `GUNS.mario.upPose`), played on the upper body like Pikachu's.
+- **Marth's idle is Melee's own again.** His `idle_front` clip (an arena-only idle remade to face ahead, mrip.py SPEC `idle_front`) is removed from `models/marth-anims.glb` and from his `mspec.json` entry. The game plays `idle_front` only when a fighter has it (clips.js), and only for the upper body, over the legs' `idle`, so his chest was twisted about 60° off his hips. Jigglypuff keeps hers.
+- **Marth's raised guard** is the user's pose (HOLDS.marthGuard, written by `tools/gun-poses/gen_guard.py` from `read_hold.py`, which now reads a `shield` object when there's no `gun`). The shield model's top is glTF +z and its face +y; `add_shield.py` and `renderShield` used to have it upside down and back to front.
+- **Ganondorf is back** (out of `WIP_IDS`, his menu button unhidden). His secondary is Falcon's Super Scope (`GUNS.ganondorf`): two shots a clip, 12 in reserve, 3.0 a pellet, slightly harder knockback. His posed hold is the user's own (`work folder (temp files)/gun poses/ganondorf_gun_hold.blend`, read back with `read_hold.py` using hand joint_69, then `gen_holds.py ganondorf:joint_17`). It started from Falcon's hold, retargeted by `tools/gun-poses/retarget_hold.py`. The rig uses arms `joint_21 joint_23 joint_25 / joint_65 joint_67 joint_69`, legs `joint_05,07,09 / 11,13,15` and body `joint_04,joint_17`.
+- **`blend_hold.py` locks meshless links in IK chains.** Ganondorf's forearm is skinned to joint_23, a stub past the elbow, and his hand hangs off joint_24, which carries no mesh. IK bent at joint_24 and the hand floated off the sleeve. Chain bones that deform no vertex now get `lock_ik_x/y/z`.
+
+## Dummy CPUs, explosions, Samus tweaks, ghost outlines, Marth's parry (2026-12-07)
+- **Dummy CPUs:** the pause menu's CPU picker has a Dummy box (`CPU_PICK.dummy`; B in a match adds one the same way). `C.dummy` makes `botInput` return after its recovery block: it never moves or attacks, only recovers. Tagged "(Dummy)".
+- **Explosions:** `spawnExplosion(p, size, snd)` in core/particles.js: pooled puffs, a red fireball that darkens, black smoke that rises, sparks, and `arena/explosion.wav` (`aExplosion`). Used by Link's bombs (`boom`), Samus's bombs (`ssBlast`) and missile impacts; the rocket launcher (world.js `explode`) keeps its own. A stand-in until Melee's explosion effect is ripped.
+- **Samus:** Bomb (down special) runs on the ground in arena (`arenaMob`). Missile (the user's call, past Melee): homing 2.0 units a frame, super 0.9 accelerating to 3.2, turn 0.042 rad a frame, hitbox and model × `MISSILE_K` (2.2). Forward air: its script's gfx 1041 events (frames 6, 13, 20, 27, 32) now call `m.onGfx` (events.js), drawn as small explosions past the cannon tip.
+- **Ghost outlines:** `removeFighter` left the fighter's model in `OUTLINED`, and `shown()` only checked visibility up to a parentless root, so a removed fighter stayed outlined where it last stood. `removeFighter` now drops its models from `OUTLINED`, and `shown()` needs the chain to reach a Scene.
+- **Marth's Shield (arena):** right click guards (guard.js `held('block')`). With the sword out, holding right click auto-swaps to the Shield and guards; letting go swaps back (`FT.autoG`); a Shield picked by hand stays. Left click with the Shield out is the parry (marth.js `PARRY`, moves `parry` / `parryAir`, on his Counter motion): 3 frames startup, catches for frames 4-31 (Mario's Cape window length), projectiles reflected (`arenaReflect`), melee nullified (takeHit.js `mv.parry`). A catch switches to the sword and `arenaIasa` turns to 1 (cancel into anything); a whiff hands over to `parryLag` after the window (frame 31), which plays the rest of the Counter motion (32-58) slowed over `PARRY.lag` (61) frames (a `clipHold` getter), no cancels. He runs at full speed through the parry (`arenaMob`, `m.mobK` 1: stateMachine.js passes `mobK` to `arenaDrive` / `arenaAirMove`); the whiff cuts his speed to `PARRY.crawl` (12%) at once. A white flash on the 3 start-up frames (`lcFlash`), his Counter sound (190097) as the window opens. 240-frame cooldown (`FT.parryCD`). Bots keep the sword out and hold block to auto-shield.
+- **Mario's Cape (arena):** a whiff (no reflect, its hitbox hit no one) runs `CAPE.extra` (24) frames longer, with the motion past its hitbox (frames 14-34) slowed to fit (`FT.capeT`, a `clipHold` getter; `total` / `iasa` getters), and sets a 1.5 s cooldown (`FT.cd_sspecial` 90). A reflect (`onCounter` → `FT.capeOK`) or a hit (`FT.hit`) puts the motion back on its normal clock (it catches up at double speed): it ends on frame 35 as before, no cooldown. Offline it's unchanged.
+
+## Arena shield, teching, landing marks (2026-12-07)
+- **Blocking is back** for everyone (arena.js `BLOCK`, `canBlock`, `arenaBlock`): right click on the ground, front only (`BLOCK.front`), 45% speed. A blocked hit takes `chip` 0.1 of its damage, costs the gauge 1.6 per damage point (out of `max` 100), and slides the guard back along the ground: `slide` 0.5 of the launch the hit would have given, flat, at most 0.3 m/frame, carried as a launch (`kbDir` / `kbN`) so steering doesn't cancel it. It never lifts you or knocks you out of the guard. The gauge drains 0.05 a frame while held and refills `regen` 0.133 a frame otherwise (fighter.js); at 0, a guard break (100 frames of stun, gauge back to 40). Right click stays Marth's Shield, Falco's stun laser (gun out) and Ganondorf's heavy swing (sword out). Bots block again. The guard bar shows for everyone.
+- **Teching (arena):** holding dodge as you land in hitstun is a tech (recovery.js `hitGround`; also no floor bounce, arena.js `arenaBounce`). Pressing it within 20 frames still works, and walls still need the press. Tech rolls snap to four directions relative to the camera (in, out, left, right). No dodge lock after a tech; the buffered dodge is cleared.
+- **Tech rolls (arena):** 4x their clip's distance (`TECH_ROLL_K_ARENA`; 7.7-7.9 m measured on Falcon), the clip sped up to 20 frames (`TECH_ROLL_T`, `FT.rollSp`, `clipStep`'s new `df`), intangible all the way plus 6 frames after (`TECH_AFTER`). A tech roll that leaves an edge keeps at most 0.3 m/frame (physics.js). Dodge rolls are left alone: **slidedashing** (the user's movement tech, an engine quirk kept on purpose) is a dodge forward at a platform's edge that slings the fighter off with its roll speed; moves that push forward (Falcon's and Fox's side specials) do it too. Don't cap speed leaving an edge. Tech in place: over after 8 frames (clips.js `TECH_IN_T`), 16 frames intangible (`TECH_IN_INV`). Platform mode is unchanged (x2, the clip's own length).
+- **Landing marks** (`src/arena/landmark.js`, render only): a drop mark under every fighter, always (see below), and, for a launched fighter, a yellow ring where the launch sets them down, worked out by running the launch decay and gravity forward (240 frames at most). The ring shrinks over the last 50 frames. Measured: lands within 1 m of the ring on the predicted frame in open space. It ignores walls, bounces and the fighter's own steering.
+- Checked by script: a 16-damage blocked hit slid Falcon 1.5 m and he stayed grounded; tech rolls in four directions; edge fling fixed. Not checked in real play or online.
+
+## Drop marks, throw hitstun (2026-12-07)
+- **Drop mark** (landmark.js): always under every fighter, grounded or not. A filled circle in the player's colour (`COLORS[slot]`, radius `DOT_R` 0.42) and a thin ring in the same colour, radius `HR0` 0.52 on the ground plus `RING_PER_M` 0.16 per metre of height (at most `HR_MAX` 4). The yellow landing ring for launched fighters is unchanged.
+- **Hits no longer free a stunned fighter (arena):** takeHit.js keeps a victim's hitstun, and their launch when it's stronger than the new hit's (`keep`, `FT.stun0`). arenaKnock never shortens hitstun: melee takes the longer of the new and the remaining stun; a shot or projectile on someone in hitstun leaves them in it. Before, any non-melee hit (Fox's throw lasers, a gun) set the stun to 0 and replaced the launch.
+- **Throw lasers** (Fox's and Falco's b/u/d throws, `b.thr` in projectiles.js): damage only, everywhere.
+- **Throw hitstun (arena):** at least the thrower's remaining frames plus `THROW_ADV` 15 (`arenaThrowLink`, hitboxes.js). Fox measured on a Falcon dummy at 60% health: down throw +22 frames, up throw +15, forward throw +23.
+- **Fox's down throw base knockback is 37** (user's call, 2026-12-07): `fox-attrs.js` said 150, `fox-frames.js` 37; the attrs entry now matches.
+
+
+## Jab resets, wavedash slide (2026-12-07)
+- **Fox's down throw stays a tech chase** (user's call): no extra hold on a missed tech.
+- **Jab resets in the arena** (takeHit.js): a hit too weak to tumble (`!FT.tumble`, kb < `TUMBLE_KB` 80) on someone in `down` / `downHit` jolts them on the floor (`downHit`), then forces the get-up in place (`getup`). Before, arena hits went straight to `arenaKnock` and the victim was up almost at once. Measured on a Falcon dummy: `downHit` 17 frames, `getup` 30 frames, intangible for the get-up's first 22, so it's open for 7 frames before it can act (frame 48). Falco's special laser resets too, since it has knockback; damage-only shots (Fox's arena laser, the guns, throw lasers) don't.
+- **Wavedashes slide further, for everyone** (state.js `WD_FRIC` 0.62, was 0.75; `WD_SLIDE_T` 56 frames, was 44). The fighters' own attributes are unchanged. Measured: Fox 4.5 m (about 3.7 m before). Used by stateMachine.js (idle, land), arena.js (`slide`, land) and actions.js / physics.js.
+- **Ground moves carry a wavedash slide** (actions.js `startMove`, stateMachine.js `attack`): a move started while still sliding keeps the slide as `FT.wdVx/z`. It's set aside while the move moves itself (arena drive, root motion, friction), added back, and slowed at the slide's own traction. `setState` clears it when the attack state ends; a jab string keeps it. Measured: Fox's wavedash plus a jab on frame 6 travels 5.0 m, the jab carrying the slide.
+- **Ganondorf's sword in victory3.** His sword is part group 1, state 0 of his own model (dobjs 82-85). Melee's Win3 and Win3Wait turn it on with Change Model State, but the victory screen doesn't run demo scripts, so `GANONDORF_PARTSEL` shows it while `state === 'victory'` and `winN === 3`. Part groups are set in the sim tick (fighter.js), not the render.
+
+## Ganondorf: jab, float, float rig (2026-12-08)
+- **Jab:** `STRING.ganondorf = ['jab1']` (arena.js). The default string, `jab1, jab2, ftilt`, gave him three swings because his jab2 is Melee's unused, hitless motion. His jab1 is Melee's own: frames 3-5, 7-8%, BKB 30, KBG 100, electric.
+- **Float** (`src/arena/float.js`, `CHARS.ganondorf.float`): hold jump in the air while falling and he hangs for up to 300 frames (5 s). His horizontal velocity is pinned to what it was when the float began, with no gravity, drift or air friction, and it carries on after the float ends. It ends on release, at the limit, on a hit, or on landing. It can happen once per airtime. `floatTick` runs in fighter.js between `stateLogic` and `fighterPhysics`. He has no float animation yet: the user is animating one.
+- **Symmetric-named rigs:** `tools/gun-poses/sym_names.py` renames a pose .blend's joints to mirrored `.L` / `.R` names, for Blender's X-Axis Mirror and Paste Pose Flipped. It takes optional labels from a JSON file. Each bone keeps its game joint in a custom property, `joint`, and `read_hold.py` / `read_clip.py` read that. Ganondorf's float rig is `work folder (temp files)/gun poses/ganondorf_float_rig.blend`, built from his rest pose (`ganondorf_rest.json`, labels in `ganondorf_names.json`; the earlier fall-frame build is `ganondorf_float_rig_old.blend`). Build such rigs with `blend_hold.py ... sym=1`: it disconnects the joint bones and gives each left / right pair mirror-exact rest frames (right head and tail = left's mirrored across X, roll negated) and puts middle bones on X = 0. Without that, the game's rest frames aren't mirror images, so Blender's mirror copies the rotation onto a differently oriented bone and the sides drift apart. Checked: posing a left bone or IK target and pasting it flipped puts the right side at the exact mirror, and `read_clip.py` reads the unposed file back as rest. His sword (DObjs 82-85, with the low-poly 86-89 the game keeps off) is split into a hidden object, `sword (hidden)`, by `tools/gun-poses/hide_parts.py`, since the float never shows it: `GANONDORF_PARTSEL` hides it in game while `FT.flt > 0`, in melee and sword mode alike.
+- **Float pose (2026-12-08):** the user posed the float in `ganondorf_float_rig.blend` (one frame); read back with `read_clip.py` into `ganondorf_float_pose.json`, then the changed joints (46: rotations, plus local positions where the pose moved them) went into `ganondorf.js` `GANONDORF_FLOAT_POSE`, which is `CHARS.ganondorf.float`. `float.js` `floatPose()` (called first in `arena.js arenaHoldGun`, which skips the weapon stance while it shows) eases the pose in and out over 16 frames on a smoothstep curve (`FLOAT.ease`), replacing the clip underneath entirely (joints the pose leaves alone go to rest, as in the .blend) and bobs his hips straight up and down by `FLOAT.bob` (0.035) every `FLOAT.period` (96) frames. Joints the pose turns that no clip keys are added to the clip player's list so they reset afterwards. Checked in the viewer by calling `floatPose()` directly (pose applied, bob ±0.035), not in a live match.
+- `read_clip.py` reads only the current frame. An animated float will need a multi-frame read-back.
+
+## Samus's cannon charge waits for the tap window (2026-12-08)
+- Holding left click with the Arm Cannon: the first `G.tap` (10) frames are only the tap window (a release there is the 3-shot burst). The charge begins on frame 11: the charge loop clip, the smash-charge flash, the green ball, the hum and the sparks all start then, and the level counts from there (`FT.cnH - G.tap`; full after `G.full` frames of charge, then it fires by itself). Before, the flash and the clip started on the click. Not checked in play.
+
+
+## Ganondorf's sword smashes: the Sword Ganon mod (2026-12-08)
+- **Ike scrapped:** the user found the Ike retarget far off. Its clips, frame data file and tools (`ike_smash.py`, `ike_retarget.py`) are gone; `ganondorf-anims.glb` was restored from the copy taken before them.
+- **Source:** the user's "Sword Ganon" Melee mod (`Downloads/Sword Ganon.zip`: a `PlGn.dat` and `PlGnAJ.dat` that put his Smash Ultimate sword smashes on his Melee rig). It replaces AttackS4S (one fsmash, no angles), AttackHi4, AttackLw4, and his forward tilts (AttackS3*, still kicks; not used).
+- **Tools:** `mlib.py` reads `Pl<code>.dat` / `Pl<code>AJ.dat` from `MPL` when set (a mod's folder; model and costumes stay the filesystem's). Ripped with `MC=Gn MPL=<mod>/ py mrip.py <tmp> ganondorf anims`, `fd_game.py <tmp> 13 ganondorf`, then `sword_mod.py` (events and sounds of the three scripts) and `glb_clips.py` (copies clips between glbs by node name, renamed): `fsmash_m` / `usmash` / `dsmash` → `ult_fsmash` / `ult_usmash` / `ult_dsmash` in `models/ganondorf-anims.glb`. No `_charge` clips: mrip cuts those at the original moves' charge frames, so the moves hold their own frame while charging. Raw data copy: `work folder (temp files)/sword_ganon_smashes.json`.
+- **Data** (`src/characters/ganondorf-sword-frames.js`, the mod's as is): fsmash 87 frames, charge 14, hit 28-30 (blade 22, hilt/body 14; 50°, bkb 40); usmash 68, charge 10, hits 20-23 (19, 80°) and 24-26 (14-12, 361); dsmash 82, charge 6, hits 16-18 (8) and 36-39 (14, 120°). Change Model State events are dropped (the arena keeps the sword out). Sounds from the scripts (`GANONDORF_SWORD_SND`, merged into `MELEE_SOUNDS.ganondorf.moves`): his voice 300043 (newly rendered, `sounds/ganondorf/melee/300043.wav`), the sword swing 159, his smash cry.
+- **Moves:** `swordFsmash`, `swordUsmash`, `swordDsmash` (ganondorf.js); Q on the ground with the sword out, aimed like the usual smashes (arena.js).
+- Not checked in a live match.
+
+## Teams mode (2026-12-08)
+Online Arena game mode, picked by the host in the lobby (`#gmPick`, built from `GAMEMODES` in online.js: Free for all / Teams; matchmaking rooms vote on it instead).
+- **Teams in the lobby:** each lobby entry has `p.team` (0 Red, 1 Blue), sent in the `lobby` message. A newcomer, player or bot, joins the smaller team (`fixTeams`, run by `pushLobby`). Switching to Teams, the host's **Random teams** button and a vote for Teams deal balanced random teams (`shuffleTeams`). Players pick a side with **Join Red / Join Blue** (`#teamPick`, message `team`), with no cap; the host can move anyone by clicking the team chip on their lobby line (`team` with `s`). A match needs a player on each team (`teamsOneSided`; a matchmaking room re-deals instead of waiting).
+- **Sync:** `start` carries `teams` (`teamsFor`: a team per slot, -1 for empty), stored as `NET.teams` for the whole match; a CPU added mid-match gets the smaller team in `botAdd` (`team`). Online Arena is host-authoritative (authority.js), and the team table never changes during a match, so it can't drift.
+- **Helpers** (fighter/targets.js): `TEAM_COLORS`, `TEAM_NAMES`, `teamOf(slot)` (-1 outside a teams match, also offline and in the lobby), `allies(a, b)`, `colorOf(slot)` (team colour, else the slot colour).
+- **No friendly fire:** `targets()` leaves teammates out, so melee hitboxes, grabs, projectiles, guns, aim assist and lock-on pass them by; `queueHit` (takeHit.js) drops hits between teammates (explosions, vehicles: `gearHit`); `arenaDamage` ignores damage from a teammate; rockets fly through teammates (world.js). Bots don't target teammates; melee assist and dash targeting (`assist`, `pickTarget`) skip them.
+- **Score:** a team's score is its players' K.O.s (`teamScore`, arena.js); the first team to `TEAM_KILLS` (20) wins (`onlineTick`). `decide` sends `end` with `team` and the host's final score `sc`; the result reads "Blue Team wins! (20 - 14)", the narrator says "red team" / "blue team", and the team's top scorer takes the win spot. A time-out tie is no contest. On the result screen the whole winning team lines up across the win spot facing the camera, the top scorer in the middle and the rest out to either side by K.O.s (1.7 m apart; the camera backs off 1.4 m per extra player), and the top scorer's victory theme plays (`endMatch`). The top HUD bar shows both team scores (`.as-team`); the Tab board colours names by team.
+- **Outlines and tags:** fighter.js colours the outline and the name tag with `colorOf`, so each fighter keeps a red or blue outline for the match.
+- **Tested** in two tabs through the local server: mode switch, auto-balance, Join Red/Blue on a guest synced to the host, start with `NET.teams` matching on both, team colours on outlines and tags, `targets()` without teammates, direct and explosion damage blocked on a teammate but not on a foe, team scoreboard, and the Blue win text on both machines (the end was sent by hand). Not tested: a full match played to 20, real projectiles and guns in play (they go through `targets()` / `queueHit` / `arenaDamage`), two computers.
+- **Open:** a player who leaves mid-match takes their K.O.s out of their team's score; spawns aren't grouped by team.
+
+## Capture the Flag (2026-12-08)
+A third online game mode (`GAMEMODES.ctf` in online.js, `teams: true`, `maps: CTF_MAPS`), built on Teams: the same lobby teams, `NET.teams`, no friendly fire and team outlines. Code: `src/arena/ctf.js`.
+- **Maps:** Dreamland 64 and Pokémon Stadium only (`CTF_MAPS`). Picking CTF moves the room to Dreamland if needed, the other map buttons are disabled, and a matchmaking vote for CTF only offers those two maps (`mapOK`). The flags stand on the maps' existing flag spots, the rooms inside each team's fort (`ARENA.bases[team]`, melee-maps.js `flag()`). Players start and respawn at their own fort (`ARENA.teamSpawns`; arena.js `respawn` and `arenaOnlineStart`).
+- **Rules** (`ctfFighter` / `ctfWorld`, run inside `arenaTick`): touch the other team's flag to take it, and it rides on your back. Bring it to your own flag spot while your own flag is home to capture. A carrier who is K.O.'d drops it where they last stood on the ground. Touching your own dropped flag sends it home, and a dropped flag goes home by itself after `CTF_RETURN` (1800 frames, 30 s). A carrier who leaves sends it home. First team to `CTF_CAPS` (3) wins; at time, more captures wins and a tie is no contest (`decide`, `onlineTick`).
+- **Carriers:** `runMax` × `CTF_SLOW` (0.75), and no secondary: `setWeapon(1)` refuses, Marth's auto-shield doesn't come out, and a secondary already out is put away (`ctfCarrying(slot)`).
+- **Sync:** `CTF` (`caps`, `f[team]` = { st 0 home / 1 carried / 2 dropped, by, x, y, z, t }) is plain numbers in the saved state (`cf` in rollback.js `saveState` / `loadState`), so the host's snapshots carry it.
+- **The flag model** is original, built in ctf.js (`makeFlag`; not a .glb): a steel pole, a gold knob, a cloth in the team colour with a white band, waving (vertex wave; faster when carried), plus a dark stand with a team-coloured ring marking the capture spot. Carried, it's placed behind the carrier's back, scaled to their height, cloth trailing. Both flags are in `OUTLINED`, so they're outlined in their team's colour through walls (within the outline's 45 m range).
+- **HUD:** the team pills show captures / 3, plus "flag taken" / "flag down"; the kill feed gets coloured lines for taken / dropped / returned / captured (`ctfFrame` compares with the last frame drawn, so clients show the host's events), and the narrator calls "red team" / "blue team" on a capture.
+- **Tested** on the host with a bot on Dreamland: lobby (CTF in the mode row, maps limited, room moved to Dreamland), start at the team forts, take, carry (secondary put away), capture (score 1 / 3 in the HUD and feed), drop on K.O., the enemy returning their own flag, and how the flag looks. Not tested: a guest machine (snapshot sync of `cf`), Pokémon Stadium in play, a full match to 3.
+- **Open:** CPUs ignore the flags (they just fight).
+
+## Achievements and achievement skins (2026-12-10)
+- **Data:** `src/achievements-data.js`. Every fighter has two generic achievements, Top Scorer (win 3 matches: the top
+  `kills*1000 - deaths` of everyone in the match, so in Teams you must out-score your own team and the other) and
+  Dominator (dominate a player), plus its own (`ACH_OWN`, signed off by the user: Falcon Punch K.O., reflected-shot K.O.,
+  Falco's shine K.O., tipper K.O., DK's Leader of the Bunch (5+ Coconut Gun K.O.s and no other K.O.s in one match),
+  Luigi's misfire K.O., Link 3 arrow K.O.s in a match, Rest K.O., full Charge Shot K.O., Vanish K.O., Thunder K.O.,
+  Super Jump Punch K.O., Warlock Punch K.O.; Ness and Peach are placeholders). An own achievement is a `kill(how)`,
+  `match(M)` or `end(M)` test.
+- **What counts (the user's choice):** only online Arena matches with another human at the start, and only K.O.s and
+  dominations on human players. A win needs the match to end by "Game!" or "Time!" (not the host's manual end).
+- **Kill credit:** every hit carries `how` (takeHit.js `queueHit`): the attacker's `FT.moveName` (with `*` for a
+  sweetspot, Marth's tipper), `'gun'` for a secondary's round, or the projectile's kind while projectiles tick
+  (`setHow` in projectiles.js: `reflect`, `charge` / `chargeFull`, `arrow`, gear kinds). `arenaDamage(dmg, from, hs, how)`
+  keeps it as `FT.lastHow`; arena.js `die()` sends `{ k, v, how, dom }` to `achKO`. Online the host's K.O.s go to the
+  clients as `ty: 'k'` entries in the snapshot fx list (particles.js `fxSend`, unmarked so clients never skip them;
+  authority.js `playFx`), so a client only ever counts the host's K.O.s, not its own predictions. Match start / end:
+  online.js (`achMatchStart` after `arenaOnlineStart`, `achMatchEnd` in `endMatch`).
+- **Saved:** localStorage `achievements` (`{ [fighter]: { win, dom, own } }`). Unlock toasts (`.ach-toasts`, with the
+  domination sound); Options > **Achievements…** (main and pause menus, next to Controls…) lists every fighter on the
+  select screen with progress.
+- **Fighter display rework (main menu):** when the box is at least 700x340 px, menu.js `frameBox` adds `.wide`:
+  achievements on the left (`#fbAch`: a progress bar each, "Progress to completion" across all three, and the skin
+  button `#fbSkin`), the fighter in its own lighter box in the middle (`.fb-figure`, which the camera now frames), and
+  HP/speed plus the Melee/Secondary buttons on the right with flavour text under each. A smaller box keeps the old
+  layout with no achievements. The skin button selects the achievement skin when it's unlocked; when it's locked it only
+  previews the skin: not saved, never sent to a lobby (online.js `mySkin`), and `hide()` puts the saved skin back when the
+  menu closes, so a match starts with the default/saved skin. Clicking it again goes back to the saved skin.
+- **Flavour text:** `src/weapon-descriptions.js` (for the user to edit): `WEAPON_TEXT[fighter]` = `{ melee, secondary }`,
+  and `SKIN_WEAPON_TEXT['<fighter>:<skin code>']` overrides either line for an achievement skin. The starting lines are
+  placeholders I wrote; Ness and Peach are blank.
+- **Achievement skins** (`ACH_SKINS`): Funky Kong (DK), Shirtless Falcon, Phantom Ganon (Ganondorf), RapMonster (Luigi),
+  from the user's zips in `models/arena/achievementskins/`. characters/index.js appends them after the Melee costumes with
+  `ach: <id>`; locked ones are greyed with a lock in the skin picker and the training CPU picker, `savedSkin` falls back
+  to the default, and bots never pick them at random. **To add one:** rip with `MC=<code> MCOST=<costume whose layout it
+  follows, Nr usually> MCF="<mod .dat>" py tools/melee-rip/mrip.py models <id> model <id>-<Code>.glb` (and with `MLOD=1`
+  to `<id>-<Code>-lo.glb`; mlib.py's new `MCF` reads the mod file in place of `Pl<code><costume>.dat`), put its stock icon
+  (24x24) at `textures/stock-<id>-<Code>.png`, and add a line to `ACH_SKINS`. Luigi's is a Pink costume (`MCOST=Pi`).
+- **Checked:** the four skins load and render in the fighter display; the dialog; locked / unlocked picker; a simulated
+  online match (tally, win, domination, DK's end test, toasts); real hits in Training tagged with move names, and bot
+  K.O.s reaching the tally. **Not checked:** two real machines online (the `ty: 'k'` path to a client).
+- Console helpers: `achDebug(id, k)` (marks one done; `k` null clears the fighter), `achTally()`.
+
+## Star Fox Assault import: started (2026-12-10)
+The user's dump: `C:/Users/shaya/Documents/Games/Star Fox Assault dump/files/`. Tools in `tools/sfa-rip/`; outputs so far
+(GLBs, contact sheets) in `work folder (temp files)/sfa-rip-out/`.
+- **Formats worked out:**
+  - `.fpc` archives: u32 entry count, u32 offsets; each entry is an `NPAC` block. A level is `fpc/s_<mission>_01.fpc`.
+  - `NUDC` = one mesh (one material): see the layout at the top of `nudc.py` (bounding sphere, uv-layer count at +0x3B,
+    attribute descriptors at +0x80, GX display list of u16 indices per attribute). Positions are float, y-up.
+  - `NUTC` texture packs: see `nut.py` (formats 3 RGBA8, 4 CMPR, 5 C4, 6 C8, 10 I8, 11 RGB5A3; palettes). A NUDC's
+    material names its texture by the GIDX id, and ids are only unique within a pack: in an .fpc each model pack is
+    paired with the NUTC entry just before it.
+  - Root `nud_pack_XX.pac` / `tex_pack_XX.nut` are skies and backdrops (sky domes), not level geometry.
+- **Corneria City** is mission 7's level, `fpc/s_07_01.fpc`: model packs at entries 40, 42, 44 with textures at 39, 41,
+  43. Export: `py tools/sfa-rip/sfa2glb.py <out.glb> "<dump>/fpc/s_07_01.fpc@42" "<dump>/fpc/s_07_01.fpc@41"`; look with
+  `tools/sfa-rip/view.html?model=<glb>,<glb>&eye=x,y,z&at=x,y,z&maxr=300` (maxr hides sky-sized pieces).
+- **Corneria City in the arena (2026-12-10, second session):** map id `corneria` (`src/arena/corneria.js`, registered in
+  `map.js` `MAPS` / `useMap`, menu text in `descriptions.js`), at world offset (-1500, 0, 0). Model
+  `models/arena/sfa-corneria-city.glb` = `py tools/sfa-rip/sfa2glb.py models/arena/sfa-corneria-city.glb
+  "<dump>/nud_pack_01.pac" "<dump>/tex_pack_01.nut"`. Drawn unlit (MeshBasicMaterial, vertex colours); its meshes are
+  the collision (not the sky, sea or blended layers). It loads when corneria.js is imported (page load), so it's ready
+  for the first match there. No preview still yet (`previews/maps/corneria.jpg`). Checked in the browser (training).
+- **What the missing buildings were:** a NUDC holds several submeshes (u16 count at +0x0A; one 0x80-byte record each
+  from +0x20, every record with its own material, attributes and display list). The exporter read only the first.
+  Now nudc.py `count()` / `parse(d, base, k)` and sfa2glb.py export every submesh as a primitive. Also fixed: the uv
+  layer count can run past the real layers (dropped when the attribute is invalid).
+- **The VS map is the root `nud_pack_01.pac`** (+ `tex_pack_01.nut`), the VS build of mission 7's city; the root
+  `nud_pack_XX.pac` files are level model packs (`nud_pack_20` = `s_07_01.fpc@42`), not only skies. Its spawns are
+  `_vs_A05.bin` (matched by checking every `_vs_A*.bin` point against the meshes). `_vs_A*.bin` layout: u32 n (12),
+  n u32 section offsets, n u32 counts; sections alternate point lists (x, y, z f32, u16 angle in degrees, u16 group)
+  and byte lists (index lists, maybe per player count). A05 sections as used: 0 = 12 player spawns; 4 = 8 spots with a
+  facing (taken as vehicle spots); 6 and 8 = 24 ground spots (taken as item / weapon spots); 1 and 10 = high points
+  (air?). These roles are read from where the points sit, not from code. Not yet known which `_vs_A` is which other map.
+- **Scale:** 1 SFA unit = 1 m (the characters in `fpc/b0101-b0901.fpc` are about 1.35 units tall; buildings 30-80).
+- **Materials:** submesh record +0x30 bit 0x04000000 = lit (vertex colours at half scale, 0x80 = 1, doubled on
+  export); unlit (the sky) as they are. The material table has one 0x20-byte entry per texture layer (count at record
+  +0x3A): flags, texture id, sampler bits, ..., +0x18 four blend bytes. sfa2glb.py writes one primitive per layer on
+  that layer's own uv set (glTF material extras: `layer`, `env`, `bm`); the first is the surface, later layers are
+  blended over it (in game: polygon offset, no collision). Layer flags with bit 0x100 (0x80000181, 0x80000281, 0x500)
+  are **reflection maps** (e.g. 0x10000267, a sunlit sky): GX sphere-maps them from the normals, so the game draws them
+  with MeshMatcapMaterial. Drawn by their uvs they were the "chrome ball" tile the user saw on glass towers.
+  Blend bytes: `00000f0f` opaque, `01000f08` **additive** (neon rings, sign glows, lights: opaque textures on black),
+  `01000008` blended over the layer below, or, as a
+  lone layer 0, the cloud-shadow, ground-shadow and sky cloud/moon overlays. Those lone overlays are **hidden** in game:
+  their C8/IA8 textures have no clear background (alpha 150-250), so their GX blend isn't plain alpha; decode it to
+  bring back the clouds. Textures go through rig.js `brighten` (linear, as the Melee and Half-Life 2 models).
+- **UV scroll (Corneria):** material entry +0x14 -> a record `u32 kind (1 = scroll), f32 u, f32 v` in repeats/s;
+  `extras.scroll`, animated by `CORNERIA.frame` (untested). **Test Range** / **N camera** / viewer pickups: NEXT-SESSION.md.
+- **Weapon pickups (Corneria):** CORNERIA is a `world: true` map; its 24 `_vs_A05` item spots carry the five guns in
+  turn (respawn 20 s). Models: `s_07_01.fpc@40` meshes 188 Blaster, 197 Machine Gun, 189 Gatling, 196 Sniper Rifle, 190
+  Homing Launcher, textures in **@39** (`sfa2glb.py models/arena/sfa-<gun>.glb <fpc>@40 <fpc>@39 --only N`).
+  `nud_pack_30` is the special weapons (Fireburst Pod, Demon Launcher, Demon Sniper, Predator Rocket ...).
+  Shots: the disc's `_vs_shot.bin`, 0x28-byte s16 records, id at +0x22, read as speed (0.1 m/s), life (frames), turn,
+  spread (f32 deg at +0x08), damage to pilot / Landmaster / Arwing at +0x0E. Ids: 1-4 Blaster and its yellow/blue/red
+  charge, 5 Machine Gun, 6 Gatling, 7 Sniper (8 Demon Sniper), 11 Homing (10 Demon Launcher). world.js `SFA_SHOT`,
+  `SFA_DMG` (0.12, x DMG_MUL 2.5: the Sniper one-shots); arena.js `sfaWeapon`. Ammo from the game's guides (MG 200,
+  Gatling 100, Sniper 10, Homing 10). **Not from the disc (my picks):** fire rates (MG 10/s, Gatling 15/s, Sniper and
+  Homing a click, cd 45/50), the Blaster's charge times (30/60/90 frames), the missile's lock (nearest foe in 30 deg,
+  80 m) and blast radius (4 m), the sounds (the arena's own; SFA's are in the CHDp banks, undecoded) and the bolts
+  (the red laser, kind 6). `_aw_shot.bin` is the same table for the Arwing (ids 17-26).
+- **Other s_07_01.fpc entries, now known:** 0-29 `CHDp` pairs are **audio** (DSP ADPCM banks, 32 kHz; entry 21 is
+  5 MB), not collision. 30-34 are **particle / effect** packs (a NUTC, a SELT name table, then node-tree effect
+  scripts: `AW_PLASMA1`, `AW_EXP1`, ...). 45 is the render-group table (`BUILD_VS`, `PIER_3_VS`, `SIGNAL_E`, ...).
+  `fpc/vs_city.fpc` is a table of 42 records of 0x28 bytes (u16 fields; probably shot / weapon parameters: compare
+  with `_vs_shot.bin`). `fpc/b0101-b0901.fpc` = the playable characters (skinned NUDCs: most submeshes don't export
+  yet).
+- **Still missing on the map:** the clouds (above), trees (no tree meshes found yet), the smoke plumes (mission
+  effects), a map boundary (you can walk out over the 3.5 km ground plane; SFA's own limit isn't decoded), real-time
+  lighting (only baked vertex colours). ~1060 draw calls, ~10 ms a frame for the renderer.
+- **Motions (`mot_pack_XX_2.mot` / `_4.mot`), decoded 2026-12-10:** `tools/sfa-rip/mot.py` (layout at its top). Each
+  file is motions back to back: a 16-byte header (step 2 / 4 game frames per sample, slot count = 2 per joint, track
+  count, length in game frames, u32 byte size), a slot table (slot 2j / 2j+1 = joint j's translation / rotation -> track
+  index or 0xFFFF), a base pose (6 s16 per joint: t xyz, r xyz; 0x8000 = 180 degrees; bones along +x), then frames of
+  only the animated triples (absolute values). `_2` and `_4` are the same motions at two sample rates. Pack 00: 95
+  motions, 29 joints; pack 01: 81 motions, 25 joints (so each pack is one skeleton). `mot.py` stops 0x2058 bytes before
+  the end of pack 00 (a record it doesn't recognise yet). **Not known yet:** which pack is which pilot, which motions
+  are the weapon holds, the joint hierarchy (not in the .mot), the Euler order and the translation unit (pack 00's
+  hip is 28329). The `b0X01.fpc` packs are mission-briefing scenes, not the pilots (their JNT*/MOT* tag hits are
+  coincidences inside texture data). Next: the pilot models, probably `nud_pack_XX.pac` with the same XX
+  (`nud_pack_00` is 23 small NUDCs, likely rigid parts one per joint).
+- **Pilot models (found 2026-12-10, later):** `nud_pack_24`-`28` and `62`-`66` each hold one pilot-sized NUDC (the
+  character-select models; `select.fpc` entry 1 has the same ones). `nud_pack_24`'s is at 0x7880: 8 submeshes in model
+  space (bounds about 1.35 m tall). Each submesh record has one more attribute at +0x98 (u32 offset, u16 count 0x140,
+  then 0) that reads as zeros, and the display lists carry only position / normal / uv indices: no per-vertex joint
+  indices found yet, so how a submesh follows a joint (one joint per submesh? a field in the record?) is open.
+  Motion packs are not one per pilot: `mot_pack_24` mixes 8- and 18-joint motions (a scene's several objects), so the
+  pack number names a scene or map, and a motion's skeleton is whatever its slot count says. The joint tree is in none
+  of these files; it may be in the game code (`m*.rel` modules or main.dol).
+- **Not started:** the five weapon pickups (Blaster, Sniper Rifle, Homing Launcher, Gatling Gun, Machine Gun: their
+  models are probably in `nud_pack_41-51`), the Arwing (flight on the vehicle system in world.js).

@@ -1,6 +1,64 @@
+# Next session: Star Fox Assault content (maps, weapons, Arwings)
+
+Read `CLAUDE.md` and `HANDOFF.md` first. Done 2026-12-10 (not committed): **achievements and achievement skins**
+(HANDOFF "Achievements and achievement skins"). Still to check: an online match between two real machines.
+
+Started 2026-12-10: the Star Fox Assault import (HANDOFF "Star Fox Assault import"). The format decoding works and
+Corneria City (mission 7, `fpc/s_07_01.fpc`) exports with textures, but:
+1. **Corneria City:** decode the prop packs and their placements (fpc entries 30-38) so the buildings appear; decode
+   the collision (`CHDp`, entries 0-29) or build collision from the meshes; find the VS map's bounds and spawns
+   (`fpc/vs_city.fpc`, `_vs_A*.bin`) and the unit scale; then load it in the arena like the Melee maps (`map.js`,
+   `melee-maps.js`).
+2. **Weapon pickups** (Blaster, Sniper Rifle, Homing Launcher, Gatling Gun, Machine Gun) on Red Mesa's pickup system
+   (`world.js`), with SFA's models and numbers.
+3. **Arwings** as flyable vehicles (flight controls, camera, collision, entering / exiting, damage, weapons).
+
 # Next session: Melee's own menus and HUD, and a Firefox font check
 
 Read `CLAUDE.md` and `HANDOFF.md` first. Everything done in the 2026-12-04 arena rounds (A to D and after) is listed at the end of HANDOFF.md. Nothing from these rounds is committed: commit only when the user asks.
+
+## Resume here first (2026-12-10, later): SFA weapon-hold animations (the user's request)
+Nearly every fighter holds the pickups wrong: world.js `renderPick` puts the gun at the right fist's position but sets
+its rotation from facing + aim pitch only (not the hand's), and the upper body plays the fighter's own secondary hold.
+The user wants the holds taken from Star Fox Assault's pilots' animations, retargeted: Fox -> Fox, Link, Marth; Falco ->
+Falco; Wolf -> Ganondorf, Samus, Falcon; Peppy -> Mario, Luigi; Slippy -> Pikachu, Jigglypuff, DK; Krystal -> Sheik.
+- Done: the motion format (HANDOFF "Star Fox Assault import", Motions bullet; `tools/sfa-rip/mot.py`).
+- Found: the pilot models (`nud_pack_24`-`28`, `62`-`66`; HANDOFF "Pilot models"). Not found: the joint tree and
+  how mesh parts attach to joints.
+- Next: (1) find the joint hierarchy (search the `m*.rel` modules / main.dol for parent tables of 25 / 29 entries, or
+  fit parents so the base pose lands joints inside the model's parts); draw it as a stick figure to check parents,
+  Euler order and unit; (2) name the packs and find
+  the hold / aim / fire motions per weapon class; (3) retarget onto each Melee rig as pose clips (`makePoseClip`, as
+  Falcon's hold) with arm IK keeping the hands on the gun; (4) make `renderPick` follow the hand bone with a per-gun
+  offset. The Arwing work below waits until this is done.
+
+## Resume here (2026-12-10, SFA import session): state and next steps
+
+Nothing below is committed. Scratch to delete before any commit: `tools/sfa-rip/out/`, `work folder (temp files)/sfa-rip-out/`.
+
+**Done this session, untested by the user unless noted:**
+- **Corneria City** (`src/arena/corneria.js`, `models/arena/sfa-corneria-city.glb`):
+  - Per-layer textures; reflection layers drawn as matcaps; `01000f08` layers additive (neon rings, glows).
+  - `brighten`.
+  - **UV-scroll animation (new, NOT checked in game):** material entry +0x10 / +0x14 = a count and an offset (from the NUDC start) to a 0x18-byte record `u32 kind, f32 u, f32 v, ...`. Kind 1 is a UV scroll in texture repeats per second (my reading; the signs use 0.95). nudc.py reads it as `layer['scroll']`, and sfa2glb.py writes it to `extras.scroll` (43 materials). corneria.js clones the texture for each (texture, speed) pair, and `CORNERIA.frame(t)` moves its offset.
+  - To check:
+    - That signs and chevrons scroll in the right direction and at a sane speed. If they're wrong, flip the sign or try per-frame units.
+    - Other kinds (0, and n = 0x0a on env layers) are ignored.
+    - Rotating or moving objects weren't found in nud_pack_01. `mot_pack_01_*.mot` are character motions, not stage.
+- **SFA weapon pickups on Corneria:** see the HANDOFF "Weapon pickups (Corneria)" bullet. Tested in training: pickup, fire rates, ammo and homing lock all work.
+- **Test Range** (`src/arena/testrange.js`, id `testrange`, offset (0,0,-1800), in the test-map row via map.js `TEST_MAPS`):
+  - Every weapon and rune, both respawning after 1 s.
+  - A garage with 2 of each vehicle. A bay refills 3 s after its vehicle is destroyed (`ARENA.vehRespawn`), and abandoned vehicles are never sent home (`ARENA.vehStay`; world.js).
+  - Three ramps, steps up to an 8 m platform, and a wall-run lane.
+  - Checked in game: everything spawns, and the cap and respawns work.
+- **Camera modes, Test Range only** (`src/arena/freecam.js`, called from main.js after the arena camera): **N** cycles 1 orbit, 2 free-cam (WASD, Space and C to rise and fall, Shift for speed), 0 back to playing. H stays the hitboxes key. **Not tested.**
+- **Pose viewer** (`index.html?viewer`): now opens on the Test Range, and the Weapon dropdown lists every pickup ("Pickup: ...", sets `FT.pick`). world.js `renderPick` also runs when `S.view` is set. My renders of the held gun looked empty (a Luigi Machine Gun debug box didn't draw either; unresolved). **The user is checking this themselves.**
+- arena.js: `arenaReady` and `arenaWinSpot` now check `ARENA.id === 'mesa'` instead of `ARENA.world`.
+
+**Still to do (original task):**
+- **Arwings as flyable vehicles.** Parts are in `s_07_01.fpc@40` (textures @39) and nud_pack_30; shot data in `_aw_shot.bin` (same record format as `_vs_shot.bin`); Corneria's vehicle spots are `CORNERIA_VEHICLES`.
+- Corneria: decode the cloud and overlay blend (`01000008` lone layers are hidden), add a map boundary and a preview image.
+- SFA sounds (CHDp banks) are undecoded.
 
 ## Lobbies: 8-player cap, post-match vote, chat (2026-12-05): done
 See HANDOFF "Lobby cap, post-match vote, text chat". Next: the user will add a Teams game mode (`GAMEMODES` in online.js with `teams: true`; random teams already go out in `NET.teams` each round). Check a real match ending into the vote, on two computers.
@@ -260,3 +318,11 @@ Done (details at the end of HANDOFF.md): Jigglypuff air control, Rollout cancel 
 - Not rebindable: mouse wheel (weapon switch), mouse look, and the 2D / old 3D modes' keys. The in-game key help
   (#keysArena) still lists the default keys.
 - Mario, Ganondorf, Peach and Ness are hidden on the CSS (`hidden` on their index.html buttons) until they're finished.
+
+## Kill switch for hosted copies (done)
+- `src/killswitch.js` + `status.json` (site root). Off localhost, the page fetches status.json past the cache on load,
+  every 60 s and when the tab comes back into view. A 404 (site taken down) or `"online": false` stops the game in that
+  tab: loop ends (`S.killed`, main.js), online room / match left (`netKill`, online.js), sound muted, message overlay.
+  A failed fetch (no connection) is retried, not treated as off. Local play never checks.
+- To switch a live deploy off without taking it down: set `"online": false` (and an optional `"message"`) and push.
+- Pages for the repo was disabled (2026-12-05).

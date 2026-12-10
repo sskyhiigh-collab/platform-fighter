@@ -88,7 +88,7 @@ for (const s of ['', 'Air']) {
   lp.then = () => 'nspecialLoop' + s;
   en.tick = f => { if (f % 3 === 0 && f <= 18) shootNeedle(); return s ? airPhys() : false; };
   ca.tick = () => s ? airPhys() : false;
-  if (s) { en.acFrom = ca.acFrom = 1; en.onLand = () => { FT.skN = 0; }; }
+  if (s) { en.acFrom = ca.acFrom = 1; en.onLand = () => { FT.skN = 0; return false; }; }   // (false: then the normal landing; it used to leave her in the air End on the ground, falling forever)
 }
 M.nspecial.offEdge = keep('nspecialAir'); M.nspecialAir.onLand = keep('nspecial');
 M.nspecialLoop.offEdge = keep('nspecialLoopAir'); M.nspecialLoopAir.onLand = keep('nspecialLoop');
