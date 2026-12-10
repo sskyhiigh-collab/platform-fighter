@@ -39,7 +39,9 @@ export function outlineMaterials() {
   const o = { side: THREE.DoubleSide, depthTest: false, depthWrite: false };
   return { skin: new THREE.MeshBasicMaterial({ ...o, skinning: true }), rigid: new THREE.MeshBasicMaterial(o) };
 }
-const shown = o => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+// shown: visible all the way up to the scene; a model whose fighter left the scene (a removed CPU or player, a reloaded
+// map) is not (it used to be outlined where it last stood: the ghost outline)
+const shown = o => { for (; o; o = o.parent) { if (!o.visible) return false; if (o.isScene) return true; } return false; };
 // A fighter's screen rectangle (drawing-buffer pixels) from its culling sphere (rig.js cullSphere), or null when it's
 // out of view or out of range. The pass clears, masks and edge-tests only inside the union of these.
 const _c = new THREE.Vector3(), _v = new THREE.Vector3(), _f = new THREE.Frustum(), _pm = new THREE.Matrix4(), _s = new THREE.Sphere();

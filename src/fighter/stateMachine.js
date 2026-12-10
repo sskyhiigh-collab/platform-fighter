@@ -6,7 +6,7 @@ import { SOUNDS_COMMON, sfx, sfxHit, sfxHop, sfxScuff } from '../core/audio.js';
 import { voice } from './sounds.js';
 import { BUF, IN, held, took } from '../core/input.js';
 import { fallWithLaunch, launchVY } from './melee.js';
-import { CUR, FT, faceTarget, friction, fwdX, fwdZ, groundDrive, hsp, rotateVel, say, setState, turnToward } from './state.js';
+import { WD_FRIC, CUR, FT, faceTarget, friction, fwdX, fwdZ, groundDrive, hsp, rotateVel, say, setState, turnToward } from './state.js';
 import { grabRelease, heldPos, pummelHit, tryGrab } from './grabs.js';
 import { NET } from '../net/net.js';
 import { lockTarget } from './targets.js';
@@ -14,10 +14,16 @@ import { ACTIVE, FIGHTERS } from './context.js';
 import { AIM } from '../core/controllers.js';
 import { upbReverse, airActions, airDrift, dashStart, dustRing, gravity, kickDust, startMove, startRoll, tryGroundAttack, tryJump, tryShield, wavedash } from './actions.js';
 import { DM } from './dummy.js';
-import { clipLen, clipStep, rootMotion } from './clips.js';
+import { TECH_IN_T, clipLen, clipStep, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
-import { arenaStunDrift, arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile } from '../arena/arena.js';
+const TECH_ROLL_K = 2;   // (arena: TECH_ROLL_K_ARENA, played over TECH_ROLL_T frames, then TECH_AFTER frames still intangible)
+const TECH_ROLL_K_ARENA = 2, TECH_ROLL_T = 26, TECH_AFTER = 6;
+const TECH_KEEP = 0.8;   // arena: out of a tech roll, this much of its average speed carries on (into a run, or a bunnyhop)
+//   // a tech roll covers twice its clip's distance (the clip's own roll left you in punish range)
+import { arenaWdK, arenaStunDrift, arenaAirCancel, arenaAirMove, arenaAttack, arenaCancel, arenaDrive, arenaLogic, arenaLunge, arenaMobile, arenaDashAtk } from '../arena/arena.js';
+// Cargo (DK's carry): 480 frames unmashed; 11 off per mash, so about 3 s at 8 mashes a second and 2 s at 15 or more
+const CARRY_HOLD = 480, CARRY_MASH = 11, CARRY_MIN = 120;
 
 function pummel() {
   pummelHit(S.MOVES.pummel.dmg); S.hitstop = 4; sfxHit(0.25);
@@ -29,7 +35,7 @@ export function stateLogic() {
   switch (FT.state) {
     case 'idle': {
       const sliding = FT.slideT > 0 && hsp() > 0.02;
-      friction(sliding ? S.FA.friction * 0.75 : S.FA.friction);
+      friction(sliding ? S.FA.friction * WD_FRIC : S.FA.friction);
       if (tryJump() || tryShield() || tryGroundAttack('idle')) break;
       if (held('crouch')) { setState('crouch'); break; }
       if (IN.mag < 0.25) FT.slideHold = false;
@@ -126,16 +132,18 @@ export function stateLogic() {
       if (m.charge && f === m.charge && held(m.chargeKey) && FT.charge < (m.chargeMax || 60)) { FT.charge++; FT.hold = true; }
       if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { BUF.ab1 = BUF.ab2 = BUF.ab3 = BUF.ab4 = 0; startMove(m.nextSpec[0]); break; }
       if (m.helpless && tryLedge()) break;  // a recovery move snaps to the ledge on the way down
-      if (f >= (S.arena && m.arenaIasa || m.iasa) && (S.arena ? arenaAirCancel() : airActions())) break;
+      if (!m.helpless && !FT.moveName?.startsWith('uspecial') && f >= (S.arena && m.arenaIasa || m.iasa) && (S.arena ? arenaAirCancel() : airActions())) break;   // helpless moves and every up special part never cancel: no jumping out to chain them for height
       if (took('crouch') && FT.ff) FT.hf = true;   // a fresh fast-fall press during the aerial: a hitfall
       BUF.shield = 0;                       // a press during the aerial is an L-cancel, not a buffered air dodge
       if (m.shots && m.fire && !FT.hold && m.shots.includes(f)) m.fire(f);   // frame-data projectiles
       const rm = rootMotion(m, f);          // a clip that travels moves the fighter itself
-      if (!(m.tick && m.tick(f, rm))) { if (!(rm & 1)) { if (S.arena) arenaAirMove(); else airDrift(1); } if (!(rm & 2)) gravity(); }
+      if (!(m.tick && m.tick(f, rm))) { if (!(rm & 1)) { if (S.arena) arenaAirMove(m.mobK ?? 1); else airDrift(1); } if (!(rm & 2)) gravity(); }
       if (S.arena) arenaLunge(f);
       if (FT.state === 'aerial' && FT.move === m && f >= m.total) {
         const n = m.then && m.then();
-        if (n) startMove(n); else { setState(m.helpless ? 'fallspecial' : 'air'); FT.helpClip = m.helpClip || null; FT.helpLag = m.helpLag || 0; FT.airAnim = 'fall'; FT.airF = 99; }
+        if (n) startMove(n);
+        else if (FT.grounded) { setState('land'); FT.lag = m.helpless ? m.landLag || 10 : S.FA.landLag; FT.landClip = 'land'; FT.landFit = false; }   // (an air move that ended on the ground lands: as 'air' it fell forever on the floor)
+        else { setState(m.helpless ? 'fallspecial' : 'air'); FT.helpClip = m.helpClip || null; FT.helpLag = m.helpLag || 0; FT.airAnim = 'fall'; FT.airF = 99; }
       }
       break;
     }
@@ -151,7 +159,7 @@ export function stateLogic() {
       break;
     }
     case 'land': {
-      friction(FT.slideT > 0 ? S.FA.friction * 0.75 : S.FA.friction);   // a wavedash landing keeps sliding
+      friction(FT.slideT > 0 ? S.FA.friction * WD_FRIC : S.FA.friction);   // a wavedash landing keeps sliding
       if (f >= FT.lag) setState('idle');
       break;
     }
@@ -176,8 +184,19 @@ export function stateLogic() {
     }
     case 'roll': {                          // 24 frames, intangible 3-15, about 3.4 m (double the old roll) in a quick burst
       if (FT.rollClip && clipLen(FT.rollClip)) {   // a get-up or tech roll: goes where its clip goes, as long as the clip
-        const d = clipStep(FT.rollClip, f); FT.vel.x = d[0]; FT.vel.z = d[1];
-        if (f >= clipLen(FT.rollClip)) { FT.rollClip = null; setState('idle'); }
+        // (tech rolls go TECH_ROLL_K times their clip's distance; in the arena TECH_ROLL_K_ARENA times, the clip sped up to
+        // TECH_ROLL_T frames, intangible all the way and TECH_AFTER frames past it)
+        const tech = FT.rollClip.startsWith('tech_roll_'), at = tech && S.arena, L = clipLen(FT.rollClip), sp = at ? L / TECH_ROLL_T : 1;
+        const d = clipStep(FT.rollClip, f * sp, undefined, sp), k = !tech ? 1 : at ? TECH_ROLL_K_ARENA : TECH_ROLL_K; FT.vel.x = d[0] * k; FT.vel.z = d[1] * k;
+        FT.rollSp = sp; if (at) FT.techD = (FT.techD || 0) + Math.hypot(FT.vel.x, FT.vel.z);
+        if (f * sp >= L) {
+          FT.rollClip = null; FT.rollSp = 1;
+          if (at) {   // keeps part of the roll's speed, along the roll
+            const v = (FT.techD || 0) / Math.max(1, f) * TECH_KEEP; FT.techD = 0;
+            FT.inv = Math.max(FT.inv || 0, TECH_AFTER); FT.vel.x = Math.sin(FT.rollDir) * v; FT.vel.z = Math.cos(FT.rollDir) * v;
+            setState(v > 0.02 ? 'run' : 'idle');
+          } else setState('idle');
+        }
         break;
       }
       const sp = (f < 2 ? 0.06 : f <= 15 ? 0.04 + 0.285 * Math.sin((f - 1) / 15 * Math.PI) : 0) * (S.arena ? 1.6 : 1);   // arena dodges go further
@@ -193,8 +212,11 @@ export function stateLogic() {
     }
     case 'carry': {                         // walking with the target held overhead; attack / smash / a direction throws it
       FT.carryT++;
+      if (FT.carryT === 1) FT.carryLeft = CARRY_HOLD;
+      // the passenger gets out after CARRY_HOLD frames (8 s) unmashed; each mash takes CARRY_MASH off, never sooner than CARRY_MIN (2 s)
+      if (--FT.carryLeft <= 0 && FT.carryT >= CARRY_MIN) { grabRelease(); break; }
+      if (!FT.grounded) { airDrift(0.6); gravity(); break; }   // walked off a platform: falls still carrying them (lands back in carry; no throws on the way down)
       if (IN.mag > 0.25) { turnToward(IN.ang, 0.15); groundDrive(S.FA.walkMax * 0.8, S.FA.walkAccel); FT.phase += hsp() * Math.PI * 2 / 1.1; } else friction(S.FA.friction);
-      if (FT.carryT > Math.min(150, FT.holdT || 150)) { grabRelease(); break; }   // a mashing passenger gets out sooner
       const atk = took('atk'), aim = AIM.t > 0;
       let n = null;
       if (took('up') || took('usmash') || atk && held('upMod')) n = 'uthrow';
@@ -233,9 +255,9 @@ export function stateLogic() {
     case 'ledge': ledgeTick(f); break;
     case 'ledgeClimb': climbTick(f); break;
     case 'down': downTick(f); break;
-    case 'tech': friction(S.FA.friction * 2); if (f >= 26) setState('idle'); break;
+    case 'tech': friction(S.FA.friction * 2); if (f >= (S.arena ? TECH_IN_T : 26)) setState('idle'); break;   // (arena: actionable almost at once, FT.inv covers it)
     case 'getup': friction(S.FA.friction * 2); if (f >= 30) setState('idle'); break;
-    case 'downHit': friction(S.FA.friction * 2); if (f >= Math.max(14, clipLen('knockdown_hit' + (FT.downU ? '_up' : '_down')))) setState('getup'); break;   // jolted on the floor, then made to stand
+    case 'downHit': friction(S.FA.friction * 2); if (f >= Math.max(14, clipLen('knockdown_hit' + (FT.downU ? '_up' : '_down')))) { FT.resetUp = true; setState('getup'); } break;   // (a jab reset's stand: not intangible, recovery.js)   // jolted on the floor, then made to stand
     case 'hitstun': {   // knocked back by another player: no control until the stun runs out
       if (took('shield')) FT.techAt = FT.t;   // a tech, if a surface comes within 20 frames
       if (FT.sleep && (took('atk') || took('spec') || took('jump') || took('shield'))) FT.stun -= 6;   // asleep (Sing): each mashed press wakes 6 frames sooner (Melee)
@@ -253,7 +275,7 @@ export function stateLogic() {
       if (H && H.grip.P === me) {
         FT.pos.copy(H.grip.gp); FT.yaw = H.ft.yaw + Math.PI; FT.grabMiss = 0;
         const j = took('jump');            // mashing shortens the hold; a mashed jump breaks out upward
-        if (j || took('atk') || took('spec') || took('shield') || took('grab')) { if (H.ft.holdT) H.ft.holdT -= 3; FT.mashJ = j; }
+        if (j || took('atk') || took('spec') || took('shield') || took('grab')) { if (H.ft.state === 'carry') H.ft.carryLeft -= CARRY_MASH; else if (H.ft.holdT) H.ft.holdT -= 3; FT.mashJ = j; }
       }
       else if (++FT.grabMiss > 20) { FT.grounded = false; setState('air'); }
       break;
@@ -265,8 +287,16 @@ export function stateLogic() {
       if (m.storable && FT.hold && took('shield')) { FT.stored = FT.charge; setState('idle'); say('Charge stored'); break; }   // shield keeps the charge for later
       if (m.nextSpec && f >= m.nextSpec[1] && f <= m.nextSpec[2] && took('spec')) { BUF.ab1 = BUF.ab2 = BUF.ab3 = BUF.ab4 = 0; startMove(m.nextSpec[0]); break; }
       if (m.shots && m.fire && !FT.hold && m.shots.includes(f)) m.fire(f);   // frame-data projectiles
-      const mob = arenaMobile(), rm = mob ? 0 : rootMotion(m, f);   // arena: jabs and tilts keep running instead
-      if (!(m.tick && m.tick(f, rm)) && !(rm & 1)) { if (mob) arenaDrive(0.9, true); else friction(S.FA.friction * (m.fric ?? 1)); }
+      const da = S.arena && FT.grounded && FT.moveName === 'dashattack';   // arena: the dash attack steers itself (arenaDashAtk)
+      const mob = !da && arenaMobile(), rm = mob || da ? 0 : rootMotion(m, f);   // arena: jabs and tilts keep running instead
+      const wd = FT.wdVx || FT.wdVz; if (wd) { FT.vel.x -= FT.wdVx; FT.vel.z -= FT.wdVz; }   // a wavedash slide carried into the move: set aside while it moves itself
+      if (da) arenaDashAtk(m, f);
+      else if (!(m.tick && m.tick(f, rm)) && !(rm & 1)) { if (mob) arenaDrive(m.mobK ?? (/grab$/.test(FT.moveName || '') ? 1 : 0.9), true); else friction(S.FA.friction * (m.fric ?? 1)); }   // (mobK: the move's own run speed scale)
+      if (wd) {   // ...then added back, slowing as the slide would
+        FT.vel.x += FT.wdVx; FT.vel.z += FT.wdVz;
+        const s = Math.hypot(FT.wdVx, FT.wdVz), ns = Math.max(0, s - S.FA.friction * WD_FRIC * (S.arena ? arenaWdK() : 1));
+        FT.wdVx *= ns / s; FT.wdVz *= ns / s;
+      }
       if (S.arena) arenaLunge(f);
       if (FT.state !== 'attack' || FT.move !== m) break;     // e.g. the up special just left the ground
       if (S.arena && arenaAttack(m, f)) break;
@@ -274,7 +304,8 @@ export function stateLogic() {
       if (!S.arena && m.rapid && f >= m.rapid && held('atk')) { startMove('rapidA'); break; }   // hold attack after the second jab (not in arena: jab strings end)
       if (m.loop && f >= m.total) { if (held(m.loopKey || 'atk')) startMove(m.loop); else if (m.loopEnd) startMove(m.loopEnd); else setState('idle'); break; }
       if (m.then && f >= m.total) { const n = m.then(); if (n) { startMove(n); break; } }
-      if (S.arena && f >= (m.arenaIasa || m.iasa)) { if (arenaCancel(m)) break; }
+      if (m.helpless) { /* a helpless move runs to its end: no cancel */ }
+      else if (S.arena && f >= (m.arenaIasa || m.iasa)) { if (arenaCancel(m)) break; }
       else if (f >= m.iasa) {
         if (tryJump() || tryShield() || tryGroundAttack('idle')) break;
         if (!m.keepStick && (IN.mag > 0.25 || held('crouch'))) { setState('idle'); break; }

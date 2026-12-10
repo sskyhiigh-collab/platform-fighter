@@ -36,7 +36,7 @@ export function tryGrab(ctx) {
   if (!took('grab')) return false;
   if (FT.lock) { faceTarget(); const sp = hsp(); if (ctx === 'dash' || ctx === 'run') { FT.vel.x = fwdX() * sp; FT.vel.z = fwdZ() * sp; } }
   else if (IN.mag > 0.3 && ctx !== 'dash' && ctx !== 'run') FT.yaw = IN.ang;
-  startMove(ctx === 'dash' || ctx === 'run' ? 'dashgrab' : 'grab'); return true;
+  startMove('grab'); return true;   // the standing grab from a dash or run too (no dash grab, the user's choice)
 }
 // What I'm holding: the dummy (DM.held) or another player (GRIP.P). gp: where the held one goes this tick.
 export let GRIP = { P: null, gp: new THREE.Vector3() };
@@ -64,6 +64,7 @@ export function grabRelease() {
   if (GRIP.P) freeHeld(fwdX(), fwdZ());
   else { DM.held = false; DM.vel.set(fwdX() * 0.12, 0.1, fwdZ() * 0.12); DM.grounded = false; }
   FT.vel.x = -fwdX() * 0.08; FT.vel.z = -fwdZ() * 0.08;
+  if (!FT.grounded) { setState('air'); FT.airAnim = 'fall'; FT.airF = 99; say('Grab release'); return; }   // (out of a falling cargo carry)
   setState('land'); FT.lag = 14; FT.landClip = 'grab_release'; FT.landFit = false; say('Grab release');
 }
 // A pummel: damage only

@@ -16,12 +16,13 @@ import * as THREE from 'three';
 import { scene } from '../core/renderer.js';
 import { addMeshCollider, buildCollision } from '../world/collision.js';
 import { brighten, loadGlb } from '../fighter/rig.js';
+import { ammoPack, packY } from './ammo.js';
 
 const O = new THREE.Vector3(-1100, 0, 1100);
 export const MESA = {
   id: 'mesa', name: 'Red Mesa', o: O, group: new THREE.Group(), spawns: [], pads: [], packs: [], killY: -30, half: 140, world: true,
   runes: [], weapons: [], vehicles: [], npcNodes: [], npcLinks: [], props: [], built: false,   // props: physics props (world.js)
-  look: { bg: 0xe58a5a, fog: 0xe29a72, near: 90, far: 560, camFar: 1600, sun: 0xffb27a, sunI: 1.15, hemiSky: 0xffc9a0, hemiGround: 0x6a3c4a, hemiI: 0.8 },
+  look: { bg: 0xe58a5a, fog: 0xe29a72, near: 90, far: 560, camFar: 1600, sun: 0xffa060, sunI: 1.15, hemiSky: 0xffc090, hemiGround: 0x6a2c40, hemiI: 0.8, fill: 0x6a70d8, fillI: 0.35 },
 };
 const G = MESA.group; G.visible = false; G.position.copy(O);
 
@@ -376,6 +377,7 @@ export function buildMesa() {
   // spawn points (world)
   for (const [x, z] of [[-60, 60], [60, 60], [-60, -40], [100, -20], [-100, 0], [0, 110], [0, -110], [45, -100], [-45, 100], [-110, -60], [110, 60]]) MESA.spawns.push(W3(x, H(x, z), z));
   MESA.spawns.push(W3(-8, 12, 6));
+  for (const [x, z] of [[18, -40], [40, 20], [-60, 10], [-20, -88], [80, -30]]) ammoPack(MESA, G, x, H(x, z), z);   // ammo packs (ammo.js), away from the health packs
   G.traverse(o => { if (o.isMesh && o.material.userData && o.material.userData.tex) worldUV(o); });   // (terrain and buildings)
   buildCollision();
   return MESA;
@@ -386,7 +388,7 @@ export const mesaGround = (wx, wz) => O.y + H(wx - O.x, wz - O.z);
 // Per-frame visuals
 const _cam = new THREE.Vector3();
 export function mesaFrame(t, camera) {
-  for (const p of MESA.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * 1.8; p.m.position.y = p.y - O.y + 0.9 + Math.sin(t * 2.4) * 0.12; }
+  for (const p of MESA.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * (p.ammo ? 0.9 : 1.8); p.m.position.y = p.y - O.y + packY(p, t); }
   for (const p of MESA.pads) p.beam.material.opacity = 0.16 + 0.08 * Math.sin(t * 5);
   if (camera) {
     _cam.copy(camera.position).sub(O);

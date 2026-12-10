@@ -2,7 +2,7 @@
 import { v1 } from '../core/util.js';
 import { spawnRing } from '../core/particles.js';
 import { sfxHop, sfxZap } from '../core/audio.js';
-import { FT, faceTarget, friction, say } from '../fighter/state.js';
+import { FT, faceTarget, friction, say, setState } from '../fighter/state.js';
 import { LOOKS, STAND } from '../fighter/poses.js';
 import { chargeSparksAt } from './fox.js';
 import { RIGS, jointWorld } from '../fighter/rig.js';
@@ -11,6 +11,7 @@ import { GRAB_KEYS, grabSet } from '../fighter/grabs.js';
 import { startMove } from '../fighter/actions.js';
 import { DM } from '../fighter/dummy.js';
 import { held } from '../core/input.js';
+import { charSfx } from '../fighter/sounds.js';
 import { fromFD as buildMove, nameMoves, pummelFD } from '../fighter/framedata.js';
 import { MARTH_FD as FD } from './marth-frames.js';
 
@@ -153,6 +154,45 @@ Object.assign(MARTH_MOVES, grabSet({
   uthrow: fromFD('uthrow', { grip: 'fistL' }), dthrow: fromFD('dthrow', { grip: 'fistL', slam: true }),
 }));
 M.fthrow.throw.f = 11; M.bthrow.throw.f = 12; M.uthrow.throw.f = 12; M.dthrow.throw.f = 15;
+// ---------- Arena: the Shield's parry (left click with his Shield out; arena.js actions) ----------
+// On his Counter motion: 3 frames of startup (a white flash, his Counter sound as the window opens), then it catches
+// anything for 28 frames (frames 4-31, as long as Mario's Cape's reflect window, 6-33): projectiles and bullets go back
+// at the shooter (arenaReflect), melee hits do nothing (takeHit.js: m.parry). He runs at full speed through it (arenaMob,
+// mobK 1). A catch puts his sword back in hand and he can cancel straight into anything (arenaIasa turns to 1); left
+// alone it ends PARRY.free frames later. A whiff: the rest of the Counter motion (frames 32-58) plays slowed over
+// PARRY.lag frames while he crawls (mobK PARRY.crawl), with no attacking, dodging or shielding out of any of it
+// (arenaIasa 999). 4 s cooldown.
+export const PARRY = { cd: 240, win: 31, lag: 61, free: 20, crawl: 0.12 };
+const keepF = n => () => { const f = FT.f; startMove(n); FT.f = f; };
+M.parry = fromFD('dspecial', sp); M.parryAir = fromFD('dspecial_air', asp);
+M.parryLag = fromFD('dspecial', sp); M.parryLagAir = fromFD('dspecial_air', asp);
+for (const m of [M.parry, M.parryAir]) m.total = PARRY.win;   // (past the window: the lag move takes over)
+for (const m of [M.parryLag, M.parryLagAir]) {
+  const end = FD.dspecial.totalFrames - 1;   // (58; the air motion is as long)
+  m.total = PARRY.lag; m.ev = []; m.arenaIasa = 999; m.arenaMob = true; m.mobK = PARRY.crawl;
+  m.tick = f => { if (f === 1) { FT.vel.x *= PARRY.crawl; FT.vel.z *= PARRY.crawl; } return false; };   // (the slow-down is at once)
+  Object.defineProperty(m, 'clipHold', { get: () => PARRY.win + (end - PARRY.win) * Math.min(1, (FT.f - 1) / PARRY.lag) });   // the motion's end, slowed
+}
+function parryHit() {
+  FT.parried = FT.f; FT.wpn = 0; FT.autoG = false;   // the sword, in hand
+  say('Parry!'); spawnRing(v1.copy(FT.pos).setY(FT.pos.y + 0.9), 1.2); sfxZap();
+}
+const parryEnd = () => { if (FT.grounded) setState('idle'); else { setState('air'); FT.airAnim = 'fall'; FT.airF = 99; } };
+for (const m of [M.parry, M.parryAir]) {
+  m.counter = [4, PARRY.win]; m.reflect = true; m.parry = true; m.onCounter = parryHit; m.cd = PARRY.cd;
+  m.arenaMob = true; m.mobK = 1;
+  Object.defineProperty(m, 'arenaIasa', { get: () => FT.parried ? 1 : 999 });
+  m.tick = f => {
+    if (f === 1) FT.lcFlash = 3;            // the start-up flash (frames 1-3)
+    if (f === 4) charSfx('190097', 0.6);    // his Counter sound (Melee plays it as the stance's window opens)
+    if (FT.parried && f > FT.parried + PARRY.free) { parryEnd(); return true; }
+    return false;                           // (arena: he runs on, mobK 1; in the air, normal drift and fall)
+  };
+}
+M.parry.then = () => FT.parried ? null : 'parryLag';
+M.parryAir.then = () => FT.parried ? null : FT.grounded ? 'parryLag' : 'parryLagAir';
+M.parry.offEdge = keepF('parryAir'); M.parryAir.onLand = keepF('parry');
+M.parryLag.offEdge = keepF('parryLagAir'); M.parryLagAir.onLand = keepF('parryLag');
 nameMoves(MARTH_MOVES);
 export const MARTH_ROOTV = { uspecial: 'apply', uspecial_air: 'apply' };
 

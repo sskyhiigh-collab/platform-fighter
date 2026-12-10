@@ -103,7 +103,9 @@ Object.assign(LUIGI_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
-M.fthrow.throw.f = 12; M.bthrow.throw.f = 13; M.uthrow.throw.f = 19; M.dthrow.throw.f = 16;
+// Release frames: the frame each throw's effect fires (gfx 1300; dthrow's slam 1301), as for Mario (mario.js): PlLg.dat's
+// throw scripts match his frame for frame, and carry no release command of their own
+M.fthrow.throw.f = 12; M.bthrow.throw.f = 44; M.uthrow.throw.f = 18; M.dthrow.throw.f = 18;
 // The frame data has no hitboxes on the rocket flights (only sspecial_1_air has one): added here, head first plus the hips
 const flightHit = (dmg, bkb, kbg, el = 'normal') => [{ start: 1, end: 24, hitboxes: [hit(4, 0, 0, 0, 5, dmg, 40, bkb, kbg, el, 65), hit(1, 0, 0, 0, 5, dmg, 40, bkb, kbg, el, 65)] }];
 addHits(M.sspecial1, flightHit(8, 30, 60));

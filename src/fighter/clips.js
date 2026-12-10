@@ -53,15 +53,18 @@ export function buildClips(G, clips, model, rootV = {}) {
       C.h0[2] = v[2];
     }
   }
-  // A victory's loop clip only follows it if it starts where the victory ends (every bone within 20 degrees); otherwise
-  // the victory holds its last frame (C.endLoop), so the fighter never snaps into an unrelated pose
+  // A victory's loop clip only follows it if it starts where the victory ends (every bone within 20 degrees) and its own
+  // end meets its start (within about 9 degrees: Samus's 10-frame victory2 loop jumped 20 degrees each time round, a
+  // twitch six times a second); otherwise the victory holds its last frame (C.endLoop)
   const qEnd = (C, last) => { const m = new Map(); for (const e of C.tr) if (e.q) { const o = last ? e.v.length - 4 : 0; m.set(e.i, new THREE.Quaternion(e.v[o], e.v[o + 1], e.v[o + 2], e.v[o + 3])); } return m; };
   for (const C of Object.values(out)) {
     if (!/^victory\d$/.test(C.name)) continue;
     const lp = out[C.name + '_loop']; if (!lp) { C.endLoop = true; continue; }
     const a = qEnd(C, true), b = qEnd(lp, false); let worst = 0;
     for (const [i, q] of a) if (b.has(i)) worst = Math.max(worst, q.angleTo(b.get(i)));
-    C.endLoop = worst > 0.35;
+    const e = qEnd(lp, true); let seam = 0;
+    for (const [i, q] of e) if (b.has(i)) seam = Math.max(seam, q.angleTo(b.get(i)));
+    C.endLoop = worst > 0.35 || seam > 0.15;
   }
   G.an = an;
   return out;
@@ -224,14 +227,21 @@ function locoClip() {
   const s = hsp();
   if (s < 0.01) return { c: 'idle', t: loopT('idle', FT.t) };
   const w = s / S.FA.walkMax, c = w > 1.05 ? 'run' : w < 0.45 ? 'walk_slow' : w < 0.8 ? 'walk_middle' : 'walk_fast';
-  return { c, t: (FT.phase / (4 * Math.PI) % 1 + 1) % 1 * L(c) };
+  return { c, t: strideT(c) };
+}
+// A stride clip's time from the stride phase; the run plays at the fighter's runAnimK (index.js: Ganondorf's slower run),
+// which only changes the clip's pace, not how fast they move
+function strideT(c) {
+  const C = CHARS[S.charId] || {}, sw = (S.arena || S.wpnPreview) && FT.wpn === 1 && C.runAnimSwordK;   // (runAnimSwordK: with his sword out, slower again)
+  const k = c === 'run' ? (sw || C.runAnimK || 1) : 1;
+  return (FT.phase * k / (4 * Math.PI) % 1 + 1) % 1 * L(c);
 }
 const LOCO_ST = { idle: 1, walk: 1, run: 1, air: 1 };
 function arenaSel(sel) {
   const st = FT.state, loco = !!LOCO_ST[st], moving = FT.grounded && hsp() > 0.02;
   let legs = null;
   if (loco && FT.upC && has(FT.upC)) { legs = locoClip(); sel = { c: FT.upC, t: Math.max(0, Math.min(L(FT.upC) - 1, FT.upT)), blend: 3 }; }
-  else if (st === 'attack' && moving && /^(jab|ftilt|utilt|rapid)/.test(FT.moveName || '')) legs = locoClip();
+  else if (st === 'attack' && moving && (/^(jab|ftilt|utilt|rapid)/.test(FT.moveName || '') || /^(dash)?grab$/.test(FT.moveName || '') || FT.move && FT.move.arenaMob)) legs = locoClip();
   else if (loco && FT.grounded) legs = sel;
   if (legs && !has(legs.c)) legs = null;
   FT.legW = (FT.legW || 0) + ((legs ? 1 : 0) - (FT.legW || 0)) * 0.3;
@@ -275,13 +285,14 @@ export function makePoseClip(G, name, bones) {
   }
   return { name, len: 1, tr, hip: null, h0: [0, 0, 0], rh: false, rv: null };
 }
-export function clipStep(n, f, out = [0, 0]) {
+export function clipStep(n, f, out = [0, 0], df = 1) {   // df: the clip time this frame covers (a clip played faster: more than 1)
   const G = S.GLB, C = G.clips && G.clips[n]; out[0] = out[1] = 0;
-  if (!C || !C.rh || f < 1) return out;
-  hipAt(C, f - 1, _h); hipAt(C, f, _h2);
+  if (!C || !C.rh || f < df) return out;
+  hipAt(C, f - df, _h); hipAt(C, f, _h2);
   const s = G.model.scale.x, c = Math.cos(FT.yaw), sn = Math.sin(FT.yaw), x = (_h2[0] - _h[0]) * s, z = (_h2[2] - _h[2]) * s;
   out[0] = x * c + z * sn; out[1] = -x * sn + z * c; return out;
 }
+export const TECH_IN_T = 8;   // arena: a tech in place is over (actionable) after this many frames
 export const clipLen = n => { const C = S.GLB.clips && S.GLB.clips[n]; return C ? C.len : 0; };
 const has = n => !!S.GLB.clips[n];
 const L = n => S.GLB.clips[n].len;
@@ -320,7 +331,7 @@ function moveClip() {
   const m = FT.move, c = m && (has(m.clip) ? m.clip : m.clipAlt && has(m.clipAlt) ? m.clipAlt : m.clip);   // clipAlt: a stand-in clip
   if (!c || !has(c)) return { c: 'idle', t: 0 };
   if (FT.hold && m.chargeClip && has(m.chargeClip)) return { c: m.chargeClip, t: 0, blend: 5 };
-  return { c, t: m.clipHold ?? (m.clipLoop ? (FT.f - 1) % L(c) : Math.max(0, FT.f - 1 + (m.clipFrom || 0))), blend: m.blendIn ?? 0 };   // clipHold: a motion held on one frame (Melee's anim rate 0); clipLoop: a motion that loops while its script runs on   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
+  return { c, t: m.clipHold ?? (m.clipT ? m.clipT(FT.f - 1) : m.clipLoop ? (FT.f - 1) % L(c) : Math.max(0, FT.f - 1 + (m.clipFrom || 0))), blend: m.blendIn ?? 0 };   // clipHold: a motion held on one frame (Melee's anim rate 0); clipLoop: a motion that loops while its script runs on   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
 }
 function hitClip() {
   if (!FT.tumble) return { c: FT.hitClip || 'hitstun_mid1', t: FT.f, blend: 1 };
@@ -347,7 +358,7 @@ function pickClip() {
       return { c, t: (FT.phase / (4 * Math.PI) % 1 + 1) % 1 * L(c), blend: 6 };
     }
     case 'dash': return { c: 'dash', t: f, blend: 3 };
-    case 'run': return { c: 'run', t: (FT.phase / (4 * Math.PI) % 1 + 1) % 1 * L('run'), blend: 5 };
+    case 'run': return { c: 'run', t: strideT('run'), blend: 5 };
     case 'skid': return FT.skidTurn ? { c: 'turn_run', t: f, flip: true, blend: 3 } : { c: 'skid', t: f, blend: 3 };
     case 'crouch': return intoLoop('crouch_start', 'crouch');
     case 'jumpsquat': return { c: 'jumpsquat', t: f, blend: 2 };
@@ -364,7 +375,7 @@ function pickClip() {
       return { c, t: Math.min(L(c) - 1, f * rate), blend: 2 };
     }
     case 'shield': return FT.sstun > 0 ? { c: 'shield_stun', t: (FT.sstunN - FT.sstun) * L('shield_stun') / Math.max(1, FT.sstunN), blend: 1 } : intoLoop('shield_start', 'shield');
-    case 'roll': { if (FT.rollClip && has(FT.rollClip)) return { c: FT.rollClip, t: f, blend: 2 };   // a get-up or tech roll
+    case 'roll': { if (FT.rollClip && has(FT.rollClip)) return { c: FT.rollClip, t: f * (FT.rollSp || 1), blend: 2 };   // a get-up or tech roll (arena tech rolls: sped up, FT.rollSp)
       const c = FT.rollFlip < 0 ? 'roll_back' : 'roll_forward'; return { c, t: f * L(c) / 24, flip: FT.rollFlip > 0, blend: 2 }; }
     case 'spotdodge': return { c: 'spotdodge', t: f, blend: 2 };
     case 'airdodge': return { c: 'airdodge', t: f * L('airdodge') / 30, blend: 2 };
@@ -384,7 +395,7 @@ function pickClip() {
     }
     case 'downHit': { const c = first('knockdown_hit' + (FT.downU ? '_up' : '_down'), 'hitstun_low1'); return { c, t: Math.min(L(c) - 1, f), blend: 1 }; }
     case 'getup': { const c = first('getup' + (FT.downU ? '_up' : '_down'), 'getup', 'crouch_end'); return { c, t: Math.min(L(c) - 1, f * L(c) / 30), blend: 4 }; }
-    case 'tech': { const c = first('tech_inplace', 'tech', 'land'); return { c, t: Math.min(L(c) - 1, f), blend: 2 }; }
+    case 'tech': { const c = first('tech_inplace', 'tech', 'land'); return { c, t: Math.min(L(c) - 1, S.arena ? f * L(c) / TECH_IN_T : f), blend: 2 }; }
     case 'grabbed': return grabbedClip();
     case 'carry': if (has('carry_idle')) {   // cargo: walking with them overhead
       const s = hsp() / S.FA.walkMax;

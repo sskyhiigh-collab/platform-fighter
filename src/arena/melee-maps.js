@@ -22,6 +22,7 @@ import { brighten, loadGlb } from '../fighter/rig.js';
 import { loadBg, battlefieldBg, finalDestinationBg } from './melee-bg.js';
 import { whispy, whispyFrame } from './whispy.js';
 import { randall, randallFrame } from './randall.js';
+import { ammoPack, packY, snapAmmo } from './ammo.js';
 
 // ---------- materials: a stage texture by name, tinted, tile metres per repeat (mapped in world space) ----------
 const lam = (color, tex, tile = 4) => { const m = new THREE.MeshLambertMaterial({ color }); m.userData.tex = tex; m.userData.tile = tile; return m; };
@@ -124,6 +125,7 @@ function pack(M, x, y, z, heal = 50) {
   m.position.set(x, y + 0.9, z); M.group.add(m);
   M.packs.push({ x: M.o.x + x, y: M.o.y + y, z: M.o.z + z, heal, t: 0, m });
 }
+const ammo = (M, x, y, z) => ammoPack(M, M.group, x, y, z);   // ammo packs: away from the health packs (ammo.js)
 const V = (M, x, y, z) => new THREE.Vector3(M.o.x + x, M.o.y + y, M.o.z + z);
 const spawn = (M, x, y, z, team) => { const p = V(M, x, y, z); M.spawns.push(p); if (team != null) M.teamSpawns[team].push(p); };
 const hill = (M, x, y, z) => M.hills.push(V(M, x, y, z)), flag = (M, x, y, z) => M.bases.push(V(M, x, y, z));
@@ -216,7 +218,7 @@ function loadParts(M, file, parts) {
 }
 
 function frame(M, t) {
-  for (const p of M.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * 1.8; p.m.position.y = p.y - M.o.y + 0.9 + Math.sin(t * 2.4) * 0.12; }
+  for (const p of M.packs) { p.m.visible = p.t <= 0; p.m.rotation.y = t * (p.ammo ? 0.9 : 1.8); p.m.position.y = p.y - M.o.y + packY(p, t); }
   for (const p of M.pads) p.beam.material.opacity = 0.14 + 0.08 * Math.sin(t * 5);
   if (M.bgFrame) M.bgFrame(t);   // the animated background (melee-bg.js)
   if (M.whispy) whispyFrame(M.whispy);
@@ -233,7 +235,7 @@ function meleeMap(id, name, o, def) {
   M.build = () => {
     if (M.built) return M;
     M.built = true; M.group.visible = false; M.group.position.copy(M.o); scene.add(M.group);
-    def.build(M); buildCollision();
+    def.build(M); buildCollision(); snapAmmo(M);
     for (const f of [def.stage, ...(def.moreTex || [])]) loadTextures(M, 'melee-' + f + '-materials.glb');
     if (def.parts) {   // (a part with its own file: another stage's model)
       const by = new Map(); for (const s of def.parts) { const f = s.file || 'melee-' + def.stage + '.glb'; if (!by.has(f)) by.set(f, []); by.get(f).push(s); }
@@ -249,7 +251,7 @@ function meleeMap(id, name, o, def) {
 export const BATTLEFIELD = meleeMap('battlefield', 'Battlefield', [1400, 0, 0], {
   stage: 'battlefield', killY: -30,
   music: { main: 'sp_zako', alt: 'hyaku', chance: 12 },
-  look: { bg: 0x241d4a, fog: 0x2c2556, near: 140, far: 700, camFar: 2600, sun: 0xffffff, sunI: 0.85, hemiSky: 0xd8d0ff, hemiGround: 0x3a3050, hemiI: 0.72 },
+  look: { bg: 0x241d4a, fog: 0x2c2556, near: 140, far: 700, camFar: 2600, sun: 0xffd2b0, sunI: 0.85, hemiSky: 0xb49cff, hemiGround: 0x40285a, hemiI: 0.75, fill: 0x7a5cff, fillI: 0.4 },
   // Melee's backgrounds round the map (two copies, back to back), swapping as on the stage (melee-bg.js)
   bg: { k: 1.5, copies: [[0, 0, 0, 0], [0, 0, 0, Math.PI]], make: bg => battlefieldBg(bg) },
   build(M) {
@@ -319,7 +321,7 @@ export const BATTLEFIELD = meleeMap('battlefield', 'Battlefield', [1400, 0, 0], 
       for (const px of [-13, 13]) { box(M, px, 0, s * 17, 2.2, 3.6, 2.2, T.stone); box(M, px, 3.6, s * 17, 2.3, 0.4, 2.3, [T.w7, T.top]); }
       box(M, s * 14, 0, 0, 1, 1.4, 6, T.w2);
       pad(M, s * 18, 0, s * 9, [0, 7.7, 0], 2);
-      pack(M, x, 4.5, 0); flag(M, x, 0, 0); hill(M, x, 4.5, 0);
+      pack(M, x, 4.5, 0); flag(M, x, 0, 0); hill(M, x, 4.5, 0); ammo(M, s * 14, 0, -s * 8);
       for (const [px, pz] of [[s * 25, 0], [s * 28, s * 15], [s * 20, -s * 15], [s * 28, -s * 17]]) spawn(M, px, 0, pz);
     }
     pack(M, 0, 7.7, 0); hill(M, 0, 1.5, 0);
@@ -361,7 +363,7 @@ export const FINAL_DESTINATION = meleeMap('fd', 'Final Destination', [1400, 0, -
     for (const s of [-1, 1]) {   // a ledge each side (top 2.5), ramps up from the middle
       box(M, s * 17, 0, 0, 7, 2.5, 10, [T.wall, T.floor]); trim(M, s * 13.45, 2.5, 0, 0.1, 10, T.edge);
       ramp(M, s * 9, 6.5, s * 13.5, 6.5, 0, 2.5, 3, T.floor); ramp(M, s * 9, -6.5, s * 13.5, -6.5, 0, 2.5, 3, T.floor);
-      spawn(M, s * 17, 2.5, 0); spawn(M, 0, 0, s * 17); pack(M, s * 17, 2.5, 0);
+      spawn(M, s * 17, 2.5, 0); spawn(M, 0, 0, s * 17); pack(M, s * 17, 2.5, 0); ammo(M, s * 6, 0, -s * 12);
     }
     hill(M, 0, 0, 0);
   },
@@ -380,7 +382,7 @@ function hedge(M, x0, z0, x1, z1, y, h, mat) {
 export const YOSHIS_STORY = meleeMap('yoshi', "Yoshi's Story", [1400, 0, 700], {
   stage: 'yoshis-story', killY: -30, padColor: 0xff8fb0,
   music: { main: 'ystory' },
-  look: { bg: 0x7fb8dc, fog: 0x9cc8e4, near: 150, far: 700, camFar: 1600, sun: 0xfff0dc, sunI: 0.85, hemiSky: 0xdceaf4, hemiGround: 0x6a8252, hemiI: 0.7 },
+  look: { bg: 0x7fb8dc, fog: 0x9cc8e4, near: 150, far: 700, camFar: 1600, sun: 0xfff0c0, sunI: 0.9, hemiSky: 0xbfe4ff, hemiGround: 0x7aa050, hemiI: 0.72, fill: 0xffa0c8, fillI: 0.25 },
   // the box round it (Melee leaves its camera side open: mirrored to close it), the sea behind with Melee's two far
   // islands of trees in it (g3_j16 / j18), and Melee's back hill with its paper trees, the hand sign and the watering-can
   // elephant (g3_j3 / j6 / j7, its foreground strip dropped) on the board's back edge, and a copy on its front edge, each on a
@@ -423,7 +425,7 @@ export const YOSHIS_STORY = meleeMap('yoshi', "Yoshi's Story", [1400, 0, 700], {
       box(M, s * 5, 0, -s * 7.5, 3, 1.2, 1, T.paper);
       spawn(M, s * 14, 0, 0);
     }
-    pack(M, 0, 6.6, 0); hill(M, 0, 1.5, 0);
+    pack(M, 0, 6.6, 0); hill(M, 0, 1.5, 0); for (const s of [-1, 1]) ammo(M, s * 8.5, 4.4, 0);   // (the side platforms)
     randall(M, 20.5, D + 3.5);   // (round the board; along the long sides he dips under the hills' shelves)
   },
 });
@@ -651,7 +653,7 @@ export const DREAMLAND = meleeMap('dreamland', 'Dreamland 64', [-1100, 0, -1300]
     dlFence(-12, 0, s * 41, 0.09, s > 0 ? Math.PI : 0), dlFence(12, 0, s * 41, 0.09, s > 0 ? Math.PI : 0),
     dlFence(s * 52, 0, 0, 0.09, s > 0 ? -Math.PI / 2 : Math.PI / 2),
     dlFence(-13, 0, s * 83, 0.07, s > 0 ? Math.PI : 0), dlFence(13, 0, s * 83, 0.07, s > 0 ? Math.PI : 0)]),   // (every fence well inside its island's edge)
-  look: { bg: 0x4aa8ff, fog: 0xbfe0ff, near: 220, far: 1100, camFar: 3200, sun: 0xfff6e8, sunI: 0.9, hemiSky: 0xdcecff, hemiGround: 0x6a8c5c, hemiI: 0.72 },
+  look: { bg: 0x4aa8ff, fog: 0xbfe0ff, near: 220, far: 1100, camFar: 3200, sun: 0xffe8b8, sunI: 0.95, hemiSky: 0xa8d4ff, hemiGround: 0x6fa050, hemiI: 0.72, fill: 0x8cc0ff, fillI: 0.3 },
   build(M) {
     const T = { grass: lam(0xbcd8b4, 'StgKirbywgrassfloor1', 3), top: lam(0xbcd8b4, 'StgKirbywgrassfloor1', 3),
       side: lamRep(0xffffff, 'GrdOldpupupuWwall3', [2.5, -2.5]),   // (a 1.2 m band at the island's tile of 3 m: grass at the top, earth below)
@@ -689,10 +691,12 @@ export const DREAMLAND = meleeMap('dreamland', 'Dreamland 64', [-1100, 0, -1300]
       island(M, -12, s * 35, 8, T); island(M, 12, s * 35, 8, T);
       box(M, -12, 0, s * 35, 3, 1.6, 1, T.fence); box(M, 12, 0, s * 35, 3, 1.6, 1, T.fence);
       dress(-12, s * 35, 8, 1.5, 2); dress(12, s * 35, 8, 1.5, 2);
+      ammo(M, -12, 0, s * 38); ammo(M, 12, 0, s * 38);   // (behind the lane islands' fences)
       // a flank island east and west (a stump on it), jump pads to and from it
       island(M, s * 45, 0, 9, T); cyl(M, s * 45, 0, 0, 2, 2.5, 8, [T.wood, T.top]);
       dress(s * 45, 0, 9, 3, 3);
       pad(M, s * 17, 0, 0, [s * 42, 0, 0], 4); pad(M, s * 42, 0, 5, [s * 12, 0, 4], 4);
+      ammo(M, s * 48, 0, -s * 5);   // (on the flank island, beside the stump)
       // the team base (r 22, centre at z 70): a fort round the flag, its roof (y 4) up two ramps
       const z = s * 70;
       island(M, 0, z, 22, T);
@@ -704,10 +708,10 @@ export const DREAMLAND = meleeMap('dreamland', 'Dreamland 64', [-1100, 0, -1300]
       box(M, -9, 0, z - s * 13, 1, 1.4, 4, T.fence); box(M, 9, 0, z - s * 13, 1, 1.4, 4, T.fence);
       dress(0, z, 22, 15, 5);
       pack(M, -12, 3.4, z - s * 10); pack(M, 12, 3.4, z - s * 10); pack(M, s * 45, 2.5, 0);
-      flag(M, 0, 0, z); hill(M, s * 45, 2.5, 0);
+      flag(M, 0, 0, z); hill(M, s * 45, 2.5, 0); ammo(M, 0, 4.5, z);   // (on the fort's roof)
       for (let i = 0; i < 8; i++) spawn(M, -17.5 + i * 5, 0, z + s * (i % 2 ? 12 : 9), s < 0 ? 0 : 1);
     }
-    pack(M, 9, 4.4, 0); hill(M, -9, 4.4, 0);   // (the middle's: on the scaffolds beside Whispy)
+    pack(M, 9, 4.4, 0); hill(M, -9, 4.4, 0); ammo(M, -9, 4.4, 0);   // (the middle's: on the scaffolds beside Whispy)
     cloudBed(M, -60);
     const sky = kirbySky(M), fl = floaters(M);
     M.skyFrame = t => { sky(t); fl(t); };
@@ -718,7 +722,7 @@ export const DREAMLAND = meleeMap('dreamland', 'Dreamland 64', [-1100, 0, -1300]
 export const POKEMON_STADIUM = meleeMap('stadium', 'Pokémon Stadium', [600, 0, 1700], {
   stage: 'pokemon-stadium', killY: -25, padColor: 0xff6a4a,
   music: { main: 'pstadium', alt: 'pokesta', chance: 12 },
-  look: { bg: 0x000000, fog: 0x000000, near: 900, far: 4000, camFar: 7000, sun: 0xb0c0e8, sunI: 0.7, hemiSky: 0x8898cc, hemiGround: 0x30384a, hemiI: 0.68,
+  look: { bg: 0x000000, fog: 0x000000, near: 900, far: 4000, camFar: 7000, sun: 0xe0ecff, sunI: 0.8, hemiSky: 0x6f88d8, hemiGround: 0x2a3550, hemiI: 0.65, fill: 0xff7a50, fillI: 0.35,
     bloom: { strength: 0.55, radius: 0.35, threshold: 0.85 } },
   // the stadium (its bowl of stands, the big screen on it) round the platforms, as in Melee; far out, the skyline ring
   // (its open camera side patched) with the city between, scaled up so the mountains show over the stadium
@@ -758,7 +762,8 @@ export const POKEMON_STADIUM = meleeMap('stadium', 'Pokémon Stadium', [600, 0, 
       box(M, -30, 0, -s * 18, 6, 1.4, 1, T.wallD); box(M, 30, 0, s * 18, 6, 1.4, 1, T.wallD);
       box(M, s * 30, 0, 0, 1, 1.4, 8, T.wallD);
       pack(M, 0, 4, s * 29.5); pack(M, x, 4.5, 0);
-      flag(M, x, 0, 0); hill(M, 0, 4, s * 29.5);
+      flag(M, x, 0, 0); hill(M, 0, 4, s * 29.5); ammo(M, s * 30, 0, s * 10); ammo(M, s * 30, 0, -s * 10);   // (either side of the low wall)
+      ammo(M, -s * 10, 0, s * 20); ammo(M, s * 52, 0, -s * 24);   // (the low bridge; the platform's back corner)
       for (const sx of [40, 47]) for (const sz of [-15, -11.5, 11.5, 15]) spawn(M, s * sx, 0, sz, s < 0 ? 0 : 1);   // beside the fort
     }
     pack(M, 0, 2, 0); hill(M, 0, 2, 0);

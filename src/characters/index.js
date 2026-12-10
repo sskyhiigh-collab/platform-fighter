@@ -26,7 +26,8 @@ import { PLUTO_FD } from './pluto-frames.js';
 import { JIGGLYPUFF_FA, JIGGLYPUFF_MOVES, JIGGLYPUFF_ROOTV } from './jigglypuff.js';
 import { JIGGLYPUFF_ATTR, JIGGLYPUFF_THROWS } from './jigglypuff-attrs.js';
 import { JIGGLYPUFF_FD } from './jigglypuff-frames.js';
-import { SAMUS_FA, SAMUS_MOVES, SAMUS_ROOTV, samusBombJump, SAMUS_PARTS } from './samus.js';
+import { CAPE_ANIM } from './mario-cape-anim.js';
+import { SAMUS_FA, SAMUS_MOVES, SAMUS_ROOTV, samusBombJump, SAMUS_PARTS, chargeBall, cannonHum } from './samus.js';
 import { SAMUS_ATTR, SAMUS_THROWS } from './samus-attrs.js';
 import { SAMUS_FD } from './samus-frames.js';
 import { FALCO_FA, FALCO_MOVES } from './falco.js';
@@ -41,7 +42,7 @@ import { PIKACHU_FD } from './pikachu-frames.js';
 import { MARIO_FA, MARIO_MOVES, MARIO_ROOTV } from './mario.js';
 import { MARIO_ATTR, MARIO_THROWS } from './mario-attrs.js';
 import { MARIO_FD } from './mario-frames.js';
-import { GANONDORF_FA, GANONDORF_MOVES, GANONDORF_ROOTV, GANONDORF_PARTS } from './ganondorf.js';
+import { GANONDORF_FA, GANONDORF_MOVES, GANONDORF_ROOTV, GANONDORF_PARTS, GANONDORF_PARTSEL, GANONDORF_SWORD_POSE, GANONDORF_FLOAT_POSE } from './ganondorf.js';
 import { GANONDORF_ATTR, GANONDORF_THROWS } from './ganondorf-attrs.js';
 import { GANONDORF_FD } from './ganondorf-frames.js';
 import { NESS_FA, NESS_MOVES, NESS_ROOTV } from './ness.js';
@@ -50,6 +51,7 @@ import { NESS_FD } from './ness-frames.js';
 import { PEACH_FA, PEACH_MOVES, PEACH_ROOTV, PEACH_PARTS } from './peach.js';
 import { PEACH_ATTR, PEACH_THROWS } from './peach-attrs.js';
 import { PEACH_FD } from './peach-frames.js';
+import { ACH_SKINS } from '../achievements-data.js';
 
 // Every fighter is Melee's own model, rig and motions, ripped from the user's files (the rip scripts: see HANDOFF.md).
 // meleeBones: hitbox offsets are in the ripped bones' own axes. Heights (m) are each one's Melee height (mesh x the model
@@ -80,7 +82,7 @@ Object.assign(CHARS, {
 // Samus: Melee's own model and motions, like Jigglypuff. Height: her mesh x model scale (18.98 units) against Fox's 16.5 = 1.56 m.
 // The cannon is her right arm, so her shots leave the right hand (shotHand).
 Object.assign(CHARS, {
-  samus: { name: 'Samus', fa: SAMUS_FA, moves: SAMUS_MOVES, model: 'models/samus.glb', anims: 'models/samus-anims.glb', rootV: SAMUS_ROOTV, meleeBones: true, height: 1.8, shotHand: 'fistR', onBombJump: samusBombJump, partStates: SAMUS_PARTS, gear: { cshot: 'models/samus-chargeshot.glb', missile: 'models/samus-missile.glb', sbomb: 'models/samus-bomb.glb' }, sounds: { step: 'step medium' }, tint: [0xe8752a, 0xd8c23a] },
+  samus: { name: 'Samus', fa: SAMUS_FA, moves: SAMUS_MOVES, model: 'models/samus.glb', anims: 'models/samus-anims.glb', rootV: SAMUS_ROOTV, meleeBones: true, height: 1.8, shotHand: 'fistR', onBombJump: samusBombJump, chargeBall, cannonHum, partStates: SAMUS_PARTS, gear: { cshot: 'models/samus-chargeshot.glb', missile: 'models/samus-missile.glb', sbomb: 'models/samus-bomb.glb' }, sounds: { step: 'step medium' }, tint: [0xe8752a, 0xd8c23a] },
 });
 // Falco, Sheik and Pikachu (2026-12-04): Melee's own models and motions, as Samus. Heights: mesh x model scale against Fox's
 // 16.5 units = 1.56 m (Falco 19.55 units, Sheik 19.83, Pikachu 14.43 with his ears). Falco's laser is slower than Fox's
@@ -88,9 +90,12 @@ Object.assign(CHARS, {
 Object.assign(CHARS, {
   falco: { name: 'Falco', fa: FALCO_FA, moves: FALCO_MOVES, model: 'models/falco.glb', anims: 'models/falco-anims.glb', meleeBones: true, height: 1.85, bolt: { speed: 1.5 * 5 / 7, hit: true }, sounds: { step: 'step light' }, tint: [0x3f5fd8, 0xd23f3f] },
   sheik: { name: 'Sheik', fa: SHEIK_FA, moves: SHEIK_MOVES, model: 'models/sheik.glb', anims: 'models/sheik-anims.glb', rootV: SHEIK_ROOTV, meleeBones: true, height: 1.87, sounds: { step: 'step light' }, sfx: ['270134', '270140'], tint: [0x4a5fa8, 0xd8d0c0] },
-  pikachu: { name: 'Pikachu', fa: PIKACHU_FA, moves: PIKACHU_MOVES, model: 'models/pikachu.glb', anims: 'models/pikachu-anims.glb', rootV: PIKACHU_ROOTV, meleeBones: true, sfx: ['240076'], height: 1.36, sounds: { step: 'step light' }, tint: [0xf5d22a, 0xc23a2a] },
-  mario: { name: 'Mario', fa: MARIO_FA, moves: MARIO_MOVES, model: 'models/mario.glb', anims: 'models/mario-anims.glb', rootV: MARIO_ROOTV, meleeBones: true, height: 1.49, sounds: { step: 'step light' }, tint: [0xd8382f, 0x3463d1] },
-  ganondorf: { name: 'Ganondorf', fa: GANONDORF_FA, moves: GANONDORF_MOVES, model: 'models/ganondorf.glb', anims: 'models/ganondorf-anims.glb', rootV: GANONDORF_ROOTV, partGroups: GANONDORF_PARTS, meleeBones: true, height: 2.27, sounds: { step: 'step medium' }, tint: [0x3a2a5a, 0xc8a040] },
+  pikachu: { name: 'Pikachu', fa: PIKACHU_FA, moves: PIKACHU_MOVES, model: 'models/pikachu.glb', gear: { jolt: 'models/pikachu-jolt.glb', thunder: 'models/pikachu-thunder.glb' }, anims: 'models/pikachu-anims.glb', rootV: PIKACHU_ROOTV, meleeBones: true, sfx: ['240076'], height: 1.36, sounds: { step: 'step light' }, tint: [0xf5d22a, 0xc23a2a] },
+  mario: { name: 'Mario', fa: MARIO_FA, moves: MARIO_MOVES, model: 'models/mario.glb', anims: 'models/mario-anims.glb', rootV: MARIO_ROOTV, meleeBones: true, height: 1.49,
+    // his Cape (PlMr article 2, tools/melee-rip/mitem.py), held out on his right hand for the side special (its reflect: mario.js capeWindow)
+    props: [{ model: 'models/mario-cape.glb', bone: 'joint_42', article: 1, show: F => (F.state === 'attack' || F.state === 'aerial') && /^sspecial/.test(F.moveName || ''),
+      anim: { data: CAPE_ANIM, at: F => [/Air$/.test(F.moveName || '') ? 1 : 0, Math.max(0, (F.f | 0) - 1)] } }],   /* its own Melee motion (mario-cape-anim.js), ground or air, from the move's first frame */ sounds: { step: 'step light' }, tint: [0xd8382f, 0x3463d1] },
+  ganondorf: { float: GANONDORF_FLOAT_POSE, runAnimK: 0.75, runAnimSwordK: 0.6, name: 'Ganondorf', fa: GANONDORF_FA, moves: GANONDORF_MOVES, model: 'models/ganondorf.glb', anims: 'models/ganondorf-anims.glb', rootV: GANONDORF_ROOTV, partGroups: GANONDORF_PARTS, partSel: GANONDORF_PARTSEL, swordPose: GANONDORF_SWORD_POSE, meleeBones: true, height: 2.27, sounds: { step: 'step medium' }, tint: [0x3a2a5a, 0xc8a040] },
   ness: { name: 'Ness', fa: NESS_FA, moves: NESS_MOVES, model: 'models/ness.glb', anims: 'models/ness-anims.glb', rootV: NESS_ROOTV, meleeBones: true, height: 1.37, sounds: { step: 'step light' }, tint: [0xd8382f, 0x3463d1] },
   peach: { name: 'Peach', fa: PEACH_FA, moves: PEACH_MOVES, model: 'models/peach.glb', anims: 'models/peach-anims.glb', rootV: PEACH_ROOTV, partGroups: PEACH_PARTS, meleeBones: true, height: 1.8, sounds: { step: 'step light' }, tint: [0xf58fb5, 0xf0c419] },
 });
@@ -120,6 +125,8 @@ const SKINS = {
 const STOCK = (id, c) => 'textures/stock-' + id + '-' + c + '.png';
 for (const [id, codes] of Object.entries(SKINS))
   CHARS[id].skins = [{ name: 'Default', code: 'Nr', model: CHARS[id].model, color: CHARS[id].tint[0], icon: STOCK(id, 'Nr') }, ...codes.map(c => ({ code: c, name: COSTUME[c][0], model: 'models/' + id + '-' + c + '.glb', color: COSTUME[c][1], icon: STOCK(id, c) }))];
+// Achievement skins (achievements-data.js): after the costumes, picked only once the fighter's achievements are all done (ach: its fighter)
+for (const [id, a] of Object.entries(ACH_SKINS)) if (CHARS[id] && CHARS[id].skins) CHARS[id].skins.push({ code: a.code, name: a.name, model: 'models/' + id + '-' + a.code + '.glb', color: a.color, icon: STOCK(id, a.code), ach: id });
 // Each fighter's series emblem (Melee's HUD emblems, textures/emblem-*.png, tools/melee-rip/memblem.py): the domination icon
 const EMBLEM = { falcon: 'fzero', dk: 'dk', fox: 'starfox', falco: 'starfox', luigi: 'mario', marth: 'fireemblem', pikachu: 'pokemon', jigglypuff: 'pokemon', mario: 'mario', peach: 'mario', ganondorf: 'zelda', ness: 'mother', samus: 'metroid', link: 'zelda', sheik: 'zelda', pluto: 'zelda' };
 for (const id in CHARS) if (EMBLEM[id]) CHARS[id].emblem = 'textures/emblem-' + EMBLEM[id] + '.png';
@@ -128,6 +135,7 @@ for (const [id, v, n] of [['falcon', 'CptFalcon', 'falcon'], ['fox', 'StarFox', 
   Object.assign(CHARS[id], { victory: v ? 'victory/' + v + 'ThemeMelee.ogg' : null, announce: n });   // (Ness: no EarthBound fanfare file yet)
 // Melee's own voice and move sounds (melee-sounds.js) replace the older sound sets; footsteps stay
 for (const [id, t] of Object.entries(MELEE_SOUNDS)) CHARS[id].sounds = { step: (CHARS[id].sounds || {}).step, extra: CHARS[id].sfx, ...t };
+CHARS.ganondorf.sounds.grunt = CHARS.ganondorf.sounds.smash;   // his attack grunts: Melee's own attack voices (the smash set), on moves whose script has none (sounds.js)
 CHAR_IDS.push(...Object.keys(CHARS));
 for (const id of CHAR_IDS) CHARS[id].win = WINS[id];
 // Character index (the files' skin numbers): 1 Captain Falcon, 2 Fox, 3 Marth, 4 Luigi, 5 Donkey Kong, 6 Link, 7 Jigglypuff, 8 Samus, 9 Falco, 10 Sheik, 11 Pikachu, 12 Mario, 13 Ganondorf, 14 Ness, 15 Peach. Each one's attributes file sets

@@ -164,6 +164,7 @@ for (const n of ['dspecial', 'dspecialLoop', 'dspecialHit', 'dspecialEnd', 'dspe
 for (const n of ['sspecialEnd', 'sspecialEndAir']) M[n].arenaIasa = Math.max(1, Math.round(M[n].total / 3));
 fieldTick.field = true;   // fighterRender shows the field mesh while a tick marked .field runs
 M.dspecial.onHit = M.dspecialAir.onHit = () => sfxZap();
+for (const m of [M.dspecial, M.dspecialAir]) for (const h of m.hb) h.size *= 2;   // the shine's frame-1 hit: twice Melee's size (8.03 -> 16.06 units), the user's call
 for (const [n, h] of [['dspecialLoop', 'dspecialHit'], ['dspecialLoopAir', 'dspecialHitAir']]) Object.assign(M[n], { counter: [1, 99], reflect: true, onCounter: () => { sfxZap(); startMove(h); } });
 export function chargeSparksAt(x, y, z, n) {
   for (let i = 0; i < n; i++) {

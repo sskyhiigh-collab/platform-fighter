@@ -4,7 +4,7 @@ import { S } from '../state.js';
 import { scene } from '../core/renderer.js';
 import { rnd, v2 } from '../core/util.js';
 import { glintMat, matCyan } from '../core/materials.js';
-import { emit, matSpark, spawnRing } from '../core/particles.js';
+import { emit, fxEvent, matSpark, spawnRing } from '../core/particles.js';
 import { SOUNDS_COMMON, sfx, sfxHit, sfxZap } from '../core/audio.js';
 import { FT, fwdX, fwdZ, say } from './state.js';
 import { J } from './body.js';
@@ -17,7 +17,7 @@ import { targets, touches } from './targets.js';
 import { queueHit } from './takeHit.js';
 import { ACTIVE, LOCAL } from './context.js';
 import { npcPoint } from '../arena/world.js';
-import { arenaLink } from '../arena/arena.js';
+import { arenaThrowLink } from '../arena/arena.js';
 import { BOUNCE_VY, throwStunMul, oldHitstun, KB_DECAY, TUMBLE_KB, launchSpeed, meleeAngle, meleeHitlag, meleeHitstun, meleeKnockback } from './melee.js';
 import { CHARS } from './registry.js';
 
@@ -83,7 +83,7 @@ export function processHitboxes() {
   }
   for (const hb of m.hb) {
     if (FT.f < hb.f[0] || FT.f > hb.f[1] || hb.off) continue;   // off: switched off by its move (Rollout too slow to hit)
-    if (!hb.quiet && (!FT.swish || hb.f[0] === FT.f) && FT.swishF !== FT.t) { FT.swish = true; FT.swishF = FT.t; swingSfx(hb); }
+    if (!hb.quiet && (!FT.swish || hb.f[0] === FT.f) && FT.swishF !== FT.t) { FT.swish = true; FT.swishF = FT.t; if (ACTIVE === LOCAL) swingSfx(hb); else fxEvent('s' + ACTIVE.slot + ':' + FT.t, () => swingSfx(hb)); }   // (online: once, even if first seen in a re-play)
     if (hb.bone != null) hb.r = boneBox(hb, hbP);
     else if (hb.s) { jointWorld(hb.s[0], hbA); jointWorld(hb.s[1], hbP); hbP.sub(hbA).multiplyScalar(hb.t).add(hbA); }
     else if (hb.o && !(S.GLB.ready && S.GLB.bones)) { hbP.fromArray(hb.o); J[hb.j].localToWorld(hbP); }
@@ -112,7 +112,7 @@ export function processHitboxes() {
 const ARENA_REACH = 0.45, ARENA_AHEAD = 1.0, hbF = new THREE.Vector3();
 // A landed hit. On the dummy it applies here; on another fighter it's queued (see queueHit in takeHit.js).
 export function hitDummy(hb, at, T = DM) {
-  FT.hit.add((hb.g || 0) + (T.k || 0) * 100);
+  FT.hit.add((hb.g || 0) + (T.k || 0) * 100); FT.lastHitK = T.k || 0; FT.lastHitF = FT.f;   // (who and when: arena.js arenaLunge2)
   if (ACTIVE === LOCAL) S.lastHitT = T === DM ? 1 : T.slot + 2;   // who this player last hit (lock-on: D-pad up)
   const cm = FT.move || {};
   const dmg = Math.round(hb.dmg * (1 + FT.charge / (cm.chargeMax || 60) * (cm.chargeMul ?? 0.4)) * 10) / 10;   // a full smash charge is 1.4x
@@ -127,8 +127,8 @@ export function hitDummy(hb, at, T = DM) {
     if (T.ft) queueHit(T, { dmg, ns: true }); else { DM.pct += dmg; DM.flash = 8; }
     S.hitstop = Math.min(lag, 6);
   } else if (T.ft) {                                                  // another fighter: it takes the hit once every fighter has moved
-    const melee = S.arena && !hb.proj && !hb.dir, link = melee && FT.jabOn && !FT.jabFin && FT.state === 'attack' ? arenaLink(cm, FT.f) : 0;   // arena hitstun (arena.js arenaKnock)
-    queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce, melee, link });
+    const melee = S.arena && !hb.proj && !hb.dir, link = melee && hb.thr ? arenaThrowLink(cm, FT.f) : 0;   // (jab strings: no guaranteed stun, only their knockback's)   // arena hitstun (arena.js arenaKnock)
+    queueHit(T, { dmg, proj: hb.proj, kb: hb.kb, kg: hb.kg, a: hb.a, hx, hz, hy: at.y, mel, thr: hb.thr, bounce: hb.bounce, melee, link, sweet: hb.sweet });
     S.hitstop = lag;
   } else if (mel && /^sleep/.test(mel.el || '')) {                    // Sing on the dummy: asleep (still) for 95 + 2 x percent frames
     if (DM.grounded) { DM.vel.set(0, 0, 0); DM.kbN = 0; DM.stun = 95 + 2 * Math.round(DM.pct); DM.flash = 8; }

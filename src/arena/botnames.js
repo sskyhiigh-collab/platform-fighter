@@ -10,7 +10,7 @@ export const BOT_NAMES = [
 const ONLY_WEIGHT = 2;
 const ONLY = [
   { id: 'falcon', names: ['Isai', 'Bond', 'Wizzyfan109', 'Darkrain', 'Tricky', 'papa johns'] },
-  { id: 'fox', names: ['Dokie', 'MyB'] },
+  { id: 'fox', names: ['Dokie', 'my b', 'that aint falco'] },
   { id: 'fox', skin: 'Default', names: ['Zumper', 'BigLeff'] },
   { id: 'jigglypuff', skin: 'Green', names: ['Hungrybox'] },   // the green bandana
   { id: 'marth', skin: 'Red', names: ['Ken', 'DontTestMe', 'In Apoplexia', 'Ninkendo'] },

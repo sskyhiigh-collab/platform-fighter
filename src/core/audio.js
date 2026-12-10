@@ -3,7 +3,8 @@ import { S } from '../state.js';
 import { SOUND_FILES } from '../fighter/sounds.js';
 import { camera } from './renderer.js';
 import { FT } from '../fighter/state.js';
-import { LOCAL } from '../fighter/context.js';
+import { ACTIVE, LOCAL } from '../fighter/context.js';
+import { fxIsOn, fxNote } from './particles.js';
 import { decodeHps } from './hps.js';
 
 // ---------- Audio (synthesized with Web Audio) ----------
@@ -26,13 +27,18 @@ export function setVolume(k, v) { VOL[k] = Math.max(0, Math.min(1, v)); applyVol
 // Rollback re-simulation runs frames again: mute every sound while it does (each one checks ac first)
 let acHeld = null;
 export function resimMute(on) { if (on && ac) { acHeld = ac; ac = null; } else if (!on && acHeld) { ac = acHeld; acHeld = null; } }
+// Held (the first visit's AI disclosure, src/disclosure.js): the context is made and the sounds load, but it stays
+// suspended, so the menu music and the narrator's "Melee!" wait, queued, until Okay lets it go (holdAudio(false))
+let held = false;
+export function holdAudio(on) { held = on; if (ac) { if (on) ac.suspend(); else ac.resume(); } }
 export function initAudio() {
-  if (ac) { ac.resume(); return; }
+  if (ac) { if (!held) ac.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ac = new AC();
   mainOut = ac.createGain(); mainOut.connect(ac.destination); duck = ac.createGain(); duck.connect(mainOut); master = ac.createGain(); master.connect(duck); cueBus = ac.createGain(); cueBus.connect(mainOut); musicBus = ac.createGain(); musicBus.connect(mainOut);
   mainOut.gain.value = S.muted ? 0 : 0.7 * VOL.master; master.gain.value = cueBus.gain.value = VOL.sfx; musicBus.gain.value = VOL.music;
+  if (held) ac.suspend();
   setTimeout(loadSounds, 0);
   noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -146,7 +152,7 @@ export const SOUNDS_COMMON = {
   aJigglyShot: ['arena/jigglypuff_gun_shoot'], aCoconut: ['arena/coconut_gun_fire'],
   aRevolver: ['arena/revolver_shoot'], aRevolverReload: ['arena/revolver_worldreload'], aRifle: ['arena/sniper_railgun_charged_shot_01'], aReload: ['arena/default_reload'],
   aLaserGun: ['arena/fox_laser_gun_shoot'], aLaserReload: ['arena/fox_reload'], aLaser: ['arena/fox_laser_shoot', 'arena/fox_laser_shoot2'], aReflector: ['arena/fox_reflector'],
-  aFlame: ['arena/fireball_shoot'], aBowPull: ['arena/bow_shoot_pull'], aBowShoot: ['arena/bow_shoot'],
+  aExplosion: ['arena/explosion'], aFlame: ['arena/fireball_shoot'], aBowPull: ['arena/bow_shoot_pull'], aBowShoot: ['arena/bow_shoot'],
   aArrowFlesh: ['arena/arrow_impact_flesh', 'arena/arrow_impact_flesh2', 'arena/arrow_impact_flesh3'], aArrowWall: ['arena/arrow_impact_concrete', 'arena/arrow_impact_metal', 'arena/arrow_impact_metal2', 'arena/arrow_impact_wood'],
   aArrowNear: ['arena/arrow_nearmiss', 'arena/arrow_nearmiss2', 'arena/arrow_nearmiss3', 'arena/arrow_nearmiss4'],
   aWhiz: ['arena/bulletltor08', 'arena/bulletltor09', 'arena/bulletltor11', 'arena/bulletltor13', 'arena/bulletltor14'],
@@ -195,11 +201,12 @@ export function sfxCue(files, vol = 1, dip = 0.5) {   // (dip 1: no dip)
   return { src, g };
 }
 export function sfx(files, vol = 0.5, rate = 1, pos = null, vary = true) {
+  if (fxIsOn() && files && files.length) fxNote(ACTIVE.slot + ':' + FT.t + ':' + files[0], { ty: 's', s: ACTIVE.slot, f: files, v: vol, r: rate, p: pos ? [pos.x, pos.y, pos.z].map(x => Math.round(x * 100) / 100) : null });   // (online Arena: particles.js fxNote)
   if (!ac || !files || !files.length) return null;
   const buf = SND[files[Math.floor(Math.random() * files.length)]];
   if (!buf) return null;
   const src = ac.createBufferSource(), g = ac.createGain();
-  src.buffer = buf; src.playbackRate.value = vary ? rate * (0.97 + Math.random() * 0.06) : rate; g.gain.value = vol;
+  src.buffer = buf; src.playbackRate.value = rate; g.gain.value = vol;   // (no random pitch: every play at the pitch asked for; `vary` is kept for its callers but does nothing)
   src.connect(g).connect(out(pos)); src.start();
   return { src, g };
 }

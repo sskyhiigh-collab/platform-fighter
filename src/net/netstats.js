@@ -5,10 +5,12 @@
 // rendered frames. Numbers turn red past what the game can hide.
 import { NET } from './net.js';
 import { RB, DELAY, MAX_RB } from './session.js';
+import { AU, SNAP_EVERY } from './authority.js';
 
 const rtt = new Map();   // slot -> last round trip in ms
 let el = null, shown = localStorage.getItem('netStats') !== '0';
 let lastSec = 0, lastPing = 0, prev = { rb: 0, rs: 0, st: 0 };
+let auPrev = { n: 0, r: 0, h: 0 };
 let simSum = 0, simMax = 0, simN = 0, gapMax = 0, lastFrame = 0;
 
 function box() {
@@ -55,6 +57,20 @@ export function nsFrame(now) {
   const link = s => NET.link ? NET.link(NET.host ? s : 0) : '?';
   const pings = [...rtt].filter(([s]) => NET.players[s]).map(([s, ms]) => `P${s + 1} ${bad(ms, 120)} ms ${link(s) === 'direct' ? 'direct' : '<span style="color:var(--gold,#ffe03a)">relay</span>'}`).join('  ') || '...';
   const b = box(); b.hidden = !shown;
+  if (AU.on) {   // host-authoritative Arena (authority.js)
+    if (AU.snaps < auPrev.n || AU.held < auPrev.h) auPrev = { n: 0, r: 0, h: 0 };
+    const sn = AU.snaps - auPrev.n, rp = AU.replayed - auPrev.r, hl = AU.held - auPrev.h;
+    auPrev = { n: AU.snaps, r: AU.replayed, h: AU.held };
+    const deepR = AU.maxReplay, corr = AU.corr; AU.maxReplay = 0; AU.corr = 0;
+    b.innerHTML = [
+      `ping  ${pings}`,
+      NET.host ? `host  snapshots ${60 / SNAP_EVERY}/s   ${(AU.bytes / 1024).toFixed(1)} KB each   input queue ${bad(AU.buf, 4)}   late ${bad(Math.round(hl / dt), 6)}/s   dropped ${AU.skip}`
+        : `snapshots  ${Math.round(sn / dt)}/s   replay avg ${sn ? (rp / sn).toFixed(1) : '0'}   deepest ${bad(deepR, 20)} f   moved ${bad(+corr.toFixed(2), 0.5)} m`,
+      `sim  ${avg.toFixed(2)} ms avg   ${bad(+simMax.toFixed(1), 8)} max   frame gap ${bad(Math.round(gapMax), 34)} ms`,
+    ].join('\n');
+    simSum = simMax = simN = 0; gapMax = 0;
+    return;
+  }
   b.innerHTML = [
     `ping  ${pings}`,
     `rollbacks  ${bad(Math.round(rb / dt), 30)}/s   avg ${rb ? (rs / rb).toFixed(1) : '0'}   deepest ${bad(deep, MAX_RB - 2)} / ${MAX_RB} f`,

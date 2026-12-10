@@ -44,7 +44,9 @@ export function rotateVel(d) { const c = Math.cos(d), s = Math.sin(d), x = FT.ve
 export function turnToward(a, rate) {
   if (S.d2) { const d = wrap(a - FT.yaw); if (Math.abs(d) > 0.01) turnFace(a); return d; }   // 2D: facing flips at once (the body swings round)
   const d = Math.max(-rate, Math.min(rate, wrap(a - FT.yaw))); FT.yaw += d; return d; }
-export function setState(s) { FT.state = s; FT.f = 0; FT.hold = false; }
+export function setState(s) { FT.state = s; FT.f = 0; FT.hold = false; if (s !== 'attack') FT.wdVx = FT.wdVz = 0; }   // (wdVx/z: a wavedash slide carried by a ground move, stateMachine.js)
+// A wavedash slide's traction, as a share of the fighter's own (every fighter; their attributes stay as they are)
+export const WD_FRIC = 0.62, WD_SLIDE_T = 56;   // WD_SLIDE_T: frames the slide is kept up for (FT.slideT)
 export function say(m) { FT.msg = m; FT.msgT = 50; }
 // Lock-on: the camera holds both fighters in view; neutral attacks and grabs turn to face the target
 

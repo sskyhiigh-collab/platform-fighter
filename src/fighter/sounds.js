@@ -50,7 +50,13 @@ let rapidT = -9;
 export function moveSoundStart(n, m) {
   sfxStop(FT.cutSnd); FT.cutSnd = null; FT.sndKey = null;
   m.onHitSnd = (CH_SND().onHit || {})[n.replace(/Air$/, '')] || null;
-  if (CH_SND().melee) return;   // Melee sounds: only what the move's script plays (fighterSounds)
+  const t = CH_SND();
+  if (t.melee) {   // Melee sounds: only what the move's script plays (fighterSounds), plus a grunt where the fighter has its
+    // own grunt set (sounds.grunt: Ganondorf) and the script has no voice of its own; m.grunt: the move's own chance
+    const ev = (t.moves || {})[n] || (t.moves || {})[n.replace(/Air$/, '')] || [];
+    if (t.grunt && !ev.some(e => e[2] === 2 || e[2] === 6) && Math.random() < (m.grunt ?? gruntChance(n, m))) voice('grunt', 0.55);
+    return;
+  }
   if (m.loop) { const t = CH_SND(); if (t.rapid && ac && ac.currentTime - rapidT > 0.55) { rapidT = ac.currentTime; charSfx(t.rapid, 0.5); } return; }
   const mv = (CH_SND().moveVoice || {})[n] || (CH_SND().moveVoice || {})[n.replace(/Air$/, '')];   // a move's own line, every time
   if (mv) voice(mv, 0.6); else if (Math.random() < gruntChance(n, m)) voice('grunt', 0.55);
@@ -78,6 +84,7 @@ export function fighterSounds() {
     if (FT.sndKey !== key) {
       FT.sndKey = key;
       if (m.charge && FT.f === m.charge && FT.hold) sfx(SOUNDS_COMMON.smashStart, 0.4);
+      if (m.swingSfx) for (const [f, files, rate, vol] of m.swingSfx) if (f === FT.f) sfx(files, vol, rate);   // a move's own swing sound (Ganondorf's sword)
       const evs = (t.moves || {})[n] || (t.moves || {})[base] || (m.sndAs && (t.moves || {})[m.sndAs]) || [];   // sndAs: a move playing another's script sounds
       for (const [f, file, cut] of evs) if (f === FT.f) {
         if (t.melee) { meleeSfx(file, cut); continue; }

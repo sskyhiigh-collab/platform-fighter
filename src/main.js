@@ -1,4 +1,5 @@
 // Boot: imports every module, game loop, start buttons, hot reload
+import './disclosure.js';   // the first visit's AI disclosure, over everything
 import { S } from './state.js';
 import { camera, renderer, scene } from './core/renderer.js';
 import { updateParticles } from './core/particles.js';
@@ -17,6 +18,7 @@ import { arenaExit, arenaFrame, startArena, updateArenaCamera, updateArenaHud } 
 import { gameMap, gameMode, menuFrame } from './menu.js';
 import './arena/cpupick.js';
 import { viewerFrame, viewerInit } from './viewer.js';
+import { freecamFrame } from './arena/freecam.js';
 import { ARENA } from './arena/map.js';
 import { renderBloom } from './core/bloom.js';
 import { renderOutlines } from './core/outline.js';
@@ -43,6 +45,7 @@ import './characters/marth.js';
 import './characters/dk.js';
 import './characters/luigi.js';
 import './characters/index.js';
+import './killswitch.js';
 
 primaryFighter();
 { let saved = null; try { saved = localStorage.getItem('fighter'); } catch (e) {} setCharacter(CHARS[saved] ? saved : 'falcon'); }
@@ -58,6 +61,7 @@ let frameErr = 0;
 export const PROF = /[?&]prof/.test(location.search) ? { sim: 0, anim: 0, misc: 0, draw: 0, out: 0, n: 0 } : null;
 const pnow = () => performance.now(), gpuWait = () => renderer.getContext().finish();
 function frame(now) {
+  if (S.killed) return;   // (killswitch.js: the hosted game was switched off; the loop ends here)
   try { frameBody(now); }
   catch (e) { if (frameErr++ < 5) console.error('[frame]', e); }   // one bad frame (something half-loaded) must not stop the game
   requestAnimationFrame(frame);
@@ -78,6 +82,7 @@ function frameBody(now) {
   if (S.arena) arenaFrame(now);
   if (S.arena && NET.phase !== 'end') updateArenaCamera(dt); else if (S.d2) updateCamera2D(dt); else updateCamera(dt, cf || FT.rp, cf ? ZERO : FT.rv);   // the win screen uses the orbit camera
   if (S.view) viewerFrame(dt, camera);   // the pose viewer's orbit camera
+  else if (S.arena) freecamFrame(dt, camera);   // the Test Range's N camera modes
   menuFrame(dt);   // the main menu: the fighter's win on the right, the music
   promptEl.hidden = !(FT.msgT > 0);
   if (FT.msgT > 0) promptEl.textContent = FT.msg;
@@ -107,8 +112,8 @@ document.getElementById('startF').addEventListener('click', () => {
   arenaExit(); set2D(gameMode === '2d'); startMatch();
 });
 startMatch();
-// index.html?viewer: the pose viewer (viewer.js), straight into Arena Training
-if (new URLSearchParams(location.search).has('viewer')) { S.playing = true; overlay.hidden = true; set2D(false); startArena('foundry'); viewerInit(); }
+// index.html?viewer: the pose viewer (viewer.js), straight into Arena Training on the Test Range
+if (new URLSearchParams(location.search).has('viewer')) { S.playing = true; overlay.hidden = true; set2D(false); startArena('testrange'); viewerInit(); }
 
 function start(data) {
   if (data && data.pos) { FT.pos.set(data.pos[0], data.pos[1], data.pos[2]); FT.prev.copy(FT.pos); S.camYaw = data.yaw || 0; }

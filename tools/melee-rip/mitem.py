@@ -12,6 +12,6 @@ src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mrip.py'), 
 src = src[:src.index('# ---------- animations')]
 src = re.sub(r"_mn, _vr = vis\(\)\n.*?\nfor g in SWAP: HIDE \|= set\(g\)\n", "HIDE = set()\n", src, flags=re.S)
 sys.argv = [sys.argv[0], os.path.dirname(out) or '.', 'item', 'model']
-g = {'__name__': 'mitem_run', '__file__': os.path.abspath(__file__)}
+g = {'USE_INV': True, '__name__': 'mitem_run', '__file__': os.path.abspath(__file__)}
 exec(compile(src, 'mrip-mesh', 'exec'), g)
 g['model'](out)
