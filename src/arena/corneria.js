@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { scene } from '../core/renderer.js';
 import { addMeshCollider, buildCollision } from '../world/collision.js';
+import { cityLampsFrame, lightCity } from './corneria-look.js';
 import { brighten, loadGlb } from '../fighter/rig.js';
 
 const O = new THREE.Vector3(-1500, 0, 0);
@@ -25,7 +26,7 @@ export const CORNERIA = { id: 'corneria', name: 'Corneria City', o: O, group: ne
   teamSpawns: [[], []], killY: -40, half: 260, built: false,
   // world.js: the item spots carry SFA's five guns in turn (respawning after 20 s); no runes, citizens or props here
   world: true, runes: [], weapons: [], vehicles: [], npcNodes: [], npcLinks: [], props: [],
-  look: { bg: 0x8fb4e0, fog: 0x9fc0e4, near: 400, far: 2600, camFar: 4800, sun: 0xffffff, sunI: 0.9, hemiSky: 0xcfe4ff, hemiGround: 0x60666e, hemiI: 0.8, fill: 0x9fb8e0, fillI: 0.3 } };
+  look: { bg: 0x8fb4e0, fog: 0x9fc0e4, near: 400, far: 2600, camFar: 4800, sun: 0xffffff, sunI: 0.9, hemiSky: 0xcfe4ff, hemiGround: 0x60666e, hemiI: 0.8, fill: 0x9fb8e0, fillI: 0.3, shadowR: 14, shadowMap: 4096 } };   // (shadowR: the live shadow covers 28 m round the camera, the fighters' and vehicles': arena.js)
 const G = CORNERIA.group;
 for (const [x, y, z] of SPAWNS) CORNERIA.spawns.push(new THREE.Vector3(O.x + x, O.y + y, O.z + z));
 const PICKS = ['sfaBlaster', 'sfaMachineGun', 'sfaGatling', 'sfaSniper', 'sfaHoming'];
@@ -35,15 +36,23 @@ CORNERIA_ITEMS.forEach(([x, y, z], i) => CORNERIA.weapons.push({ id: PICKS[i % P
 // both it and the map are in place
 let model = null;
 const SCROLL = new Map();   // the scrolling textures (signs, chevrons, holograms, clouds): { tex, u, v }
-CORNERIA.frame = t => { for (const S of SCROLL.values()) S.tex.offset.set((S.u * t) % 1, (S.v * t) % 1); };   // (map.js arenaMapFrame, t in seconds)
-loadGlb('models/arena/sfa-corneria-city.glb', g => { model = g.scene; if (CORNERIA.built) place(); }, () => console.info('sfa-corneria-city.glb not loaded'));
+CORNERIA.frame = t => { for (const S of SCROLL.values()) S.tex.offset.set((S.u * t) % 1, (S.v * t) % 1); cityLampsFrame(G, t); };   // (map.js arenaMapFrame, t in seconds)
+loadGlb('models/arena/sfa-corneria-city.glb', g => { model = g.scene; if (CORNERIA.built) place(); }, e => console.warn('sfa-corneria-city.glb not loaded', e));
 function place() {
   G.add(model); G.updateMatrixWorld(true);
+  // the disc's shiny surfaces: a reflection layer (extras.env) drawn over a mesh marks the layer under it as glossy
+  // (corneria-look.js's surface classes: glass and polished panels)
+  model.traverse(o => { if (o.isMesh && o.material.userData.env && o.parent) for (const s of o.parent.children) if (s.isMesh && !s.material.userData.env) s.userData.glossy = true; });
   model.traverse(o => {
     if (!o.isMesh) return;
     const s = (o.userData.sphere || (o.parent && o.parent.userData.sphere)) || [0, 0, 0, 0], y = o.material;
-    const blend = y.transparent, sky = s[3] > 600, upper = y.userData.layer > 0;   // (sky: the sky walls and dome, the sea; upper: a texture layer drawn over the one below)
-    if (!upper && /^0[12]0[02]0008/.test(y.userData.bm || '')) { o.visible = false; return; }   // the lone cloud-shadow and sky overlays: their GX blend isn't decoded yet
+    let blend = y.transparent; const sky = s[3] > 600, upper = y.userData.layer > 0;   // (sky: the sky walls and dome, the sea; upper: a texture layer drawn over the one below)
+    // a lone blended layer (01000008): hidden only when its texture has no clear pixels at all (alpha 30-250 throughout:
+    // the cloud-shadow and sky-cloud overlays, their GX blend not decoded). Opaque ones (amin 255: roof caps, panels) are
+    // plain surfaces, and ones with clear pixels (trees, grass, decals) draw blended as they are.
+    const lone = !upper && /^0[12]0[02]0008/.test(y.userData.bm || ''), amin = y.userData.amin;
+    if (lone && !(amin === 0 || amin === 255)) { o.visible = false; return; }
+    if (lone && amin === 255) { y.transparent = false; blend = false; }
     const opt = { color: y.color, vertexColors: y.vertexColors, transparent: blend, depthWrite: !blend, alphaTest: y.alphaTest, side: THREE.DoubleSide,
       fog: !sky, polygonOffset: blend || upper, polygonOffsetFactor: -1, polygonOffsetUnits: -4 };
     // blend bytes 01000f08: additive (the neon rings, sign glows and lights: opaque textures on black)
@@ -59,11 +68,13 @@ function place() {
       map.needsUpdate = true;
     }
     o.material = y.userData.env ? new THREE.MeshMatcapMaterial({ ...opt, matcap: y.map }) : new THREE.MeshBasicMaterial({ ...opt, map });
+    o.material.userData.tex = y.userData.tex; o.material.userData.glossy = !!o.userData.glossy;   // (the disc's texture id: corneria-look.js's surface classes)
     brighten(o.material); if (o.material.matcap) o.material.matcap.encoding = THREE.LinearEncoding;   // (textures read as linear, as the Melee and Half-Life 2 models)
     if (blend || upper) o.renderOrder = 1;
     if (!blend && !sky && !upper) addMeshCollider(o);
   });
   buildCollision();
+  lightCity(G, model);   // (corneria-look.js: merged by material, sun and sky lit, baked shadows and AO)
 }
 export function buildCorneria() {
   if (CORNERIA.built) return CORNERIA;

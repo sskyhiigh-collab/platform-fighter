@@ -5,7 +5,7 @@ import { S } from '../state.js';
 import { NET } from './net.js';
 import { COLORS, TEAM_COLORS, TEAM_NAMES } from '../fighter/targets.js';
 import { CTF, CTF_CAPS, CTF_MAPS } from '../arena/ctf.js';
-import { AU, auBotGo, auGone, auOnInput, auOnSnap, auStart, auStop, auSwap, auTick } from './authority.js';
+import { AU, auBotGo, auBotLeave, auGone, auOnInput, auOnSnap, auStart, auStop, auSwap, auTick } from './authority.js';
 import { RB, DELAY, MAX_RB, rbBotGo, rbFrame, rbGone, rbGoneInfo, rbOnHash, rbOnInput, rbOnSync, rbStart, rbStop, rbSwap, rbTick } from './session.js';
 import { FT, setState } from '../fighter/state.js';
 import { CHARS, CHAR_IDS, WIP_IDS, savedSkin, setCharacter, skinHooks, skinsOf } from '../fighter/registry.js';
@@ -26,7 +26,8 @@ import { set2D } from '../mode2d.js';
 import { RELAY, RelayPeer } from './relay.js';
 import { nsFrame, nsPing, nsPong, nsSim } from './netstats.js';
 import { glyphs } from '../hud-glyphs.js';
-import { ARENA_KILLS, TEAM_KILLS, teamScore, arenaExit, arenaOnlineStart, arenaReady, arenaWinSpot, botDormant } from '../arena/arena.js';
+import { H, DIFFS } from '../arena/horde.js';
+import { ARENA_KILLS, TEAM_KILLS, teamScore, arenaExit, arenaOnlineStart, arenaReady, arenaWinSpot, botDormant, NETBOT, CPU_PICK } from '../arena/arena.js';
 import { MAPS, TEST_MAPS } from '../arena/map.js';
 import { keys } from '../core/input.js';
 import { v1 } from '../core/util.js';
@@ -61,7 +62,7 @@ function sendTo(slot, m, unreliable) {
 // Big rooms (over 4 players): inputs are gathered and sent on once per host tick, one packet per player, instead of
 // forwarding every packet to everyone (32 players would be ~60,000 sends a second through the host)
 let inQ = [];
-const roomCap = () => NET.mode === 'arena' ? 8 : 4;   // (arena was 32: capped at 8 until the networking is ready)
+const roomCap = () => NET.mode === 'arena' && NET.gm !== 'horde' ? 8 : 4;   // (Primid Horde: 4-player co-op)   // (arena was 32: capped at 8 until the networking is ready)
 function route(m) {
   const un = m.t === 'in' || m.t === 'snap' || m.t === 'ai';
   if (m.to != null) { if (m.to === 0) handle(m); else sendTo(m.to, m, un); return; }
@@ -252,7 +253,7 @@ function leave(t) {
 }
 
 // ---------- Lobby ----------
-function pushLobby() { if (!NET.host) return; fixTeams(); qAuto(); NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, q: NET.qAt ? NET.qAt - Date.now() : 0, gm: NET.gm, qr: NET.queue ? 1 : 0, vote: voteInfo(), players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk, name: p.name || '', bot: p.bot ? 1 : 0, team: p.team | 0 }) }); }
+function pushLobby() { if (!NET.host) return; fixTeams(); qAuto(); NET.send({ t: 'lobby', mode: NET.mode, map: NET.map, q: NET.qAt ? NET.qAt - Date.now() : 0, gm: NET.gm, hd: NET.hdiff || 'endless', qr: NET.queue ? 1 : 0, vote: voteInfo(), players: NET.players.map(p => p && { char: p.char, skin: p.skin | 0, ready: p.ready, sk: p.sk, name: p.name || '', bot: p.bot ? 1 : 0, team: p.team | 0 }) }); }
 // In the lobby a skin click goes to the host like a fighter pick (and is shown to everyone)
 skinHooks.pick = n => { setCharacter(S.charId, n); if (NET.on && NET.phase === 'lobby') NET.send({ t: 'pick', char: S.charId, skin: n }); };
 // The match type, picked by the host: 'platform' (3 stocks on the floating stage) or 'arena' (third person, first to 10 K.O.s)
@@ -272,6 +273,14 @@ const mapBtns = stageGrid(mapPickEl, MODES.arena.maps, id => {
   pushLobby();
 });
 // The game mode (host; matchmaking rooms vote on it instead): Free for all or Teams. Switching to Teams deals out balanced random teams.
+// Primid Horde's difficulty (the host's pick; horde.js DIFFS), under the game modes
+const hdPickEl = document.createElement('div'); hdPickEl.className = 'pick hordediff'; hdPickEl.hidden = true;
+for (const [id, D] of Object.entries(DIFFS)) {
+  const b = document.createElement('button'); b.type = 'button'; b.dataset.diff = id; b.textContent = D.name + (D.cap ? ` (${D.cap})` : '');
+  b.addEventListener('click', () => { if (!NET.on || !NET.host || NET.phase !== 'lobby') return; NET.hdiff = id; for (const p of NET.players) if (p && !p.bot) p.ready = false; pushLobby(); });
+  hdPickEl.append(b);
+}
+$('gmPick').after(hdPickEl);
 const gmPickEl = $('gmPick'), teamPickEl = $('teamPick'), teamRandBtn = $('teamRandBtn');
 function gmButtons() {
   gmPickEl.textContent = '';
@@ -328,8 +337,11 @@ function renderLobby() {
   for (const b of mapBtns) { b.setAttribute('aria-pressed', String(b.dataset.map === NET.map)); b.disabled = !NET.host || NET.queue || !mapOK(NET.gm, b.dataset.map); }   // (matchmaking rooms vote on the map; CTF: its maps only)
   mapPickEl.hidden = NET.mode !== 'arena';
   if (NET.mode === 'arena') lobbyMapShow(NET.map);   // the map still and description follow the room's map (everyone sees the host's pick)
-  botAddBtn.hidden = botClearBtn.hidden = !NET.host || NET.mode !== 'arena'; botClearBtn.disabled = !NET.players.some(p => p && p.bot);
-  const what = NET.mode === 'arena' && NET.gm === 'ctf' ? `Capture the Flag, Arena (${(MAPS[NET.map] || MAPS.foundry).name}): take the other team's flag from their fort to your own flag; the first team to ${CTF_CAPS} captures wins (8 minutes). Carriers are slower and can't use their secondary. Pick Red or Blue below.${teamsOneSided() ? ' Both teams need a player to start.' : ''}`
+  botAddBtn.hidden = !NET.host || NET.mode !== 'arena'; botClearBtn.hidden = !NET.host || NET.mode !== 'arena';
+  hdPickEl.hidden = NET.gm !== 'horde'; for (const b of hdPickEl.children) { b.setAttribute('aria-pressed', String(b.dataset.diff === (NET.hdiff || 'endless'))); b.disabled = !NET.host; } botClearBtn.disabled = !NET.players.some(p => p && p.bot);
+  const hp = NET.players.filter(Boolean), hd = DIFFS[NET.hdiff] || DIFFS.endless;
+  const what = NET.mode === 'arena' && NET.gm === 'horde' ? `Primid Horde (${hd.name}${hd.cap ? `: survive ${hd.cap} rounds` : ': endless'}), co-op on ${(MAPS[NET.map] || {}).name || 'The Research Facility'}: hold out against the Primids together, round after round.${hp.length > 4 ? ' Up to 4 players: someone has to leave.' : ''}${NET.host ? ' Pick the difficulty below.' : ''}`
+    : NET.mode === 'arena' && NET.gm === 'ctf' ? `Capture the Flag, Arena (${(MAPS[NET.map] || MAPS.foundry).name}): take the other team's flag from their fort to your own flag; the first team to ${CTF_CAPS} captures wins (8 minutes). Carriers are slower and can't use their secondary. Pick Red or Blue below.${teamsOneSided() ? ' Both teams need a player to start.' : ''}`
     : NET.mode === 'arena' && teams ? `Teams, Arena (${(MAPS[NET.map] || MAPS.foundry).name}): the first team to ${TEAM_KILLS} K.O.s wins (8 minutes). Pick Red or Blue below.${teamsOneSided() ? ' Both teams need a player to start.' : ''}`
     : NET.mode === 'arena' ? `Arena (${(MAPS[NET.map] || MAPS.foundry).name}), third person: first to ${ARENA_KILLS} K.O.s in 8 minutes.` : NET.mode === '2d' ? '2D, side view: 3 stocks, 8 minutes.' : 'Platform: 3 stocks, 8 minutes.';
   const qs = NET.qAt ? Math.max(1, Math.round((NET.qAt - Date.now()) / 1000)) : 0;
@@ -339,8 +351,9 @@ function renderLobby() {
 function maybeStart() {
   const ps = NET.players.filter(Boolean);
   if (NET.phase === 'lobby' && !VOTE && ps.length >= 2 && ps.every(p => p.ready)) {
+    if (NET.gm === 'horde' && ps.length > 4) return;   // (Primid Horde: a team of 4, CPU teammates included)
     if (teamsOneSided()) { if (!NET.queue) return; shuffleTeams(); }   // Teams: someone to fight (a matchmaking room deals the teams again)
-    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), names: NET.players.map(p => p && p.name || ''), bots: NET.players.map(p => p && p.bot ? 1 : 0), gm: NET.gm, teams: teamsFor(), mode: NET.mode, map: NET.map, music: Math.random() });   // music: one roll for the stage's song, so all play the same
+    NET.send({ t: 'start', chars: NET.players.map(p => p && p.char), skins: NET.players.map(p => p && p.skin | 0), names: NET.players.map(p => p && p.name || ''), bots: NET.players.map(p => p && p.bot ? 1 : 0), gm: NET.gm, diff: NET.hdiff || 'endless', teams: teamsFor(), mode: NET.mode, map: NET.map, music: Math.random() });   // music: one roll for the stage's song, so all play the same
   }
 }
 
@@ -349,7 +362,7 @@ function handle(m) {
   switch (m.t) {
     case 'welcome': NET.me = m.slot; renderLobby(); showLobby(); break;
     case 'full': leave('That room is full or already in a match.'); break;
-    case 'lobby': if (!NET.host) { NET.qAt = m.q > 0 ? Date.now() + m.q : 0; NET.gm = m.gm || 'ffa'; NET.queue = !!m.qr; } voteSeen(m.vote); NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') renderLobby(); break;
+    case 'lobby': if (!NET.host) { NET.qAt = m.q > 0 ? Date.now() + m.q : 0; NET.gm = m.gm || 'ffa'; NET.hdiff = m.hd || 'endless'; NET.queue = !!m.qr; } voteSeen(m.vote); NET.players = m.players; NET.mode = m.mode || 'arena'; NET.map = m.map || 'foundry'; if (NET.phase === 'lobby') renderLobby(); break;
     case 'pick': if (NET.host && NET.players[m.from] && CHARS[m.char]) { const p = NET.players[m.from]; p.char = m.char; p.skin = (m.skin | 0) < skinsOf(m.char).length ? m.skin | 0 : 0; if ('name' in m) p.name = cleanName(m.name); pushLobby(); } break;
     case 'team': if (NET.host && NET.phase === 'lobby' && (m.v === 0 || m.v === 1)) { const s = m.from === 0 && m.s != null ? m.s : m.from, p = NET.players[s]; if (p) { p.team = m.v; pushLobby(); } } break;   // (the host may move anyone; a player moves themself, no cap)
     case 'cast': if (NET.host && VOTE && NET.players[m.from] && m.i >= 0 && m.i < VOTE.opts.length) { VOTE.votes[m.from] = m.i | 0; voteCheck(); } break;
@@ -366,6 +379,7 @@ function handle(m) {
     case 'swap': if (AU.on) auSwap(m); else if (NET.mode === 'arena') rbSwap(m); break;
     case 'botAdd': if (m.from === 0) botAdd(m); break;
     case 'botReady': if (NET.host) { const p = pendBots.find(p => p.s === m.s); if (p) p.by.add(m.from); } break;
+    case 'botLeave': if (m.from === 0) botLeave(m.s); break;
     case 'botGo': if (m.from === 0) { pendBots = pendBots.filter(p => p.s !== m.s); if (AU.on) auBotGo(m.s); else rbBotGo(m); } break;
     case 'gone': if (NET.phase === 'countdown') { const C = fighterBySlot(m.s); if (C && C !== LOCAL) removeFighter(C); } else if (AU.on) { if (NET.host) auGone(m.s); } else rbGone(m); break;
     case 'start': startCountdown(m); break;
@@ -382,16 +396,18 @@ function handle(m) {
 // runs out or everyone has voted (most votes wins, ties and no votes are a random pick). The state rides in the
 // 'lobby' message (voteInfo), so a player who joins mid-vote sees it. A game mode stage with a single option is skipped.
 // Teams modes (teams: true) get random teams at the start of every round ('start' carries NET.teams: a team per slot).
+const HORDE_MAPS = ['research', 'fortress'];   // (Primid Horde's maps: they have M.horde)
 export const GAMEMODES = { ffa: { name: 'Free for all', text: `First to ${ARENA_KILLS} K.O.s` }, teams: { name: 'Teams', text: `First team to ${TEAM_KILLS} K.O.s`, teams: true },
-  ctf: { name: 'Capture the Flag', text: `First team to ${CTF_CAPS} captures`, teams: true, maps: CTF_MAPS } };   // maps: the only maps it's played on
-const mapOK = (gm, id) => { const ms = (GAMEMODES[gm] || {}).maps; return !ms || ms.includes(id); };
+  ctf: { name: 'Capture the Flag', text: `First team to ${CTF_CAPS} captures`, teams: true, maps: CTF_MAPS },
+  horde: { name: 'Primid Horde', text: 'Co-op survival, 2-4 players', coop: true, maps: HORDE_MAPS } };   // (coop: not in matchmaking votes)   // maps: the only maps it's played on
+const mapOK = (gm, id) => { const ms = (GAMEMODES[gm] || {}).maps; return ms ? ms.includes(id) : !HORDE_MAPS.includes(id); };   // (the horde's maps: the horde only)
 NET.gm = NET.gm || 'ffa';
 const VOTE_MS = 12000;
 let VOTE = null, voteT = 0, SEEN = null, myVote = -1, voteTick = 0;
 const pick3 = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, 3); };
-function voteStart() { voteStage(pick3(Object.keys(GAMEMODES)).length > 1 ? 'gm' : 'map'); }
+function voteStart() { voteStage(pick3(Object.keys(GAMEMODES).filter(k => !GAMEMODES[k].coop)).length > 1 ? 'gm' : 'map'); }
 function voteStage(stage) {
-  const opts = stage === 'gm' ? pick3(Object.keys(GAMEMODES)) : pick3(Object.keys(MAPS).filter(id => !TEST_MAPS.has(id) && mapOK(NET.gm, id)));
+  const opts = stage === 'gm' ? pick3(Object.keys(GAMEMODES).filter(k => !GAMEMODES[k].coop)) : pick3(Object.keys(MAPS).filter(id => !TEST_MAPS.has(id) && mapOK(NET.gm, id)));
   VOTE = { stage, opts, votes: {}, end: Date.now() + VOTE_MS };
   clearTimeout(voteT); voteT = setTimeout(voteClose, VOTE_MS);
   pushLobby();
@@ -510,7 +526,7 @@ function loadCheck() {
   NET.send({ t: 'ldn', n, of: hs.length, go: n >= hs.length ? 1 : 0 });
 }
 function startCountdown(m) {
-  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.gm = m.gm || 'ffa'; NET.teams = m.teams || null; voteSeen(null); NET.cd = 0; NET.winner = -1; endSeen = -1;
+  NET.phase = 'countdown'; NET.t0 = performance.now(); NET.gm = m.gm || 'ffa'; NET.hdiff = m.diff || 'endless'; NET.teams = m.teams || null; voteSeen(null); NET.cd = 0; NET.winner = -1; endSeen = -1;
   NET.ldSent = false; NET.ldGo = false; NET.ld = { n: 0, of: humans().length }; loadedBy = new Set();
   const chars = m.chars || NET.players.map(p => p && p.char);
   removeOthers(); setLocalSlot(NET.me); pendBots = [];
@@ -528,7 +544,7 @@ function startCountdown(m) {
   const [x, z] = SPAWNS[NET.me % SPAWNS.length];
   S.camYaw = Math.atan2(-x, -z) - Math.PI;    // camera behind me, facing the middle
   if (m.mode === 'arena') arenaOnlineStart(m.map, m.music); else if (m.mode !== '2d') arenaExit();
-  achMatchStart(m.mode === 'arena');   // (achievements.js: whether this match counts)
+  achMatchStart(m.mode === 'arena' && m.gm !== 'horde');   // (achievements.js: whether this match counts)
   setSeed(12345);
   S.lockOn = false; S.playing = false; overlay.hidden = true;
   dRoot.visible = false; dmgEl.hidden = true; DM.held = false; DM.pos.set(0, -100, 0); DM.prev.copy(DM.pos); DM.vel.set(0, 0, 0);
@@ -537,6 +553,7 @@ function startCountdown(m) {
 // Host: most stocks wins, then lowest damage (arena: most K.O.s, then fewest deaths)
 function decide(why) {
   if (NET.phase !== 'match') return;
+  if (NET.gm === 'horde') { NET.send({ t: 'end', w: -1, why, horde: { won: H.phase === 'won' ? 1 : 0, round: H.round, diff: H.diff, coins: H.coins, kills: H.kills } }); return; }
   if (NET.teams && S.arena) {   // Teams: the team with more K.O.s (a tie at time is no contest); its top scorer takes the win spot
     const r = CTF.on ? CTF.caps[0] : teamScore(0), b = CTF.on ? CTF.caps[1] : teamScore(1), team = r > b ? 0 : b > r ? 1 : -1;   // (CTF: captures)
     let w = -1, best = -Infinity;
@@ -558,14 +575,15 @@ function endMatch(m) {
   achMatchEnd(m, FIGHTERS.filter(C => NET.players[C.slot]).map(C => ({ slot: C.slot, kills: C.ft.kills || 0, deaths: C.ft.deaths || 0 })));   // (achievements.js: a win)
   timerEl.hidden = true;
   const p = NET.players[m.w], name = p && CHARS[p.char] ? CHARS[p.char].name : 'Nobody';
-  banner(m.why, 1400); NET.winText = m.team === 0 || m.team === 1 ? `${TEAM_NAMES[m.team]} Team wins! (${(m.sc || [])[m.team] | 0} - ${(m.sc || [])[1 - m.team] | 0})` : m.w >= 0 ? (p && p.name ? `${p.name} (${name}) wins!` : `P${m.w + 1} ${name} wins!`) : 'No contest';
+  banner(m.why, 1400); NET.winText = m.horde ? (m.horde.won ? `Victory! ${m.horde.round} rounds survived (${(DIFFS[m.horde.diff] || DIFFS.endless).name})` : `Game over: ${Math.max(0, m.horde.round - 1)} rounds survived`) : m.team === 0 || m.team === 1 ? `${TEAM_NAMES[m.team]} Team wins! (${(m.sc || [])[m.team] | 0} - ${(m.sc || [])[1 - m.team] | 0})` : m.w >= 0 ? (p && p.name ? `${p.name} (${name}) wins!` : `P${m.w + 1} ${name} wins!`) : 'No contest';
   // "This game's winner is... <name>!", then the winner's fanfare
   const WC = p && CHARS[p.char];
-  if (WC) setTimeout(() => narrate('this games winner is', () => narrate(m.team === 0 || m.team === 1 ? (m.team ? 'blue team' : 'red team') : WC.announce, () => fanfare(WC.victory))), 1200);
+  if (WC && !m.horde) setTimeout(() => narrate('this games winner is', () => narrate(m.team === 0 || m.team === 1 ? (m.team ? 'blue team' : 'red team') : WC.announce, () => fanfare(WC.victory))), 1200);
   camSave = camSave || { p: S.camPitch, d: S.camDist };
   // Teams: the whole winning team lines up, its top scorer (m.w, whose fanfare plays) in the middle, the rest out to
   // either side by score; the camera backs off to fit them
-  const team = (m.team === 0 || m.team === 1) && NET.teams ? FIGHTERS.filter(C => NET.teams[C.slot] === m.team && NET.players[C.slot])
+  const team = m.horde ? FIGHTERS.filter(C => NET.players[C.slot] && !NET.players[C.slot].kind).sort((a, b) => ((m.horde.kills || {})[b.slot] || 0) - ((m.horde.kills || {})[a.slot] || 0) || a.slot - b.slot)   // (the horde: everyone lines up, most K.O.s in the middle)
+    : (m.team === 0 || m.team === 1) && NET.teams ? FIGHTERS.filter(C => NET.teams[C.slot] === m.team && NET.players[C.slot])
     .sort((a, b) => (a.slot === m.w ? -1 : b.slot === m.w ? 1 : 0) || (b.ft.kills || 0) - (a.ft.kills || 0) || a.slot - b.slot) : [];
   const row = new Map(team.map((C, i) => [C.slot, (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1.7]));   // (metres right of the middle)
   S.camPitch = 0.16; S.camDist = Math.min(15, 6 + Math.max(0, team.length - 1) * 1.4); S.lockOn = false;
@@ -583,6 +601,7 @@ function restoreCam() { if (camSave) { S.camPitch = camSave.p; S.camDist = camSa
 function backToLobby() {
   if (NET.phase !== 'end') return;
   NET.phase = 'lobby'; restoreCam();
+  NET.players.forEach((p, i) => { if (p && p.kind) NET.players[i] = null; });   // (the horde's own CPUs end with the match)
   for (const p of NET.players) if (p && !p.bot) p.ready = false;   // (bots are always ready)
   pendBots = []; endOnline(); showLobby();
   if (NET.host && NET.queue) voteStart(); else pushLobby();   // (the vote is for matchmaking rooms: in a room-code room the host picks the map)
@@ -600,10 +619,12 @@ function endOnline() {
 // says 'botReady' once it has the model; then the host sends 'botGo' with the frame it comes into play on (10 s at most).
 let pendBots = [];   // { s, id, at, sent, by: slots that have it loaded (host) }
 const botAddBtn = $('botAddBtn'), botClearBtn = $('botClearBtn');
-const freeSeat = () => { for (let s = 1; s < roomCap(); s++) if (!NET.players[s] && !fighterBySlot(s) && !pendBots.some(p => p.s === s)) return s; return -1; };
-function newBotEntry() {
-  const ids = CHAR_IDS.filter(c => !WIP_IDS.has(c)), id = ids[(Math.random() * ids.length) | 0], sk = skinsOf(id), skin = (Math.random() * Math.max(1, sk.length)) | 0;
-  return { char: id, skin, ready: true, name: botName(NET.players.filter(Boolean).map(p => p.name), id, (sk[skin] || {}).name), bot: true };
+const seatFree = s => !NET.players[s] && !fighterBySlot(s) && !pendBots.some(p => p.s === s);
+const freeSeat = () => { for (let s = 1; s < roomCap(); s++) if (seatFree(s)) return s; return -1; };
+function newBotEntry(pick) {   // pick: as the pause menu's CPU picker is set (arena.js CPU_PICK; random where it says Random)
+  const ids = CHAR_IDS.filter(c => !WIP_IDS.has(c)), id = pick && ids.includes(CPU_PICK.id) ? CPU_PICK.id : ids[(Math.random() * ids.length) | 0], sk = skinsOf(id);
+  const skin = pick && CPU_PICK.id === id && CPU_PICK.skin != null && CPU_PICK.skin < sk.length ? CPU_PICK.skin : (Math.random() * Math.max(1, sk.length)) | 0;
+  return { char: id, skin, ready: true, name: botName(NET.players.filter(Boolean).map(p => p.name), id, (sk[skin] || {}).name), bot: true, dummy: !!(pick && CPU_PICK.dummy) };
 }
 botAddBtn.addEventListener('click', () => {
   if (!NET.on || !NET.host || NET.phase !== 'lobby') return;
@@ -617,17 +638,37 @@ botClearBtn.addEventListener('click', () => {
 arenaHooks.netBot = () => {
   if (!NET.on || !NET.host || NET.phase !== 'match' || !S.arena) return;
   const s = freeSeat(); if (s < 0) { banner('The room is full', 1500); return; }
-  const b = newBotEntry();
+  const b = newBotEntry(true);
   const team = NET.teams ? (NET.teams.filter(t => t === 1).length < NET.teams.filter(t => t === 0).length ? 1 : 0) : -1;   // (Teams: the smaller team)
-  NET.send({ t: 'botAdd', s, char: b.char, skin: b.skin, name: b.name, team });
+  NET.send({ t: 'botAdd', s, char: b.char, skin: b.skin, name: b.name, team, dummy: b.dummy ? 1 : 0 });
   chatLocal(b.name + ' (CPU) is joining');
 };
 function botAdd(m) {
   if (NET.phase !== 'match' || fighterBySlot(m.s) || !CHARS[m.char]) return;
-  NET.players[m.s] = { char: m.char, skin: m.skin | 0, ready: true, name: cleanName(m.name), bot: true, team: m.team >= 0 ? m.team : undefined };
+  NET.players[m.s] = { char: m.char, skin: m.skin | 0, ready: true, name: cleanName(m.name), bot: true, team: m.team >= 0 ? m.team : undefined, kind: m.kind || undefined, dummy: m.dummy ? 1 : undefined };
   if (NET.teams && (m.team === 0 || m.team === 1)) NET.teams[m.s] = m.team;   // (before its tag and its first frame)
-  const C = addFighter(m.s, m.char, m.skin | 0); addTag(C, cleanName(m.name) + ' (CPU)'); botDormant(C);
+  const C = addFighter(m.s, m.char, m.skin | 0); C.netKind = m.kind || null; C.dummy = !!m.dummy; C.cpuSkin = m.skin | 0; C.botName = cleanName(m.name); botDormant(C);
+  if (m.kind !== 'boss') addTag(C, cleanName(m.name) + (m.dummy ? ' (Dummy)' : ' (CPU)'));   // (Giga Bowser: no tag, his bar is the HUD's)
+  if (m.kind && NETBOT.added) NETBOT.added(C, m);   // (the horde's own CPUs: horde.js marks them)
   pendBots.push({ s: m.s, id: m.char, at: performance.now(), sent: false, by: new Set() });
+}
+// A CPU the game itself brings in mid-match (Primid Horde: the Assist Trophy's helper, phase 2's Giga Bowser; the host
+// asks, through horde.js): a seat past the players' (4-7; else any free one), the same handshake as a bot, and 'botLeave'
+// when it goes, which frees the seat for the next one
+NETBOT.join = (char, skin, name, kind) => {
+  if (!NET.on || !NET.host || NET.phase !== 'match') return -1;
+  let s = -1; for (let k = roomCap(); k < 8 && s < 0; k++) if (seatFree(k)) s = k;
+  if (s < 0) s = freeSeat(); if (s < 0) return -1;
+  NET.send({ t: 'botAdd', s, char, skin: skin | 0, name, team: -1, kind }); return s;
+};
+NETBOT.leave = s => { if (NET.on && NET.host) NET.send({ t: 'botLeave', s }); };   // (also the CPU picker's Remove: any bot)
+// the pause menu's CPU picker online (host, mid-match; arena/cpupick.js): the room's bots, and whether there's a seat for one more
+NETBOT.cpus = () => NET.players.map((p, s) => p && p.bot && !p.kind ? { slot: s, id: p.char, skin: p.skin | 0, name: p.name, dummy: !!p.dummy } : null).filter(Boolean);
+NETBOT.room = () => freeSeat() >= 0;
+function botLeave(s) {
+  const C = fighterBySlot(s); if (!C || C === LOCAL || !(NET.players[s] && NET.players[s].bot)) return;
+  if (NETBOT.left) NETBOT.left(C);
+  pendBots = pendBots.filter(p => p.s !== s); NET.players[s] = null; auBotLeave(s); removeFighter(C);
 }
 function botsFrame(now) {
   for (const p of pendBots) if (!p.sent) {
@@ -676,6 +717,10 @@ export function onlineTick() {
   const t0 = performance.now(); if (AU.on) auTick(); else rbTick(); nsSim(performance.now() - t0);
   if (!NET.host || NET.phase !== 'match') return;
   // the result stands once it's older than any rollback could reach (Arena: the host's match is the real one, so at once)
+  if (NET.gm === 'horde') {   // Primid Horde: no clock, no last one standing; it ends when everyone's down (or the cap's survived)
+    if (H.on && (H.phase === 'over' || H.phase === 'won')) { if (endSeen < 0) endSeen = matchFrame(); else if (matchFrame() - endSeen > 150) decide(H.phase === 'won' ? 'Victory!' : 'Game over'); }
+    return;
+  }
   const alive = FIGHTERS.filter(C => !C.ft.dead).length, won = S.arena && (CTF.on ? CTF.caps[0] >= CTF_CAPS || CTF.caps[1] >= CTF_CAPS : NET.teams ? teamScore(0) >= TEAM_KILLS || teamScore(1) >= TEAM_KILLS : FIGHTERS.some(C => (C.ft.kills || 0) >= ARENA_KILLS)), fr = matchFrame();
   if (alive <= 1 || won) { if (endSeen < 0) endSeen = fr; else if (fr - endSeen > (AU.on ? 6 : MAX_RB + DELAY + 2)) decide('Game!'); }
   else endSeen = -1;
@@ -730,7 +775,7 @@ export function onlineFrame() {
 function renderCards() {
   cardsEl.textContent = '';
   for (let s = 0; s < NET.players.length; s++) {
-    const p = NET.players[s], C = fighterBySlot(s); if (!p || !C) continue;
+    const p = NET.players[s], C = fighterBySlot(s); if (!p || !C || p.kind) continue;
     const pct = C.ft.pct, sk = Math.max(0, C.ft.stocks);
     const d = document.createElement('div'); d.className = 'pcard' + (sk <= 0 ? ' out' : ''); d.style.setProperty('--c', COLORS[s]);
     const n = document.createElement('span'); n.textContent = `P${s + 1} ${CHARS[p.char] ? CHARS[p.char].name : ''}`;

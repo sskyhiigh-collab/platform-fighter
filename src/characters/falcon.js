@@ -164,7 +164,9 @@ Object.assign(FALCON_MOVES, grabSet({
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
 M.dthrow.throw.bounce = true;   // a knockdown slam: they bounce up off the floor, open to an aerial follow-up
-M.fthrow.throw.f = 11; M.bthrow.throw.f = 12; M.uthrow.throw.f = 11; M.dthrow.throw.f = 29;
+// Release frames: each throw script's release command (PlCa.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 18, bthrow: 20, uthrow: 15, dthrow: 20 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 nameMoves(FALCON_MOVES);
 
 export const FALCON_SOUNDS = { dir: 'domingo', step: 'step medium',

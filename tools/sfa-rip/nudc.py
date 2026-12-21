@@ -52,7 +52,7 @@ def parse(d, base, k=0):
             uvs.append(a)
     h['uvs'] = uvs
     # material table: one 0x20-byte entry per texture layer (+0x3A: how many): u32 flags (0x80000083 / 87 / 82 a surface
-    # texture; bit 0x100 (0x80000181, 0x80000281, 0x00000500) a reflection map, sphere-mapped from the normals: the
+    # texture; bits 0x300 (0x80000181, 0x80000281, 0x00000500) a reflection map, sphere-mapped from the normals: the
     # "chrome ball" under glass walls), u32 texture id, u32 sampler bits, ..., +0x18 4 blend bytes. Layers after the
     # first draw over it (sfa2glb.py: a primitive each). h['tex'] / h['bm'] are the first non-reflection layer's.
     layers = []
@@ -62,7 +62,9 @@ def parse(d, base, k=0):
             e = m + 0x20 * j; ao = u32(d, e + 0x14)   # +0x14: a texture animation's record (offset from the NUDC), or 0
             scroll = None
             if ao and base + ao + 12 <= len(d) and u32(d, base + ao) == 1: scroll = [f32(d, base + ao + 4), f32(d, base + ao + 8)]   # kind 1: UV scroll, u and v speeds (texture repeats a second)
-            layers.append({'flags': u32(d, e), 'tex': u32(d, e + 4), 'bm': d[e + 0x18: e + 0x1C].hex(), 'scroll': scroll})
+            # +0x19: the uv set the layer draws with (main.dol 0x8016B108: lbz +0x19, texgen source GX_TG_TEX0 + it); kept out of bm
+            bm = bytearray(d[e + 0x18: e + 0x1C]); uv = bm[1]; bm[1] = 0
+            layers.append({'flags': u32(d, e), 'tex': u32(d, e + 4), 'bm': bm.hex(), 'uv': uv, 'scroll': scroll})
     h['layers'] = layers
     base_l = next((l for l in layers if l['flags'] & 0xFFFF != 0x0500), layers[0] if layers else None)
     h['tex'] = base_l['tex'] if base_l else None

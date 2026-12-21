@@ -18,8 +18,9 @@ import ftcmd
 from parts import parts
 W, N, ID = sys.argv[1:4]; os.makedirs(W, exist_ok=True)
 CMP = sys.argv[4] if len(sys.argv) > 4 else None
-KINDS = {'Mr': 0, 'Fx': 1, 'Ca': 2, 'Dk': 3, 'Lk': 6, 'Sk': 7, 'Ns': 8, 'Pe': 9, 'Pk': 12, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18, 'Fc': 22, 'Gn': 25}
-P2J_L = list(parts(KINDS[CODE]).values())
+KINDS = {'Mr': 0, 'Fx': 1, 'Ca': 2, 'Dk': 3, 'Lk': 6, 'Sk': 7, 'Ns': 8, 'Pe': 9, 'Pk': 12, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18, 'Fc': 22, 'Gn': 25,
+         'Gkp': 5}   # (Giga Bowser, ACE's PlGkp: his bones are Bowser's, kind 5; ACE's PlCo row 31 is its Goku slot's)
+P2J_L = list(parts(KINDS.get(CODE, CODE)).values())
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mrip.py'), encoding='utf-8').read()
 exec(src[src.index('ACT = {'):src.index('def src_of')])
 SPEC = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mspec.json')))[ID]
@@ -65,6 +66,9 @@ def run_script(k):
             elif name == 'Allow Interrupt' and out['iasa'] is None: out['iasa'] = f
             elif name == 'Start Smash Charge' and out['charge'] is None: out['charge'] = f
             elif name == 'Set Flag' and prm['Flag'] == 0: out['flag0'].append((f, prm['Value']))
+            # Melee's throw release: command 0x14 index 0 (ftAction_800718A4 -> throw_flags_b3, ftCo_800DD724 lets go);
+            # ftcmd calls it "Reverse Direction" (index 1 is the turn-round, throw_flags_b4). grabs.js releases at throw.f
+            elif name == 'Reverse Direction' and prm.get('Enabled') == 0 and out.get('release') is None: out['release'] = f
             elif name == 'Throw' and prm['Throw Type'] == 0 and out['throw'] is None:
                 out['throw'] = {'damage': prm['Damage'], 'angle': prm['Angle'], 'kbGrowth': prm['Knockback Growth'], 'weightDepKb': prm['Weight Knockback'], 'baseKb': prm['Base Knockback'], 'element': prm['Element']}
             elif name == 'Create Hitbox':
@@ -103,6 +107,7 @@ for name, s in MOVES.items():
         if off: e['autoCancelAfter'] = off[-1] - 1
         e['landingLag'] = round(f32(LL[name])); e['lcancelledLandingLag'] = e['landingLag'] // 2
     if r['throw']: e['throw'] = r['throw']
+    if r.get('release'): e['throwRelease'] = r['release']
     e['hitFrames'] = [dict(w, end=min(w['end'], total)) for w in r['wins'] if w['start'] <= total]
     out[name] = e
 json.dump(out, open(os.path.join(W, 'framedata_skin%s.json' % N), 'w', encoding='utf-8'), indent=1)

@@ -12,13 +12,16 @@ import { arenaBounce, arenaLand, arenaLCancel, arenaWall } from '../arena/arena.
 // --- Collision: ground probe under the feet, three body spheres for walls and ceilings ---
 const BODY = [[0.4, 0.3], [0.95, 0.3], [1.35, 0.24]];
 const bc = new THREE.Vector3();
+// BODY_HOOK.after(): run once the body's been pushed out of the walls (horde.js: closed doors and barrier windows, so a
+// fast move never shows through one for a frame)
+export const BODY_HOOK = { after: null };
 function resolveBody() {
   for (let k = 0; k < BODY.length; k++) {
     const h = BODY[k][0], r = BODY[k][1];
     bc.set(FT.pos.x, FT.pos.y + h, FT.pos.z);
     sphereVsWorld(bc, r, (nx, ny, nz, pen) => {
       if (ny > 0.55) return;                                   // floors belong to the ground probe
-      if (ny < -0.55) { if (!FT.grounded) { bc.y -= pen; if (FT.vel.y > 0) FT.vel.y = 0; wallTech(true); } return; }
+      if (ny < -0.55) { if (!FT.grounded) { bc.y -= pen; if (FT.vel.y > 0) FT.vel.y = 0; wallTech(true); FT.ceilHitT = FT.t; } return; }   // (ceilHitT: the last ceiling touched, Ness's PK Thunder 2)
       const hl = Math.hypot(nx, nz); if (hl < 1e-4) return;
       if (!FT.grounded) wallTech(false);
       const hx = nx / hl, hz = nz / hl, push = Math.min(r, pen / hl);
@@ -31,6 +34,7 @@ function resolveBody() {
     });
     FT.pos.set(bc.x, bc.y - h, bc.z);
   }
+  if (S.arena && BODY_HOOK.after) BODY_HOOK.after();
 }
 function leaveGround() {
   FT.grounded = false; FT.vel.y = 0; FT.jumps = S.FA.maxJumps - 1; FT.ff = false; FT.airAnim = 'fall'; FT.airF = 99;

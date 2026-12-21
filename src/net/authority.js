@@ -120,6 +120,8 @@ export function auBotGo(s) {
   if (!NET.host || bots.has(s)) return;
   bots.add(s); const C = FIGHTERS.find(c => c.slot === s); if (C && arenaHooks.botActivate) arenaHooks.botActivate(C);
 }
+// A CPU the horde brought in has gone (online.js 'botLeave'): its seat is free for the next one
+export function auBotLeave(s) { bots.delete(s); gone.delete(s); Q.delete(s); }
 // A fighter switch (K, 'swap'): the host switches them now; the others when a snapshot names the new fighter
 export function auSwap(m) {
   if (!AU.on || !NET.host || gone.has(m.from)) return;

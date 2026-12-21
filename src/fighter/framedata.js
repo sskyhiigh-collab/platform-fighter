@@ -20,7 +20,7 @@ export function boxes(d) {
     w.hitboxes.forEach((b, i) => {
       const h = { f: [w.start, w.end], g: set, bone: b.bone, o: [b.x, b.y, b.z], size: b.size, r: 0.3, dmg: b.damage, a: b.angle,
         bkb: b.baseKb, kbg: b.kbGrowth, wdsk: b.weightDepKb, el: b.element, sd: b.shieldDamage, sfx: b.sfx,
-        hg: b.hitGrounded, ha: b.hitAirborne, hi: b.hitboxInteraction, snd: SND(b.sfx, b.element), quiet: i > 0 };
+        hg: b.hitGrounded, ha: b.hitAirborne, hi: b.hitboxInteraction, snd: SND(b.sfx, b.element), quiet: i > 0, slot: i };   // (slot: its place in the window, as Melee's hitbox ID: the sweep carries across touching windows)
       if (b.element === 'fire' || b.element === 'electric') h.fx = b.damage >= 15 ? 1 : 0;
       if (b.element === 'ground') h.bury = true;
       if (b.element === 'empty') h.det = true;   // Melee's detect boxes (no damage): the move's onDetect(T) (Gerudo Dragon's reach)

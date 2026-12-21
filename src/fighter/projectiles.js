@@ -1,4 +1,6 @@
 // Projectiles: Fox's Pulse Shot bolts, Luigi's fireballs and Link's gear (arrows, boomerang, bombs)
+import { efItem, efItemKill, grandchild } from './efspawn.js';
+import { requestQuake } from './quake.js';
 import * as THREE from 'three';
 import { SkeletonUtils } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CSHOT_ANIM } from '../characters/samus-cshot-anim.js';
@@ -9,6 +11,7 @@ import { rnd, v1, v2 } from '../core/util.js';
 import { groundAt, sphereVsWorld } from '../world/collision.js';
 import { arenaAimDir, GUNS } from '../arena/arena.js';
 import { npcPoint } from '../arena/world.js';
+import { primidSeg } from '../arena/primid.js';
 import { sfxAt } from '../core/audio.js';
 import { LOCAL } from './context.js';
 // Arena: shots stop at walls too
@@ -91,6 +94,7 @@ function boltsRun() {
     if (b.life <= 0) continue;
     setHow(b.h === 2 ? 'reflect' : b.h === 5 ? (b.c >= 0.999 ? 'chargeFull' : 'charge') : GUN_KINDS.has(b.h) ? 'gun' : null);   // (what a hit by it counts as: achievements.js)
     if (b.h >= 7 && b.h <= 9 || b.h === 11) { itemShotTick(b); continue; }   // Melee items (11: Mario's Fireball)
+    if (XK[b.h]) { XK[b.h].tick(b); continue; }   // a fighter's own items (XK: Ness's PSI, Peach's turnips...)
     b.prev.copy(b.pos); if (b.h === 10) b.vel.y -= 0.0035; b.pos.add(b.vel); b.t = (b.t || 0) + 1;   // (a coconut drops a little)
     if (--b.life <= 0) { b.m.visible = false; continue; }
     const g = groundAt(b.pos.x, b.pos.z, b.pos.y + 0.5, b.pos.y - 0.05);
@@ -100,7 +104,7 @@ function boltsRun() {
     if ((b.h === 1 || b.h === 12) && (FT.t & 1)) emit(b.pos, v2.set((rnd() - 0.5), 0.6, (rnd() - 0.5)), b.h === 12 ? flameRedMat : matCyan, 0.2, 0.45, 0);
     if (b.h === 1 || b.h === 4 || b.h === 12) flameHoming(b); else if (b.h === 3) flameHoming(b, NOTE_TURN); else if (b.h === 5) flameHoming(b, 0.004 + 0.026 * (b.c || 0), 0.2 + 0.25 * (b.c || 0));   // the charge shot: homing grows with its charge (a small one barely bends, a full one turns hard, in a wider cone)
     for (let k = 1, n = b.h === 6 || b.h === 13 ? 10 : 6; k <= n && !hitT; k++) { v3.lerpVectors(b.prev, b.pos, k / n); hitT = ts.find(T => touches(T, v3, r)); }
-    if (!hitT && S.arena && npcPoint(b.pos, r, b.vel)) { b.life = 0; b.m.visible = false; continue; }
+    if (!hitT && S.arena && (primidSeg(b.prev, b.pos, r, b.d || dmg, b.vel) || npcPoint(b.pos, r, b.vel))) { b.life = 0; b.m.visible = false; continue; }   // (the horde's Primids along its whole step: fast bolts)
     if (hitT && (b.h === 6 || b.h === 13)) {   // Fox's arena laser: damage only, like Melee's (13: Falco's stun laser, which stuns)
       if (hitT.ft) gunHit(hitT, b.d, b.vel, b.prev, b.t * b.vel.length(), false, b.h === 13 ? b.st : 0); else { DM.pct += b.d; DM.flash = 4; }
       b.life = 0; b.m.visible = false;
@@ -127,8 +131,9 @@ function boltsRun() {
 }
 export function renderBolts(alpha) {
   for (const b of bolts) if (b.life > 0) {
-    b.m.position.lerpVectors(b.prev, b.pos, alpha); if (b.cs) b.cs.visible = false; if (b.pk) for (const k in b.pk) b.pk[k].o.visible = false;
+    b.m.position.lerpVectors(b.prev, b.pos, alpha); if (b.cs) b.cs.visible = false; if (b.pk) for (const k in b.pk) b.pk[k].o.visible = false; if (b.xm) for (const k in b.xm) b.xm[k].visible = false;
     if (b.h >= 7 && b.h <= 9 || b.h === 11) { renderItemShot(b, alpha); continue; }
+    if (XK[b.h]) { XK[b.h].render(b, alpha); continue; }
     if (b.h === 13) { b.m.material = stunMat; b.m.geometry = stunGeo; b.m.quaternion.setFromUnitVectors(ZAX, v2.copy(b.vel).normalize()); b.m.scale.set(1, 1, Math.min(1, (b.t + alpha) * b.vel.length() / 1.6)); continue; }
     if (b.h === 6 || b.h === 0) { b.m.material = laserMat; b.m.geometry = laserGeo; b.m.quaternion.setFromUnitVectors(ZAX, v2.copy(b.vel).normalize()); b.m.scale.set(1, 1, Math.min(1, (b.t + alpha) * b.vel.length() / 2.4)); continue; }   // (grows out of the muzzle)
     const fl = b.h > 0 && b.h !== 4; b.m.material = b.h === 2 ? energyMat : b.h === 3 ? noteMat : b.h === 4 ? cannonMat : b.h === 5 ? plasmaMat : b.h === 12 ? flameRedMat : fl ? flameMat : boltMat; b.m.geometry = b.h === 3 ? noteGeo : b.h === 12 ? flameBigGeo : fl ? flameGeo : boltGeo;
@@ -155,7 +160,7 @@ const orbGeo = new THREE.IcosahedronGeometry(0.2, 1), orbMat = new THREE.MeshBas
 // Each fighter has its own pools of shots (fighter/context.js binds them)
 const shot = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.visible = false; scene.add(m); return { m, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0 }; };
 export function makeShots() {
-  const s = { bolts: [], orbs: [], gear: [] }; for (let i = 0; i < 8; i++) s.bolts.push(shot(boltGeo, boltMat)); for (let i = 0; i < 4; i++) s.orbs.push(shot(orbGeo, orbMat));
+  const s = { bolts: [], orbs: [], gear: [] }; for (let i = 0; i < 16; i++) s.bolts.push(shot(boltGeo, boltMat)); for (let i = 0; i < 4; i++) s.orbs.push(shot(orbGeo, orbMat));
   for (const k of GEAR_KINDS) s.gear.push(gearShot(k));
   return s;
 }
@@ -410,6 +415,7 @@ export function gearTick() {
 }
 function gearRun() {
   heldBombTick();
+  const ht = CHARS[S.charId].heldTick; if (ht) ht();   // a fighter's own held item (Peach's turnip)
   for (const g of gear) {
     if (g.life <= 0) continue;
     setHow(g.kind === 'cshot' ? (g.d >= 7 ? 'chargeFull' : 'charge') : g.kind);   // (achievements.js: an arrow, a full Charge Shot...)
@@ -492,15 +498,29 @@ export function renderGear(alpha) {
 // Missile (article 2): homing 1.3 units a frame for 110 frames, steering for the first 60; Super Missile 0.6 a frame for
 // 10 frames, then +0.06 a frame up to 2.2, 75 frames. Bomb (article 0): sits for 72 frames (or until touched), then blows.
 // Hits: size in Melee units (/255 in the scripts), angle 361 = Sakurai.
-const MUm = 0.115, SS_KINDS = new Set(['cshot', 'missile', 'sbomb']);
+// ---------- A fighter's own Melee items, kept in the bolt pool (rollback-safe: pos, prev, vel, life, t, d, h, st, c and the
+// mesh's quaternion, used as spare numbers): XK[kind] = { tick(b), render(b, alpha) }, registered by the character's module.
+// Kinds 20+ (ness-items.js, peach-items.js). The helpers below are theirs to share.
+export const XK = {};
+export const freeBolt = () => bolts.find(b => b.life <= 0) || null;
+export function boltModel(b, path, look) {   // a copy of an item's .glb on the bolt (null until loaded): hidden every frame unless drawn
+  if (TPL[path] === undefined) { TPL[path] = null; loadGlb(path, gg => { TPL[path] = gg.scene; }, () => console.info(path + ' not loaded')); }
+  if (!TPL[path]) return null;
+  const X = b.xm || (b.xm = {});
+  if (!X[path]) { const o = cloneGear(TPL[path]); if (look) look(o); b.m.add(o); X[path] = o; }
+  b.m.material = HIDDEN; return X[path];
+}
+export const itemPreload = path => { if (TPL[path] === undefined) { TPL[path] = null; loadGlb(path, gg => { TPL[path] = gg.scene; }, () => console.info(path + ' not loaded')); } };
+export { hitsWall, cloneGear };
+export const MUm = 0.115, SS_KINDS = new Set(['cshot', 'missile', 'sbomb']);
 const SS_HIT = {
   cshot: [[3, 42, 14, 300], [5, 46, 16, 400], [8, 50, 20, 500], [11, 54, 24, 600], [14, 58, 28, 700], [18, 62, 32, 800], [21, 66, 36, 900], [25, 72, 50, 1200]].map(([dmg, kbg, bkb, sz]) => ({ dmg, a: 361, kbg, bkb, el: 'electric', size: sz / 255 })),
   missile: { dmg: 5, a: 0, kbg: 20, bkb: 24, el: 'fire', size: 500 / 255 }, smissile: { dmg: 12, a: 361, kbg: 100, bkb: 30, el: 'fire', size: 600 / 255 },
   sbomb: { dmg: 4, a: 361, kbg: 45, bkb: 10, el: 'fire', size: 500 / 255 }, sblast: { dmg: 4, a: 361, kbg: 45, bkb: 10, el: 'fire', size: 1536 / 255 },
 };
-const ssReach = h => h.size * MUm + 0.42;
-const ssHit = (h, dir) => ({ dmg: h.dmg, a: h.a, bkb: h.bkb, kbg: h.kbg, wdsk: 0, el: h.el, dir });
-const ssDir = v => { const l = Math.hypot(v.x, v.z) || 1; return [v.x / l, v.z / l]; };
+export const ssReach = h => h.size * MUm + 0.42;
+export const ssHit = (h, dir) => ({ dmg: h.dmg, a: h.a, bkb: h.bkb, kbg: h.kbg, wdsk: 0, el: h.el, dir });
+export const ssDir = v => { const l = Math.hypot(v.x, v.z) || 1; return [v.x / l, v.z / l]; };
 const ssGone = g => { g.life = 0; g.m.visible = false; };
 // the way a shot leaves: the arena crosshair, else the lock-on target, else straight ahead
 function ssAim(from, out) {
@@ -525,6 +545,7 @@ export function fireMissile(sup) {
   g.vel.copy(ssAim(g.pos, v1)).multiplyScalar((sup ? 0.9 : 2.0) * MUm);
   g.life = sup ? 75 : 110; g.t = 0; g.d = sup ? 1 : 0; g.h = 0; g.m.visible = true; g.m.scale.setScalar(MISSILE_K);
   g.m.quaternion.setFromUnitVectors(ZAX, v2.copy(g.vel).normalize());
+  efItemKill(g.m); efItem(0x485, g.m, grandchild(g.m));   // itsamusmissile.c: 1157's trail from the start
   return true;
 }
 // a Bomb, at her middle (her special attributes' offset: 2 units up)
@@ -566,6 +587,7 @@ function ssTick(g) {
     return;
   }
   if (g.kind === 'missile') {
+    if (g.d && g.t === 11) { efItemKill(g.m); efItem(0x484, g.m, grandchild(g.m)); }   // the Super Missile's dash: 1156
     if (g.d) { if (g.t > 10) { const sp = Math.min(3.2 * MUm, g.vel.length() + 0.09 * MUm); g.vel.setLength(sp); } }
     else if (g.t <= 60) ssHome(g);
     g.m.quaternion.setFromUnitVectors(ZAX, v2.copy(g.vel).normalize());
@@ -647,6 +669,7 @@ function itemShotTick(b) {
   }
   if (T) { b.pos.copy(v3); gearHit(T, b, ssHit(h, ssDir(b.vel))); if (b.h === 9) FT.pkBoltHit = 1; }   // (Thunder: the bolt's hit frees Pikachu, pikachu.js)
   if (T || wall) { b.life = 0; b.m.visible = false; if (b.h !== 7) spawnRing(b.pos, 0.5); }
+  if (wall && !T && b.h === 9 && !FT.pkStruck) requestQuake(1);   // itpikachuthunder.c: the bolt reaching the floor shakes the camera (small)
 }
 const needleGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.45, 4); needleGeo.rotateX(Math.PI / 2);
 const needleMat = new THREE.MeshBasicMaterial({ color: 0xe8f0ff });

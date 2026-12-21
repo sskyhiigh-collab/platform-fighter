@@ -1,7 +1,10 @@
 // Taking a hit, being grabbed and being let go: what happens to the bound fighter when another fighter connects.
+import * as THREE from 'three';
 import { S } from '../state.js';
 import { rnd, v1, v2 } from '../core/util.js';
 import { emit, matSpark, spawnRing } from '../core/particles.js';
+import { hitSpark } from './efspawn.js';
+const _sp = new THREE.Vector3();   // where the hit landed (the hitbox's centre): the hit spark's place
 import { SOUNDS_COMMON, sfx, sfxHit } from '../core/audio.js';
 import { groundAt } from '../world/collision.js';
 import { FT, say, setState } from './state.js';
@@ -70,13 +73,18 @@ function escapeHolder() {
 // m: { dmg, kb, kg, a (launch angle, degrees), hx, hz (push direction), hy (the hit's height), ns (damage only),
 // mel (Melee knockback values: bkb, kbg, wdsk, el, sd), from (attacker's slot) }
 // Returns what happened: 'miss' | 'counter' | 'shield' | 'damage' | 'hit'
+// HIT_HOOK.fn(m): a hit on a boss fighter (arena/horde-boss.js: Giga Bowser's armour) handled its own way; returns the result, or null
+export const HIT_HOOK = { fn: null };
 export function applyHit(m) {
   if (FT.dead || FT.inv > 0 || isIntangible()) return 'miss';
+  if (HIT_HOOK.fn) { const r = HIT_HOOK.fn(m); if (r) return r; }
   if (S.arena) { const b = arenaBlock(m); if (b) return b; const w = worldHitMod(m); if (w) return w; }   // arena: blocking from the front; runes, the Ham (world.js)
   v1.copy(FT.pos).y += 0.9;
   const mv = FT.move, countering = (FT.state === 'attack' || FT.state === 'aerial') && mv && mv.counter && FT.f >= mv.counter[0] && FT.f <= mv.counter[1];
   // arena: a reflector (Fox's Static Field, while held) sends any projectile or bullet back as an energy shot;
   // melee still gets through it
+  // an absorber (Ness's PSI Magnet) soaks up projectiles and shots and heals from them (Melee: energy items only)
+  if (countering && mv.absorb && (m.proj || m.ns && m.from != null)) { mv.onAbsorb(m.dmg || 0); return 'counter'; }
   if (S.arena && countering && mv.reflect && (m.proj || m.ns && m.from != null)) { arenaReflect(m); mv.onCounter(); return 'counter'; }
   if (m.ns) {    // stray shots and pummels: damage only (a counter just absorbs a shot)
     if (countering) { if (mv.reflect) mv.onCounter(); return 'counter'; }   // a reflector catches the shot
@@ -97,9 +105,9 @@ export function applyHit(m) {
     if (FT.shield <= 0) { FT.shield = 30; FT.sstun = 0; FT.stun = 160; FT.vel.set(0, 0.34, 0); FT.grounded = false; FT.tumble = false; FT.hitClip = 'hitstun_high3'; setState('hitstun'); say('Shield break!'); }
     return 'shield';
   }
-  if (countering && (!mv.reflect || mv.parry)) {   // (a reflector only catches shots; Marth's parry catches both)
+  if (countering && !mv.absorb && (!mv.reflect || mv.parry)) {   // (an absorber lets melee through)   // (a reflector only catches shots; Marth's parry catches both)
     if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // turn on the attacker
-    mv.onCounter(); return 'counter';
+    mv.onCounter(m); return 'counter';
   }
   if ((FT.state === 'attack' || FT.state === 'aerial') && mv && mv.onHurt) mv.onHurt();   // Melee's take_dmg_cb (Sheik loses her stored needles)
   if (FT.state === 'grabbed') escapeHolder();
@@ -178,7 +186,8 @@ export function applyHit(m) {
   }
   if (S.arena) arenaDamage(m.dmg, m.from, false, m.how);
   voice(FT.tumble ? 'damageFly' : 'damage', 0.6);
-  for (let i = 0; i < 10 + m.dmg; i++) { v2.set(rnd() - 0.5, rnd() - 0.3, rnd() - 0.5).normalize().multiplyScalar(4 + rnd() * 6); emit(v1, v2, matSpark, 0.3, 0.7, 0.3); }
+  if (mel) hitSpark(m.sp ? _sp.fromArray(m.sp) : v1, mel.el, m.dmg, FT.hitKb, mel.lv);   // Melee's hit spark (efspawn.js)
+  else for (let i = 0; i < 10 + m.dmg; i++) { v2.set(rnd() - 0.5, rnd() - 0.3, rnd() - 0.5).normalize().multiplyScalar(4 + rnd() * 6); emit(v1, v2, matSpark, 0.3, 0.7, 0.3); }
   const tier = m.dmg < 6 ? 'light' : m.dmg < 13 ? 'medium' : 'strong';
   if (!sfx(SOUNDS_COMMON['punch hit ' + tier], 0.5)) sfxHit(Math.min(1, m.dmg / 14));
   return 'hit';

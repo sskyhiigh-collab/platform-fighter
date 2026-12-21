@@ -1,0 +1,4 @@
+// Character index 16 (skin16): attributes and grabs/throws, generated from "attributes_skin16.json" and "throws_skin16.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const SNAKE_ATTR = {"weight":105.0,"gravity":0.09799999743700027,"fallSpeed":2.119999885559082,"fastFallSpeed":2.890000104904175,"walkSpeed":0.875,"runSpeed":1.5499999523162842,"initialDash":1.2999999523162842,"initialDashSpeed":1.2999999523162842,"dashFrames":14,"traction":0.07999999821186066,"airFriction":0.004999999888241291,"airSpeed":0.9399999976158142,"airAccelerationBase":0.04500000178813934,"airAccelerationAdditional":0.009999999776482582,"jumpSquat":5,"jumpHeight":26.98979550512544,"shortHopHeight":12.898470266640327,"doubleJumpHeight":26.98979550512544,"emptyLandingLag":4,"canWallJump":false,"jumpHInitial":1.0,"jumpHMax":1.0,"maxJumps":2,"djumpHMul":0.8999999761581421};
+export const SNAKE_THROWS = {};

@@ -12,12 +12,17 @@ SSM_FILES = ["main", "pokemon", "nr_title", "nr_select", "nr_1p", "nr_vs", "capt
   "samus", "zs", "yoshi", "gw", "ganon", "emblem", "mhands", "kirbytm", "castle", "corneria", "greatbay", "kongo", "mutecity",
   "onett", "zebes", "garden", "klaid", "greens", "venom", "bigblue", "fourside", "pupupu", "pstadium", "1padv", "ending",
   "nr_name", "1pend", "last", "end"]   # lbaudio_ax.c ssm_files
-BANK = {'Fx': 'fox', 'Ca': 'captain', 'Dk': 'dk', 'Lk': 'link', 'Ss': 'samus', 'Pr': 'purin', 'Lg': 'luigi', 'Ms': 'mars', 'Fc': 'falco', 'Sk': 'zs', 'Pk': 'pikachu', 'Mr': 'mario', 'Gn': 'ganon', 'Ns': 'ness', 'Pe': 'peach'}[CODE]
+BANK = {'Fx': 'fox', 'Ca': 'captain', 'Dk': 'dk', 'Lk': 'link', 'Ss': 'samus', 'Pr': 'purin', 'Lg': 'luigi', 'Ms': 'mars', 'Fc': 'falco', 'Sk': 'zs', 'Pk': 'pikachu', 'Mr': 'mario', 'Gn': 'ganon', 'Ns': 'ness', 'Pe': 'peach', 'Snk': 'snake_001', 'Lm': 'littlemac', 'Ik': 'ike', 'Gkp': 'gkoopa'}[CODE]
 
 # The US disc's own sound set (audio/us/: its smash2.sem and the banks that differ by region) for fighters whose voice
 # differs: Jigglypuff says "Jigglypuff" there, "Purin" in the root set. The US command table numbers the samples to match
 # its banks (us/purin.ssm starts at 1027, the root one at 1036), so the two are never mixed; banks with no US copy stay
 US = CODE in {'Pr'}
+# m-ex fighters (the user's REX ports): their banks are in the US set (audio/us/<bank>.ssm, smash2.sem rows 107 / 111 /
+# 113), and their scripts play m-ex's bank-relative ids: 5000 + n is the fighter bank's sound n (bank x 10000 + n)
+MEXB = {'Lm': (107, 'littlemac'), 'Snk': (111, 'snake_001'), 'Ik': (113, 'ike')}
+if CODE in MEXB: US = True; SSM_FILES.append(MEXB[CODE][1])
+mexid = lambda sid: MEXB[CODE][0] * 10000 + sid - 5000 if CODE in MEXB and 5000 <= sid < 10000 else sid
 # --- smash2.sem: per sound bank, where its sounds' command streams start
 SEM = open(AUD + ('us/' if US else '') + 'smash2.sem', 'rb').read()
 def _arr(o):
@@ -62,7 +67,7 @@ def dsp(data, end, cur, coef):
         s = max(-32768, min(32767, s)); out.append(s); h2, h1 = h1, s; n += 1
     return out
 def render(sid, path):
-    st = stream(sid)
+    st = stream(mexid(sid))
     if not st: return False
     fid, cents, vol = st[0]
     for nm in SSM_FILES:   # the bank holding this sample

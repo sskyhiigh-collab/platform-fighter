@@ -108,7 +108,7 @@ function foundryFrame(t) {
 
 // ---------- Maps ----------
 const FOUNDRY = { ...ARENA, frame: foundryFrame };
-export const TEST_MAPS = new Set(['foundry', 'mesa', 'testrange', 'corneria']);   // test maps: the stage select's lower row; never in lobby votes
+export const TEST_MAPS = new Set(['foundry', 'mesa', 'testrange', 'corneria', 'fortress']);   // test maps: the stage select's lower row; never in lobby votes
 export const MAPS = { foundry: FOUNDRY, mesa: MESA, ...MELEE_MAPS, corneria: CORNERIA, testrange: TESTRANGE };   // the Melee-themed maps: melee-maps.js; Star Fox Assault's: corneria.js
 export function useMap(id) {
   const M = id === 'mesa' ? buildMesa() : id === 'corneria' ? buildCorneria() : id === 'testrange' ? buildTestRange() : MELEE_MAPS[id] ? MELEE_MAPS[id].build() : FOUNDRY;

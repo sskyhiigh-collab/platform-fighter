@@ -40,5 +40,5 @@ export const ACH_SKINS = {
   dk: { code: 'Funky', name: 'Funky Kong', color: 0x3a8fd8 },
   falcon: { code: 'Shirtless', name: 'Shirtless Falcon', color: 0xd8a070 },
   ganondorf: { code: 'Phantom', name: 'Phantom Ganon', color: 0x2c3a5a },
-  luigi: { code: 'RapMonster', name: 'RapMonster', color: 0xf58fb5 },
+  luigi: { code: 'MrL', name: 'Mr. L', color: 0x1e2a1e },
 };

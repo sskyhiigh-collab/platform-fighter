@@ -1,4 +1,6 @@
 // Fighter tick (60 Hz), render interpolation, spawn and respawn
+import { computeHurt } from './hurtboxes.js';
+import { colStart, colEnd } from './colanim.js';
 import { S } from '../state.js';
 import { camera } from '../core/renderer.js';
 import { rnd, v1 } from '../core/util.js';
@@ -10,6 +12,7 @@ import { BUF, IN, NO_AIM, applyInput, captureInput } from '../core/input.js';
 import { CUR, FT, fwdX, fwdZ, lockEl, say, setState } from './state.js';
 import { M_SKIN, fEyes, fRoot, fieldMesh, shieldMesh } from './body.js';
 import { STAND, applyPose, computePose } from './poses.js';
+import { dynamicsTick } from './dynamics.js';
 import { applyFace, lodFrame, plantFeet, plantHands, poseArticle, setPartState, setPartGroups } from './rig.js';
 import { boltsTick, orbsTick, gearTick, renderBolts, renderOrbs, renderGear } from './projectiles.js';
 import { grabTick } from './grabs.js';
@@ -20,7 +23,7 @@ import { fighterPhysics } from './physics.js';
 import { DM, M_BAG2, dBody, dRoot, dmgEl, dummyTick, placeDummy } from './dummy.js';
 import { HOOK_GUN, HOOK_Y, hookOut, processHitboxes } from './hitboxes.js';
 import * as THREE from 'three';
-import { jointWorld } from './rig.js';
+import { jointWorld, RIGS } from './rig.js';
 import { NET } from '../net/net.js';
 import { COLORS, colorOf, lockTarget } from './targets.js';
 import { ACTIVE, FIGHTERS, LOCAL, addFighter, bindFighter, primaryFighter, removeOthers, withFighter } from './context.js';
@@ -63,6 +66,7 @@ export function fighterTick(F) {
   const main = ACTIVE === LOCAL;
   if (!F) { if (main) { pollPads(); F = captureInput(); } else F = S.arena ? botInput() : NEUTRAL; }
   if (main) lastInput = F;
+  if (FT.posed) F = NEUTRAL;   // (posed for a scene: Primid Horde's fake results screen, horde-boss.js; it's fighter state, so online has it too)
   if (FT.dead) return;                       // out of the match
   if (F.quit) { FT.stocks = 0; FT.dead = true; FT.pos.set(0, -50, 0); FT.prev.copy(FT.pos); return; }   // left the room
   FT.prev.copy(FT.pos);
@@ -79,7 +83,7 @@ export function fighterTick(F) {
   FT.t++;
   if (!FT.hold) FT.f++;
   FT.hold = false; FT.quiet = false;
-  if (FT.inv > 0) FT.inv--;
+  if (FT.inv > 0 && --FT.inv === 0 && FT.respInv) { FT.respInv = false; colEnd(9); }   // fighter.c: the invincibility timer's end resets colour anim 9
   if (FT.lc > 0) FT.lc--;
   if (FT.slideT > 0) FT.slideT--;
   if (FT.ledgeCD > 0) FT.ledgeCD--;
@@ -109,11 +113,13 @@ export function fighterTick(F) {
   if (S.arena || S.wpnPreview) arenaHoldGun();   // (wpnPreview: the menu's look at the secondary)
   grabTick();
   applyFace();
+  dynamicsTick();   // Melee's capes, ties and hair (dynamics.js): after the pose is final
   if (!NET.on && main && !S.arena) dummyTick();
   boltsTick(); orbsTick(); gearTick();
   const C = CHARS[S.charId]; if (C.partStates) setPartState(S.GLB, FT.evMs || 0, C.partStates);   // model part states from the scripts (Samus's morph ball)
   if (C.partGroups) setPartGroups(S.GLB, C.partGroups, ((C.skins || [])[S.skin] || {}).code, g => FT['evM' + g] ? FT['evM' + g] - 2 : C.partSel ? C.partSel(g) : undefined);   // (partSel: a set the game shows itself: Ganondorf's sword as his arena weapon)   // Melee's other model sets (Peach's fsmash props)
   if (fRoot.userData.ssBall && (FT.moveName !== 'nspecialCharge' || !FT.move)) fRoot.userData.ssBall.visible = false;   // Samus's held Charge Shot: only while charging
+  computeHurt();   // this fighter's hurtboxes in this tick's pose (hurtboxes.js)
   processHitboxes();
   if (S.arena) { if (FT.pos.y < ARENA.killY && !FT.dying) arenaFall(); }
   else if (outsideBlast(FT.pos)) { koBurst(FT.pos); voice('die', 0.7); if (NET.on) matchKO(); else if (!main) sparringKO(); else fighterRespawn(); }
@@ -154,6 +160,7 @@ function renderHook() {
   chain.quaternion.setFromUnitVectors(ZAX, hookB.normalize()); chain.scale.set(1, 1, len);
   claw.position.copy(hookA).addScaledVector(hookB, len); claw.quaternion.copy(chain.quaternion);
 }
+const _shA = new THREE.Vector3(), _shB = new THREE.Vector3();
 function renderOne(alpha, dt) {
   if (NET.on) fRoot.visible = !FT.dead;
   { const hd = (FT.state === 'attack' || FT.state === 'aerial') && FT.move && (FT.evHide || FT.move.hide && FT.move.hide(FT.f));   // a move that hides the fighter (Sheik's Vanish)
@@ -161,18 +168,27 @@ function renderOne(alpha, dt) {
   fRoot.position.lerpVectors(FT.prev, FT.pos, alpha); fRoot.rotation.y = FT.yaw; onLedgeTop();
   if (ACTIVE.sOff) fRoot.position.add(ACTIVE.sOff);   // online Arena: eased from where a host snapshot moved it (net/authority.js)
   { const r = FT.state === 'wallrun' ? FT.wrRoll || 0 : 0; fRoot.rotation.z += (r - fRoot.rotation.z) * 0.25; }   // wall-running: tipped toward the wall
-  const glow = FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.chFlash && !((FT.t - (FT.chT || 0)) & 4) || FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;   // (chFlash: Samus charging her shot, samus.js)
+  { const m = (FT.state === 'attack' || FT.state === 'aerial') && FT.move; fRoot.rotation.order = 'YXZ'; fRoot.rotation.x = m && m.pitch ? m.pitch() : 0; }   // move.pitch: the body turned nose up / down about its own side axis (Melee's ftPartSetRotX of TopN: Ness's PK Thunder 2)
+  const glow = FT.posed ? 0 : FT.lcFlash > 0 ? 0x9a9a9a : isIntangible() && (FT.inv <= 0 || FT.t & 4) ? 0x666666 : FT.chFlash && !((FT.t - (FT.chT || 0)) & 4) || FT.hold && !FT.quiet && (FT.t & 4) ? 0x553300 : 0;   // (chFlash: Samus charging her shot, samus.js)
   M_SKIN.emissive.setHex(glow);
   for (const m of S.GLB.mats) m.emissive.setHex(glow);
   lodFrame(S.GLB);   // near: the hi model; far: Melee's low-poly one
-  if (S.GLB.outline) { S.GLB.outline.color.set(colorOf(ACTIVE.slot) || '#ffffff'); S.GLB.outline.visible = !document.body.classList.contains('menu'); }   // the see-through outline in the player's colour (none on the main menu)
-  if (S.GLB.props) for (const p of S.GLB.props) { p.o.visible = p.show(FT); if (p.anim && p.o.visible) poseArticle(p, p.anim.at(FT)); }   // held props (sword, shield, bow...)
+  if (S.GLB.outline) { S.GLB.outline.color.set(colorOf(ACTIVE.slot) || '#ffffff'); S.GLB.outline.visible = !document.body.classList.contains('menu') && !S.horde; }   // (none in Primid Horde)   // the see-through outline in the player's colour (none on the main menu)
+  if (S.GLB.props) for (const p of S.GLB.props) { p.o.visible = p.show(FT); if (p.anim && p.o.visible) poseArticle(p, p.anim.at(FT)); if (p.look && p.o.visible) p.look(p.o, FT); }   // held props (sword, shield, bow...)
   shieldMesh.visible = FT.state === 'shield' || !!FT.blocking;
   reflectorRender(dt);   // Fox's / Falco's Reflector: Melee's model effects (reflector.js)
   renderBolts(alpha); renderOrbs(alpha); renderGear(alpha); renderHook();
   if (S.arena || S.wpnPreview) arenaRenderWeapon();
-  if (shieldMesh.visible) shieldMesh.scale.setScalar(0.45 + 0.55 * FT.shield / (S.arena ? BLOCK.max : 60));
-  landmark(S.arena && fRoot.visible && !FT.dead);   // arena: the drop shadow and the landing ring (landmark.js)
+  if (shieldMesh.visible) {   // the bubble (body.js shieldMaterial): on the body's middle, sized to the fighter, shrinking as it wears
+    const hp = Math.max(0, Math.min(1, FT.shield / (S.arena ? BLOCK.max : 60))), G = S.GLB, R = RIGS[S.charId];
+    const h = G && G.ready && G.model ? (CHARS[S.charId].height || 1.72) : 1.72;
+    shieldMesh.scale.setScalar((0.45 + 0.55 * hp) * h / 1.72);
+    const hip = G && G.ready && G.model && R && R.hips && G.model.getObjectByName(R.hips), tor = hip && R.torso && G.model.getObjectByName(R.torso);
+    if (hip) { hip.getWorldPosition(_shA); if (tor) _shA.lerp(tor.getWorldPosition(_shB), 0.5); fRoot.worldToLocal(_shA); shieldMesh.position.set(0, _shA.y, 0); }
+    else shieldMesh.position.set(0, 0.85, 0);
+    const U = shieldMesh.material.uniforms; U.col.value.set(colorOf(ACTIVE.slot) || '#8fe3ff'); U.t.value = performance.now() / 1000; U.hp.value = hp;
+  }
+  landmark(S.arena && fRoot.visible && !FT.dead && !S.horde);   // (none in Primid Horde)   // arena: the drop shadow and the landing ring (landmark.js)
   FT.blinkT -= dt;
   const blink = FT.blinkT < 0.12 && FT.blinkT > 0 ? 0.15 : 1;
   if (FT.blinkT <= 0) FT.blinkT = 2 + Math.random() * 3;
@@ -224,7 +240,7 @@ export function isIntangible() {
 export function fighterSpawnAt(x, y, z, yaw = S.camYaw + Math.PI) {
   const g = groundAt(x, z, y + 2, y - 60);
   FT.pos.set(x, g ? g.y : y, z); FT.prev.copy(FT.pos); FT.vel.set(0, 0, 0);
-  FT.grounded = !!g; FT.jumps = S.FA.maxJumps; FT.ff = false; FT.move = null; FT.sideUsed = false; FT.bomb = 0; FT.airAnim = 'fall'; FT.airF = 99;
+  FT.grounded = !!g; FT.jumps = S.FA.maxJumps; FT.ff = false; FT.move = null; FT.sideUsed = false; FT.bomb = 0; FT.veg = 0; FT.peFlN = null; FT.airAnim = 'fall'; FT.airF = 99;
   setState(g ? 'idle' : 'air');
   FT.yaw = yaw;       // default: face away from the camera
   Object.assign(CUR, STAND);
@@ -264,4 +280,5 @@ function matchKO() {
   }
   if (S.d2) { const x = SPAWNS2[ACTIVE.slot] || 0; fighterSpawnAt(x * 0.5, 0, Z2, x < 0 ? Math.PI / 2 : -Math.PI / 2); }
   else { const [x, z] = SPAWNS[ACTIVE.slot] || SPAWNS[0]; fighterSpawnAt(x * 0.5, 0, z * 0.5, Math.atan2(-x, -z)); } FT.inv = 120; sfxRespawn();
+  FT.respInv = true; colStart(9);   // ftColl_8007B7A4: the respawn's invincibility blinks (colour anim 9) while it lasts
 }

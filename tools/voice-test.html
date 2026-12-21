@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Primid Horde voice test</title>
+<!-- Sound test for the Primid Horde voicelines (src/arena/horde-voice-data.js): every clip, every two-character exchange,
+     and an event trigger that picks a speaker and a line the way the game does. Serve the game folder and open
+     tools/voice-test.html -->
+<style>
+  body { margin: 0; background: #14171d; color: #e6e8ee; font: 15px/1.4 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: #1d222b; border-bottom: 1px solid #2f3643; padding: 10px 18px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0 12px 0 0; }
+  main { padding: 12px 18px 140px; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  section { background: #1b1f27; border: 1px solid #2a303c; border-radius: 8px; padding: 10px 14px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 16px; margin: 4px 0 8px; color: #ffd24a; }
+  h2 small { color: #8a93a6; font-weight: normal; margin-left: 6px; }
+  .row { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; border-top: 1px solid #242a35; }
+  .row:first-of-type { border-top: 0; }
+  .row .txt { flex: 1; }
+  .row .meta { color: #8a93a6; font-size: 12px; }
+  .tag { display: inline-block; font-size: 11px; padding: 0 6px; margin: 0 3px 0 0; border-radius: 9px; background: #2b3342; color: #b9c3d6; }
+  .tag.unused { background: #4a2b2b; color: #f0b3b3; }
+  .tag.ex { background: #2b3f4a; color: #a9dcf0; }
+  button { background: #2c3443; color: #e6e8ee; border: 1px solid #3c4658; border-radius: 5px; padding: 3px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #38435a; }
+  button.play { width: 30px; padding: 3px 0; }
+  .playing { outline: 2px solid #ffd24a; }
+  .ex-lines { margin: 2px 0 0 38px; color: #c7cede; }
+  .ex-lines b { color: #ffd24a; font-weight: 600; }
+  label { user-select: none; }
+  select { background: #2c3443; color: #e6e8ee; border: 1px solid #3c4658; border-radius: 5px; padding: 3px; font: inherit; }
+  .trig { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+  #log { margin-top: 8px; font-size: 13px; color: #aab3c5; max-height: 120px; overflow: auto; }
+  #subs { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); width: min(90vw, 900px); text-align: center; pointer-events: none; }
+  #subs p { width: fit-content; margin: 4px auto 0; padding: 4px 12px; background: rgba(0, 0, 0, 0.7); border-radius: 4px; font-size: 20px; transition: opacity 0.4s; }
+  #subs p b { color: #ffd24a; } #subs p.out { opacity: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Primid Horde voice test</h1>
+  <button id="stop">■ Stop</button>
+  <label>Volume <input id="vol" type="range" min="0" max="100" value="90"></label>
+  <label><input id="subsOn" type="checkbox" checked> Subtitles</label>
+  <span id="now" class="meta"></span>
+</header>
+<main>
+  <section class="wide">
+    <h2>Trigger an event <small>a pretend match with the game's rules: each exchange once a match, openers spaced out by round, otherwise one fighter's line (speaker first, Samus at half weight). No cooldowns or per-event chance rolls; every trigger speaks</small></h2>
+    <div class="trig">
+      <span>In the match: <span id="present"></span></span>
+      <label>Event <select id="ev"></select></label>
+      <label>Subject <select id="subj"></select></label>
+      <label>By (reviver) <select id="by"></select></label>
+      <label><input id="allowEx" type="checkbox" checked> Exchanges</label>
+      <button id="fire">▶ Trigger</button>
+      <span id="match" class="meta"></span>
+      <button id="newMatch">New match</button>
+    </div>
+    <div id="log"></div>
+  </section>
+  <section class="wide" id="exs"><h2>Exchanges</h2></section>
+</main>
+<div id="subs"></div>
+<script type="module">
+import { NAMES, WEIGHT, LINES, EVENTS, SELF, OTHERS, EXCHANGES, castOf, BY_SIZE, EX_CHANCE, OPEN_GAP, OPEN_P, OPEN_STEP, OPEN_FIRST } from '../src/arena/horde-voice-data.js';
+const $ = s => document.querySelector(s), main = $('main');
+const file = (ch, slug) => '../sounds/primidhorde/' + ch + '/' + ch + '-' + slug + LINES[ch][slug][0];
+const EVS = ['start', 'round', 'metal', 'big', 'final', 'door', 'swarmed', 'streak', 'won', 'bad', 'down', 'revived', 'allyDown', 'crate', 'quiet', 'over'];
+
+// ---------- playback: one thing at a time; a sequence is a list of [fighter, slug] ----------
+let job = 0, audio = null, lit = null;
+function stop() { job++; if (audio) { audio.pause(); audio = null; } if (lit) lit.classList.remove('playing'); lit = null; $('#now').textContent = ''; }
+function playSeq(lines, el) {
+  stop(); const me = job; lit = el; if (el) el.classList.add('playing');
+  let i = 0;
+  const next = () => {
+    if (me !== job) return;
+    if (i >= lines.length) { stop(); return; }
+    const [ch, slug] = lines[i++];
+    audio = new Audio(file(ch, slug)); audio.volume = $('#vol').value / 100;
+    $('#now').textContent = 'Playing ' + ch + '-' + slug;
+    audio.addEventListener('ended', () => setTimeout(next, 250));   // (the game's gap between an exchange's lines)
+    audio.addEventListener('error', () => { log('Missing file: ' + file(ch, slug)); setTimeout(next, 250); });
+    audio.play().catch(() => {});
+    sub(NAMES[ch], LINES[ch][slug][1], audio);
+  };
+  next();
+}
+$('#stop').onclick = stop;
+function sub(name, text, a) {
+  if (!$('#subsOn').checked) return;
+  const box = $('#subs'), p = document.createElement('p'), b = document.createElement('b');
+  b.textContent = name + ': '; p.append(b, text); box.append(p);
+  while (box.children.length > 2) box.firstChild.remove();
+  const gone = () => setTimeout(() => { p.classList.add('out'); setTimeout(() => p.remove(), 400); }, 900);
+  a.addEventListener('ended', gone); a.addEventListener('error', gone);
+}
+function log(t) { const d = document.createElement('div'); d.textContent = t; $('#log').prepend(d); }
+
+// ---------- where each line is used ----------
+const uses = {};   // 'ch/slug' -> [labels]
+for (const ch in EVENTS) for (const ev in EVENTS[ch]) for (const s of EVENTS[ch][ev]) {
+  const m = s.match(/([@!+])(\w+)$/), slug = s.replace(/[@!+]\w+$/, '');
+  (uses[ch + '/' + slug] ||= []).push(ev + (m ? ' (' + { '@': 'about ', '!': 'not ', '+': 'with ' }[m[1]] + m[2] + ')' : ''));
+}
+const exUse = {};
+for (const X of EXCHANGES) for (const [ch, slug] of X.lines) (exUse[ch + '/' + slug] ||= new Set()).add(X.id);
+
+// ---------- the clip lists ----------
+for (const ch in LINES) {
+  const sec = document.createElement('section');
+  sec.innerHTML = `<h2>${NAMES[ch]} <small>${Object.keys(LINES[ch]).length} clips</small></h2>`;
+  for (const slug in LINES[ch]) {
+    const k = ch + '/' + slug, u = uses[k] || [], e = exUse[k] ? [...exUse[k]] : [];
+    const row = document.createElement('div'); row.className = 'row';
+    const btn = document.createElement('button'); btn.className = 'play'; btn.textContent = '▶'; btn.onclick = () => playSeq([[ch, slug]], row);
+    const txt = document.createElement('div'); txt.className = 'txt';
+    txt.innerHTML = `${LINES[ch][slug][1].replace(/</g, '&lt;')}<br><span class="meta">${ch}-${slug}${LINES[ch][slug][0]}</span> `
+      + u.map(x => `<span class="tag">${x}</span>`).join('') + e.map(x => `<span class="tag ex">${x}</span>`).join('')
+      + (!u.length && !e.length ? '<span class="tag unused">unused</span>' : '');
+    row.append(btn, txt); sec.append(row);
+  }
+  main.append(sec);
+}
+
+// ---------- the exchanges ----------
+const onEv = (X, ev) => X.on === ev || (X.on === 'open' && (ev === 'start' || ev === 'round'));   // ('open': match or round start)
+const desc = X => `${X.on === 'open' ? 'match or round start (spaced out)' : X.on}${X.about ? ', about ' + NAMES[X.about] : ''}${X.by ? ', by ' + NAMES[X.by] : ''}${X.after ? ', after ' + X.after : ''}`;
+for (const X of EXCHANGES) {
+  const row = document.createElement('div'); row.className = 'row';
+  const btn = document.createElement('button'); btn.className = 'play'; btn.textContent = '▶'; btn.onclick = () => playSeq(X.lines, row);
+  const txt = document.createElement('div'); txt.className = 'txt';
+  txt.innerHTML = `<b>${castOf(X).map(c => NAMES[c]).join(' + ')}</b> <span class="meta">${X.id} · on ${desc(X)}</span>`
+    + `<div class="ex-lines">${X.lines.map(([ch, s]) => `<div><b>${NAMES[ch]}:</b> ${LINES[ch][s][1].replace(/</g, '&lt;')}</div>`).join('')}</div>`;
+  row.append(btn, txt); $('#exs').append(row);
+}
+
+// ---------- the event trigger ----------
+const present = new Set(['fox', 'falco']);
+for (const ch in LINES) {
+  const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.checked = present.has(ch);
+  c.onchange = () => { c.checked ? present.add(ch) : present.delete(ch); fillSubj(); showMatch(); };
+  l.append(c, ' ' + NAMES[ch] + ' '); $('#present').append(l);
+}
+for (const e of EVS) $('#ev').append(new Option(e, e));
+function fillSubj() {
+  for (const id of ['#subj', '#by']) { const s = $(id), v = s.value; s.innerHTML = ''; s.append(new Option('-', '')); for (const ch of present) s.append(new Option(NAMES[ch], ch)); s.value = [...present].includes(v) ? v : ''; }
+}
+fillSubj();
+// a pretend match, run by the game's exchange rules: each exchange once a match, at most one a round; openers ('open')
+// spaced out by round; other exchanges at EX_CHANCE. Start = round 1; round / metal = the next round.
+const M = { round: 0, played: new Set(), exRound: -1, lastOpen: 1 };
+const showMatch = () => { const left = EXCHANGES.filter(X => castOf(X).every(c => present.has(c)) && !M.played.has(X.id)).length; $('#match').textContent = `Round ${M.round || '-'} · ${left} exchange${left === 1 ? '' : 's'} left for this cast`; };
+$('#newMatch').onclick = () => { Object.assign(M, { round: 0, played: new Set(), exRound: -1, lastOpen: 1 }); log('New match'); showMatch(); };
+showMatch();
+const played = M.played;
+// single lines come from a shuffle bag per fighter and event, as in the game (no repeat until the bag is empty)
+const bags = {};
+function fromBag(ch, ev, L) { const k = ch + ':' + ev; let b = (bags[k] || []).filter(x => L.includes(x)); if (!b.length) { b = L.slice(); for (let i = b.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [b[i], b[j]] = [b[j], b[i]]; } } const x = b.pop(); bags[k] = b; return x; }
+function pool(ch, ev, about) {
+  const L = EVENTS[ch] && EVENTS[ch][ev]; if (!L) return [];
+  return L.filter(s => { const m = s.match(/([@!+])(\w+)$/); if (!m) return true; return m[1] === '@' ? about === m[2] : m[1] === '!' ? about !== m[2] : present.has(m[2]); }).map(s => s.replace(/[@!+]\w+$/, ''));
+}
+$('#fire').onclick = () => {
+  const ev = $('#ev').value, about = $('#subj').value || null, by = $('#by').value || null;
+  if (SELF.has(ev) && !about) { log(ev + ': pick a subject (the fighter it happens to)'); return; }
+  if (ev === 'start') { M.played.clear(); Object.assign(M, { round: 1, exRound: -1, lastOpen: 1 }); log('Match start: a new match'); } else if (ev === 'round' || ev === 'metal' || ev === 'final') M.round = Math.max(1, M.round) + 1;
+  showMatch();
+  const tag = `R${M.round} ${ev}`;
+  const fits = X => castOf(X).every(c => present.has(c)) && !M.played.has(X.id) && (!X.about || X.about === about) && (!X.by || X.by === by) && (!X.after || M.played.has(X.after));
+  const go = (X, why) => { M.played.add(X.id); M.exRound = M.round; log(`${tag}: exchange ${X.id} (${why})`); playSeq(X.lines, null); showMatch(); };
+  if ($('#allowEx').checked && M.exRound !== M.round) {
+    if (ev === 'start' || ev === 'round') {   // an opener, if one is due
+      const since = M.round - M.lastOpen, p = ev === 'start' ? OPEN_FIRST : since < OPEN_GAP ? 0 : Math.min(1, OPEN_P + OPEN_STEP * (since - OPEN_GAP));
+      let open = EXCHANGES.filter(X => X.on === 'open' && fits(X)); const big = Math.max(0, ...open.map(X => castOf(X).length)); open = open.filter(X => castOf(X).length === big);
+      if (open.length && Math.random() < p) { M.lastOpen = M.round; return go(open[(Math.random() * open.length) | 0], `opener, ${Math.round(p * 100)}% chance this round`); }
+      if (open.length) log(`${tag}: no opener (${Math.round(p * 100)}% chance${since < OPEN_GAP && ev !== 'start' ? `, ${OPEN_GAP - since} more round${OPEN_GAP - since === 1 ? '' : 's'} to wait` : ''})`);
+    } else for (const X of BY_SIZE()) if (X.on === ev && fits(X) && Math.random() < EX_CHANCE) return go(X, `${Math.round(EX_CHANCE * 100)}% chance`);
+  }
+  let cands = [...present].filter(ch => SELF.has(ev) ? ch === about : !(OTHERS.has(ev) && ch === about)).filter(ch => pool(ch, ev, about).length);
+  if (!cands.length) { log(tag + ': nobody in the match has a line for this'); return; }
+  const tot = cands.reduce((s, ch) => s + (WEIGHT[ch] ?? 1), 0); let r = Math.random() * tot;
+  const ch = cands.find(c => (r -= WEIGHT[c] ?? 1) < 0) || cands[cands.length - 1], P = pool(ch, ev, about), slug = fromBag(ch, ev, P);
+  log(`${tag}: ${NAMES[ch]} (${cands.length} could speak), ${slug}`); playSeq([[ch, slug]], null);
+};
+</script>
+</body>
+</html>

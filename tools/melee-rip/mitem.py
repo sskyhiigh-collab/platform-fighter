@@ -2,7 +2,12 @@
 import sys, os, re
 import mlib, hsdinspect
 k, out = int(sys.argv[1]), sys.argv[2]
-PL = mlib.PL; x48 = PL.ptr(mlib.FT + 0x48); art = PL.ptr(x48 + 4 * k); md = PL.ptr(art + 0x10); rj = PL.ptr(md)   # article +0x10: the model desc, whose first word is the root joint
+PL = mlib.PL
+# EXT_JOINT=0xAC: a model the fighter's special attributes (ftData +4) point to: the user's m-ex ports keep their props
+# there (Snake's grenade, Nikita, C4...; snake.c SnakeAttr). The item index is then ignored.
+if os.environ.get("EXT_JOINT"): rj = PL.ptr(PL.ptr(mlib.FT + 4) + int(os.environ["EXT_JOINT"], 0))
+else: x48 = PL.ptr(mlib.FT + 0x48); art = PL.ptr(x48 + 4 * k); md = PL.ptr(art + 0x10); rj = PL.ptr(md)   # article +0x10: the model desc, whose first word is the root joint
+if os.environ.get("ATTR_JOINT"): rj = PL.ptr(PL.ptr(art + 4) + int(os.environ["ATTR_JOINT"], 0))   # ATTR_JOINT=0x50: a joint the article's attrs point to (the yo-yo's string)
 mlib.NR = PL; mlib.JS = hsdinspect.jobj_walk(PL, rj, out=[]); mlib.NJ = len(mlib.JS)
 mlib.OFF2I = {j['off']: i for i, j in enumerate(mlib.JS)}; mlib.PARENT = [-1] * mlib.NJ
 for i, j in enumerate(mlib.JS):

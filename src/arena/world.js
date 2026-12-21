@@ -36,12 +36,15 @@ import { groundAt, sphereVsWorld } from '../world/collision.js';
 import { ARENA } from './map.js';
 import { RAGNET, RAGS, RHIT, makeRagdoll, ragBlast, ragClear, ragHips, ragHurt, ragPoint, ragPush, ragRay, ragRemove } from './ragdoll.js';
 import { arenaDamage, arenaReflect, mapColliders, rayHits, tracer } from './arena.js';
+import { PR, primidAt, primidBlast, primidHit, primidRay } from './primid.js';
+import { H, hordeFighter, hordeFrame, hordeHash, hordeLoad, hordePrompt, hordeSave, hordeStop, hordeTick } from './horde.js';
+import { FAR_GROUPS } from './horde-boss.js';
 
 export const W = { on: false, runes: [], weps: [], vehicles: [], npcs: [], rockets: [], gibs: [], decals: [], props: [], tick: 0, nid: 0, lastT: 0 };
 // Ragdolls block and take shots offline and on the online host. They aren't in the snapshots (looks, not state): the host
 // sends each citizen's death and each hit on a body as an event (netGib), and the other machines play those instead
 const ragSim = () => !NET.on || NET.host;
-const G = new THREE.Group(); scene.add(G); G.visible = false;
+const G = new THREE.Group(); scene.add(G); G.visible = false; FAR_GROUPS.push(G);   // (horde-boss.js: hidden far from Master Hand's stage)
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const bySlot = s => FIGHTERS.find(C => C.slot === s);
 const height = C => (CHARS[C.charId] || {}).height || 1.72;
@@ -113,7 +116,7 @@ const sfaRec = (v, life, dmg, spread = 0, turn = 0) => ({ sp: v / 600, life, dmg
 export const SFA_SHOT = { 1: sfaRec(600, 80, 60), 2: sfaRec(600, 160, 120), 3: sfaRec(600, 160, 180), 4: sfaRec(600, 160, 240),
   5: sfaRec(700, 80, 15, 0.6), 6: sfaRec(700, 80, 60, 1.2), 7: sfaRec(4000, 500, 660), 11: sfaRec(270, 220, 180, 0, 10) };
 // A weapon model lined up along +z (longest side), centred; grip a third from the back
-function weaponMesh(id) {
+export function weaponMesh(id) {
   const g = new THREE.Group(), D = WEAPONS[id];
   model(D.model, m => {
     const o = m.scene.clone(); shadows(o);
@@ -125,6 +128,21 @@ function weaponMesh(id) {
     piv.scale.setScalar(k); piv.position.set(-(b2.min.x + b2.max.x) / 2 * k, -(b2.min.y + b2.max.y) / 2 * k, -(b2.min.z + s2.z * 0.33) * k);
     g.add(outer);
   });
+  return g;
+}
+
+// A held SFA gun (sfaHold): the pickup's model as on the disc, in the pilot's gun-joint frame as the game draws it (no
+// turn of ours), sized as the pickups are: its longest side D.len. Pickups lying about still use weaponMesh.
+// SFA_GUN_TURN: a pickup model whose file is not in the gun joint's frame (+x barrel, +z up), as rows of the turn: the
+// Homing Launcher and the Gatling lie along their own z (their holds point the joint's x forward: unturned they stood on end).
+const _zFwd = [[0, 0, 1], [1, 0, 0], [0, 1, 0]];
+export const SFA_GUN_TURN = { sfaHoming: _zFwd, sfaGatling: _zFwd };
+export function sfaGunTurn(o, id) {
+  const t = SFA_GUN_TURN[id]; if (t) o.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(...t[0], 0, ...t[1], 0, ...t[2], 0, 0, 0, 0, 1));
+}
+function sfaGunMesh(id) {
+  const g = new THREE.Group(), D = WEAPONS[id];
+  model(D.model, m => { const o = m.scene.clone(); shadows(o); sfaGunTurn(o, id); const z = new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3()); o.scale.setScalar(D.len / Math.max(1e-6, z.x, z.y, z.z)); g.add(o); });
   return g;
 }
 
@@ -150,7 +168,7 @@ export function worldStart() {
   startNpcs(); loadDecals();
 }
 export function worldStop() {
-  W.on = false; G.visible = false;
+  W.on = false; G.visible = false; hordeStop();
   for (const o of [...G.children]) G.remove(o);
   for (const V of W.vehicles) if (V.eng) { try { V.eng.o.stop(); } catch (e) {} }
   W.runes = []; W.weps = []; W.vehicles = []; W.npcs = []; W.rockets = []; W.gibs = []; W.decals = []; W.props = [];
@@ -169,6 +187,7 @@ export function worldTick() {
   vehiclesBump();
   propsTick();
   npcsTick();
+  hordeTick();   // Primid Horde (horde.js): its rounds and Primids
 }
 
 // ---------- per fighter (arena tick, the fighter bound) ----------
@@ -176,6 +195,7 @@ export function fighterWorld() {
   if (!W.on) return;
   if (FT.seatV != null && FT.state !== 'ride') freeSeat();   // knocked out of the seat
   if (FT.rune && --FT.runeT <= 0) { FT.rune = null; FT.runeT = 0; if (ACTIVE === LOCAL) say('Power-up worn off'); }
+  const hordeUsed = hordeFighter();   // (the horde: downs, revives, repairs, buying; true when it took the G press)
   if (FT.dying) return;
   const p = FT.pos;
   const near = (at, r, dy) => (p.x - at.x) ** 2 + (p.z - at.z) ** 2 < r * r && p.y > at.y - 0.6 && p.y < at.y + dy;
@@ -187,7 +207,7 @@ export function fighterWorld() {
     sfxAt('aHealth', p, 0.55, 0.8); if (ACTIVE === LOCAL) say(WEAPONS[w.id].name + (w.id === 'ham' ? '!?' : ''));
   }
   if (FT.pick && FT.wpn === 2 && FT.pick.n <= 0) dropPick();
-  if (took('use')) { if (FT.state === 'ride') leaveSeat(true); else enterNearest(); }
+  if (!hordeUsed && took('use')) { if (FT.state === 'ride') leaveSeat(true); else enterNearest(); }
   if (FT.state !== 'ride') { for (const V of W.vehicles) pushOut(V); for (const B of W.props) propPush(B); }
 }
 function takeRune(id) {
@@ -297,6 +317,7 @@ export function explode(at, ownerSlot, R = ROCKET_R, dmg = ROCKET_DMG) {
     withFighter(owner || C, () => { if (owner) gearHit(C, { pos: at }, hit); });
     if (!owner) withFighter(C, () => arenaDamage(hit.dmg, null));
   }
+  if (PR.list.length || PR.extra.length) primidBlast(at, R, dmg, ownerSlot);
   for (const N of W.npcs) if (N.alive && N.pos.distanceTo(at) < R + 0.5) killNpc(N, _v.copy(N.pos).sub(at).setY(1).normalize(), 0);
   if (!isQuiet()) ragBlast(at, R + 0.5, dmg * 1.2);   // bodies thrown, corpses' parts torn off
   for (const B of W.props) if (!B.dead) { const d = _v.subVectors(B.pos, at), l = d.length(); if (l < R + B.r) { const k = 1 - l / (R + B.r); d.y = Math.max(d.y, 0) + 0.6; d.normalize(); kickProp(B, d.x * 0.55 * k, d.y * 0.45 * k, d.z * 0.55 * k, dmg * k, ownerSlot, true); } }
@@ -949,18 +970,22 @@ function capsuleRay(P, r, h, o, d, max) {
 export function npcRay(o, d, max, kill = true, dmg = 8) {
   if (!W.on) return Infinity;
   let best = max, hit = null, rh = null;
+  const pr = PR.list.length || PR.extra.length ? primidRay(o, d, best) : null; if (pr) best = pr.t;
   for (const N of W.npcs) if (N.alive) { const t = capsuleRay(N.pos, 0.45, 1.8, o, d, best); if (t < best) { best = t; hit = N; } }
   let hp = null; for (const B of W.props) if (!B.dead) { const t = propRay(B, o, d, best); if (t < best) { best = t; hp = B; hit = null; } }
   if (ragSim()) { const t = ragRay(o, d, best); if (t < best) { best = t; rh = { R: RHIT.R, part: RHIT.part }; hit = hp = null; } }   // a body on the ground
   if ((hit || rh) && kill && !isQuiet()) { const hx = o.x + d.x * (best + 0.4), hz = o.z + d.z * (best + 0.4); bloodDecal(hx, hz, o.y + d.y * best, false); }   // sprayed behind the hit
   if (hit && kill) killNpc(hit, d, dmg, { o, d });
   if (rh && kill) ragHurt(rh.R, rh.part, dmg, d);
+  if (pr && !hit && !hp && !rh) { if (kill) primidHit(pr.P, dmg / 2, d, ACTIVE ? ACTIVE.slot : -1, pr.head ? 'head' : 'gun', o.y + d.y * best); return best; }   // (the hit's height: primid.js zoneOf, the head the only full-damage spot)
   if (hp && kill) kickProp(hp, d.x * 0.08, 0.02, d.z * 0.08, 6, ACTIVE && ACTIVE.slot);   // a bullet: a nudge and some damage
   return hit || hp || rh ? best : Infinity;
 }
 // A point with reach r (a projectile, a melee hitbox): gibs a citizen it touches
-export function npcPoint(p, r, dir, dmg = 5) {
+export function npcPoint(p, r, dir, dmg = 5, how = 'shot') {   // how: 'melee' from a hitbox (the horde's coins)
   if (!W.on) return false;
+  const P = PR.list.length || PR.extra.length ? primidAt(p, r) : null;
+  if (P) { PR.at = p; primidHit(P, dmg, dir, ACTIVE ? ACTIVE.slot : -1, how, p.y); PR.at = null; return true; }   // (PR.at: where it landed, for Master Hand's hit spark)
   for (const B of W.props) {   // props: knocked the way the hit goes (once per 12 frames)
     if (B.dead || B.hitT > W.tick) continue;
     const dx = p.x - B.pos.x, dz = p.z - B.pos.z, e = B.ext();
@@ -1117,6 +1142,7 @@ export function worldFrame(now) {
   const dt = Math.min(0.05, (now - lastNow) / 1000 || 0); lastNow = now;
   boomsFrame(dt);
   if (!W.on) return;
+  hordeFrame(dt, now / 1000);
   const t = now / 1000, a = Math.max(0, Math.min(1, S.facc / SIM));   // the same in-between as the fighters (fighter.js)
   for (const r of W.runes) { const v = r.t === 0; r.m.visible = v; r.m.rotation.y = t * 1.6; r.m.position.y = r.def.at.y + 1.4 + Math.sin(t * 2) * 0.12; r.base.userData.ring && (r.base.userData.ring.material.opacity = v ? 0.5 + 0.3 * Math.sin(t * 4) : 0.15); }
   for (const w of W.weps) { w.m.visible = w.t === 0; w.m.rotation.y = t * 1.4; w.m.position.y = w.def.at.y + 1.1 + Math.sin(t * 2.2) * 0.1; }
@@ -1201,19 +1227,38 @@ export function renderCarrier() {
   U.rune.visible = true; U.rune.userData.m.rotation.y = performance.now() / 600;
   if (FT.t % 5 === 0 && !isQuiet()) emit(_v.copy(FT.pos).setY(FT.pos.y + 0.2 + rnd() * 1.5), _v2.set(rnd() - 0.5, 1.2, rnd() - 0.5), U.rune.children[1].material, 0.6, 0.12, -0.2);
 }
+// Held weapon size per fighter: the pickup's own size (D.len) times the fighter's arm (shoulder to hand) over Fox's, so
+// bigger fighters hold bigger guns, times WPN_SCALE (per fighter, the user's tuning: Fox's a touch up). Cached per model.
+export const WPN_SCALE = { fox: 1.15 };
+const FOX_ARM = 0.39;   // (Fox's arm at rest, fRoot metres: shoulder 0.19 m to the elbow, 0.20 m on to the hand)
+function wpnScale() {
+  const G = S.GLB; if (G.wpnK != null) return G.wpnK;
+  const B = G.bones; if (!B || !B.shR || !B.elR || !B.fistR) return 1;
+  const p = b => fRoot.worldToLocal(b.getWorldPosition(new THREE.Vector3()));
+  fRoot.updateMatrixWorld(true);
+  return (G.wpnK = (p(B.shR).distanceTo(p(B.elR)) + p(B.elR).distanceTo(p(B.fistR))) / FOX_ARM * (WPN_SCALE[S.charId] || 1));
+}
 // The picked-up weapon in the right hand (fighter.js render)
-const _hp = new THREE.Vector3();
+const _hp = new THREE.Vector3(), _hs = new THREE.Vector3(), _hm = new THREE.Matrix4();
 export function renderPick(jointWorld) {
   const U = fRoot.userData;
   if (U.pickM) for (const k in U.pickM) U.pickM[k].visible = false;
+  if (U.pickH) for (const k in U.pickH) U.pickH[k].visible = false;
   if (!W.on && !S.view || FT.wpn !== 2 || !FT.pick || FT.dying || FT.state === 'ride' || !S.GLB.ready) return;
   U.pickM = U.pickM || {};
   let m = U.pickM[FT.pick.id];
   if (!m) { m = U.pickM[FT.pick.id] = weaponMesh(FT.pick.id); fRoot.add(m); }
   jointWorld('fistR', _hp); fRoot.updateMatrixWorld(); fRoot.worldToLocal(_hp); m.position.copy(_hp);
+  const H = S.GLB.sfaH && S.GLB.sfaH[FT.pick.id];
+  if (H && FT.upC === H.c) {   // retargeted SFA hold (arena.js sfaHold): the gun where the pilot's gun joint is on the hand
+    m.visible = false; let g = U.pickH && U.pickH[FT.pick.id];
+    if (!g) { (U.pickH = U.pickH || {})[FT.pick.id] = g = sfaGunMesh(FT.pick.id); fRoot.add(g); }
+    H.hand.updateWorldMatrix(true, false); _hm.copy(fRoot.matrixWorld).invert().multiply(H.hand.matrixWorld).multiply(H.gun);
+    _hm.decompose(g.position, g.quaternion, _hs); g.scale.setScalar(wpnScale()); g.visible = true; return;
+  }
   if (FT.pick.id === 'ham' && (FT.state === 'attack' || FT.state === 'aerial')) { m.rotation.set(-0.6 - Math.min(1.6, FT.f * 0.12), 0, 0, 'YXZ'); }
   else m.rotation.set(-(IN.ap || 0) - (FT.pick.id === 'ham' ? 0.9 : 0), 0, 0, 'YXZ');
-  m.visible = true;
+  m.scale.setScalar(wpnScale()); m.visible = true;
 }
 // Engine sound: a growling synth per occupied vehicle, louder and higher with speed, quieter with distance
 function engineSound(V) {
@@ -1245,7 +1290,7 @@ export function saveWorld() {
   return { tick: W.tick, nid: W.nid, runes: W.runes.map(r => r.t), weps: W.weps.map(w => w.t),
     veh: W.vehicles.map(V => ({ ...snap(V, VKEYS), seats: V.seats.map(C => C ? C.slot : -1), hitCD: [...V.hitCD].map(([C, t]) => [C.slot, t]) })),
     props: W.props.map(B => snap(B, PKEYS)), npcs: W.npcs.map(N => snap(N, NKEYS)),
-    rockets: W.rockets.map(R => ({ id: R.id, pos: R.pos.clone(), vel: R.vel.clone(), owner: R.owner, life: R.life, age: R.age, H: R.H })) };
+    rockets: W.rockets.map(R => ({ id: R.id, pos: R.pos.clone(), vel: R.vel.clone(), owner: R.owner, life: R.life, age: R.age, H: R.H })), hd: hordeSave() };
 }
 export function loadWorld(s) {
   if (!s || !W.on) return;
@@ -1262,6 +1307,7 @@ export function loadWorld(s) {
   const old = new Map(W.rockets.map(R => [R.id, R]));   // rockets keep their meshes by id
   W.rockets = s.rockets.map(r => { const R = old.get(r.id); old.delete(r.id); const m = R ? R.m : rocketMesh(r.pos); m.position.copy(r.pos); return { ...r, pos: r.pos.clone(), vel: r.vel.clone(), m }; });
   for (const R of old.values()) G.remove(R.m);
+  if (s.hd) hordeLoad(s.hd);
 }
 export function hashWorld(add) {
   if (!W.on) return;
@@ -1272,6 +1318,7 @@ export function hashWorld(add) {
   for (const B of W.props) { add(B.pos.x); add(B.pos.y); add(B.pos.z); add(B.dead ? 1 : 0); add(B.hp === Infinity ? -1 : B.hp); }
   for (const N of W.npcs) { add(N.pos.x); add(N.pos.z); add(N.alive ? 1 : 0); add(N.life); }
   for (const R of W.rockets) { add(R.pos.x); add(R.pos.y); add(R.pos.z); }
+  hordeHash(add);
 }
 // HUD helpers
 export function vehicleHud(F) {
@@ -1280,6 +1327,7 @@ export function vehicleHud(F) {
   return `${V.def.name} ${Math.max(0, Math.ceil(V.hp))}/${V.def.hp}` + (st.gun === 'tau' ? (V.charge > 0 ? `  ·  charge ${Math.round(100 * V.charge / GUNS_V.tau.chargeMax)}%` : '  ·  LMB fire, hold RMB charge') : st.gun ? '  ·  LMB chaingun' : '');
 }
 export function usePrompt(F) {
+  if (H.on) return hordePrompt(F);
   if (!W.on || F.dying) return null;
   if (F.state === 'ride') return 'G: get out';
   const P = FIGHTERS.find(C => C.ft === F); if (!P) return null;

@@ -153,7 +153,9 @@ Object.assign(MARTH_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistL' }), bthrow: fromFD('bthrow', { grip: 'fistL' }),
   uthrow: fromFD('uthrow', { grip: 'fistL' }), dthrow: fromFD('dthrow', { grip: 'fistL', slam: true }),
 }));
-M.fthrow.throw.f = 11; M.bthrow.throw.f = 12; M.uthrow.throw.f = 12; M.dthrow.throw.f = 15;
+// Release frames: each throw script's release command (PlMs.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 14, bthrow: 7, uthrow: 12, dthrow: 14 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 // ---------- Arena: the Shield's parry (left click with his Shield out; arena.js actions) ----------
 // On his Counter motion: 3 frames of startup (a white flash, his Counter sound as the window opens), then it catches
 // anything for 28 frames (frames 4-31, as long as Mario's Cape's reflect window, 6-33): projectiles and bullets go back

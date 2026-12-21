@@ -5,6 +5,7 @@
 // Specials follow Melee's code (decomp ft/kinds/ftMario) and PlMr.dat (special attributes ftMario_DatAttrs, below):
 //   Fireball (ftmariospecialn.c + it/kinds/itmariofireball.c), Cape (ftmariospecials.c), Super Jump Punch
 //   (ftmariospecialhi.c), Mario Tornado (ftmariospeciallw.c). Nothing is borrowed from Luigi's hand-written specials.
+import { handFx } from '../fighter/efspawn.js';
 import { S } from '../state.js';
 import { IN, took } from '../core/input.js';
 import { FT, fwdX, fwdZ } from '../fighter/state.js';
@@ -64,6 +65,7 @@ function fireball() {
   if (!(S.arena && arenaAimDir(_o, _d))) _d.set(fwdX(), 0, fwdZ());
   _d.y = 0; if (_d.lengthSq() < 1e-6) _d.set(fwdX(), 0, fwdZ());
   fireItemShot(11, _o, _d.normalize());
+  handFx(0x47A, 11);   // ftMr_SpecialN_ItemFireSpawn: 1146 on L1stNb
 }
 M.nspecial.tick = () => { fireball(); return false; };
 M.nspecialAir.tick = () => { fireball(); return false; };
@@ -153,9 +155,8 @@ Object.assign(MARIO_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
-// Release frames (grabs.js launches on throw.f; without them nothing was thrown): PlMr.dat's throw scripts have no
-// release command (the throw code lets go), so each is the frame its throw effect fires (gfx 1300; dthrow's slam 1301),
-// which is the release on Falcon's and Ganondorf's scripts (11 / 12 / 11)
-M.fthrow.throw.f = 12; M.bthrow.throw.f = 44; M.uthrow.throw.f = 18; M.dthrow.throw.f = 18;
+// Release frames: each throw script's release command (PlMr.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 12, bthrow: 44, uthrow: 18, dthrow: 18 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 nameMoves(MARIO_MOVES);
 export const MARIO_ROOTV = { uspecial: 'apply', uspecial_air: 'apply' };

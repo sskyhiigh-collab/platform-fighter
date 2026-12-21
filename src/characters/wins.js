@@ -64,9 +64,9 @@ const luigi = win([
   [72, { hP: 0.32, lean: 0.12, aLf: 0.2, aRf: 0.2, aLo: 0.1, aRo: 0.1, aLe: 0.3, aRe: 0.3, lRf: -0.1, lRk: 0.3 }],
   [82, { hP: 0.32, lean: 0.12, aLf: 0.2, aRf: 0.2, aLo: 0.1, aRo: 0.1, aLe: 0.3, aRe: 0.3, lRf: 0.35, lRk: 0.6, lRo: -0.1 }],
   [94, { y: -0.14, lLf: 0.6, lLk: 1.0, lRf: 0.6, lRk: 1.0, aLo: 0.3, aRo: 0.3 }],
-  [106, { y: 0.2, spin: Math.PI, aLo: 1.45, aRo: 1.45, aLe: 0.1, aRe: 0.1, lLf: 0.4, lLk: 0.9, lRf: -0.3, lRk: 0.6, hP: -0.2 }],
-  [120, { spin: TAU, aLo: 1.4, aRo: 1.4, aLe: 0.1, aRe: 0.1 }],
-  [138, { spin: TAU, aRf: 1.45, aRe: 1.3, aRo: -0.15, aLf: 0.1, aLo: 1.0, aLe: 0.3, lean: -0.08, hP: 0.05, tY: 0.2, lLo: 0.1, lRo: 0.15 }],
+  [106, { y: 0.2, aLo: 1.45, aRo: 1.45, aLe: 0.1, aRe: 0.1, lLf: 0.4, lLk: 0.9, lRf: -0.3, lRk: 0.6, hP: -0.2 }],
+  [120, { aLo: 1.4, aRo: 1.4, aLe: 0.1, aRe: 0.1 }],
+  [138, { aRf: 1.45, aRe: 1.3, aRo: -0.15, aLf: 0.1, aLo: 1.0, aLe: 0.3, lean: -0.08, hP: 0.05, tY: 0.2, lLo: 0.1, lRo: 0.15 }],
 ], (o, t) => { o.tY += Math.sin(t * 0.09) * 0.08; });
 
 export const WINS = { falcon, fox, marth, dk, luigi };   // Link plays his own victory clips

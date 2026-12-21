@@ -1,0 +1,4 @@
+// Character index 18 (skin18): attributes and grabs/throws, generated from "attributes_skin18.json" and "throws_skin18.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const IKE_ATTR = {"weight":114.0,"gravity":0.11800000071525574,"fallSpeed":2.049999952316284,"fastFallSpeed":2.9000000953674316,"walkSpeed":0.8799999952316284,"runSpeed":1.2799999713897705,"initialDash":1.4500000476837158,"initialDashSpeed":1.4500000476837158,"dashFrames":12,"traction":0.07999999821186066,"airFriction":0.009999999776482582,"airSpeed":0.8199999928474426,"airAccelerationBase":0.03999999910593033,"airAccelerationAdditional":0.009999999776482582,"jumpSquat":5,"jumpHeight":22.415253171989967,"shortHopHeight":14.5021189299552,"doubleJumpHeight":17.35837186827274,"emptyLandingLag":4,"canWallJump":false,"jumpHInitial":1.0,"jumpHMax":1.75,"maxJumps":2,"djumpHMul":1.0};
+export const IKE_THROWS = {};

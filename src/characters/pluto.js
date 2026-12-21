@@ -146,6 +146,8 @@ Object.assign(PLUTO_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
-M.fthrow.throw.f = 12; M.bthrow.throw.f = 11; M.uthrow.throw.f = 26; M.dthrow.throw.f = 22;
+// Release frames: each throw script's release command (PlLk.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 16, bthrow: 16, uthrow: 27, dthrow: 28 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 nameMoves(PLUTO_MOVES);
 export const PLUTO_ROOTV = { uspecial_air: 'strip' };

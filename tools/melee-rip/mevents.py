@@ -10,6 +10,8 @@
 #   ['iasa']         Allow Interrupt
 #   ['gfx', id, bone, x, y, z]  Graphic Effect (bone: the fighter's joint index; offsets in Melee units)
 #   ['sgfx', id]     Sound and Graphic Effect's graphic
+#   ['hlv', bone, damage, level]  Create Hitbox's Hit SFX Severity (the hit spark's extra 1007 at level 1+)
+#   ['tf1']          Set flag 0x2210 to 10 (fp->throw_flags b1: the move's code makes an effect, e.g. Falcon Punch's fire)
 #   ['aura', id, frames], ['color', id, frames]   Body Aura, Color Animation (ftCo colour animations)
 #   ['throw']        Projectile Flag (fp->throw_flags: the move's code spawns its article)
 #   ['trail', on]    Sword Trail; ['rev']  Reverse Direction; ['self', dmg] Self Damage
@@ -18,7 +20,7 @@ from mlib import *
 import ftcmd
 from parts import parts
 ID = sys.argv[1]; GAME = r'C:/Users/shaya/Documents/apollo/feebling game'
-KIND = {'Fx': 1, 'Ca': 2, 'Dk': 3, 'Sk': 7, 'Lk': 6, 'Pk': 12, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18, 'Fc': 22, 'Mr': 0, 'Ns': 8, 'Pe': 9, 'Gn': 25}[CODE]
+KIND = {'Fx': 1, 'Ca': 2, 'Dk': 3, 'Sk': 7, 'Lk': 6, 'Pk': 12, 'Ss': 13, 'Pr': 15, 'Lg': 17, 'Ms': 18, 'Fc': 22, 'Mr': 0, 'Ns': 8, 'Pe': 9, 'Gn': 25, 'Gkp': 5}.get(CODE, CODE)   # (Gkp: Giga Bowser, Bowser's bones: see fd_game.py)
 P2J_L = list(parts(KIND).values())
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mrip.py'), encoding='utf-8').read()
 exec(src[src.index('ACT = {'):src.index('def src_of')])
@@ -56,6 +58,11 @@ def events(k, total):
             elif name == 'Revert Models': ev.append([f, 'revert'])
             elif name == 'Character Invisibility': ev.append([f, 'hide', prm['Flag']])
             elif name == 'Allow Interrupt': ev.append([f, 'iasa'])
+            elif name == 'Create Hitbox':   # its SFX severity, for the hit spark (ftcoll.c): [f, 'hlv', bone, damage, level]
+                b = prm['Bone']
+                if prm.get('Use Common Bone IDs'): b = P2J_L[b] if b < len(P2J_L) else b
+                ev.append([f, 'hlv', b, prm['Damage'], prm['Hit SFX Severity']])
+            elif name == 'Set flag 0x2210 to 10': ev.append([f, 'tf1'])   # throw_flags b1 (ftAction_80071908): e.g. Falcon / Warlock Punch's fire
             elif name == 'Projectile Flag': ev.append([f, 'throw'])   # fp->throw_flags b0: the code spawns its article
             elif name == 'Graphic Effect':
                 b = prm['Bone ID']

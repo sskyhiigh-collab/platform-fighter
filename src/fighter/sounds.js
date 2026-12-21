@@ -4,10 +4,13 @@ import { SOUNDS_COMMON, ac, sfx, sfxCue, sfxStop, sfxWhoosh } from '../core/audi
 import { FT } from './state.js';
 import { CHARS } from './registry.js';
 
+// Melee's 1P stage-clear jingle (audio/ff_1p01.hps, decoded to .wav): the Horde's results screen (horde-boss.js fakeRes)
+export const STAGE_CLEAR = 'victory/melee-stage-clear';
 // Every file any table names, so they can be loaded (and packed for the Artifact) up front
 export const SOUND_FILES = () => {
   const out = new Set(Object.values(SOUNDS_COMMON).flat());
-  for (const c of Object.values(CHARS)) { if (c.victory) out.add(c.victory); if (c.announce) out.add('narrator/' + c.announce); }   // fanfares, the narrator's names
+  for (const id of [144, 145, 158]) out.add('melee-common/' + id);   // the colour animations' sounds (colanim.js op 22; tools/melee-rip/mcolsnd.py)
+  out.add(STAGE_CLEAR); for (const c of Object.values(CHARS)) { if (c.victory) out.add(c.victory); if (c.announce) out.add('narrator/' + c.announce); }   // fanfares, the narrator's names
   for (const t of Object.values(CHARS).map(c => c.sounds).filter(t => t && t.dir)) {
     const add = f => out.add(t.dir + '/' + f);
     for (const k of ['grunt', 'damage', 'damageFly', 'die', 'dodge', 'djump', 'jump', 'smash', 'ledge', 'tech', 'charge']) (t[k] || []).forEach(add);

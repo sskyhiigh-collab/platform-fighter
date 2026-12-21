@@ -28,7 +28,7 @@ def load_textures(paths):
             i = d.find(b'NUTC', i + 4)
     return T
 
-def build(model_path, tex_paths, scale=1.0, only=None, skip_fail=True):
+def build(model_path, tex_paths, scale=1.0, only=None, skip_fail=True, skin=None):   # skin(bi, sk, d, b, src): per vertex (joints, weights) (pilot2glb.py)
     d = read(model_path)
     TEX = load_textures(tex_paths)
     bins, views, accs, meshes, nodes, mats, images, textures, samplers = bytearray(), [], [], [], [], [], [], [], []
@@ -48,6 +48,7 @@ def build(model_path, tex_paths, scale=1.0, only=None, skip_fail=True):
             td, e = TEX[h['tex']]
             try:
                 img = nut.decode(td, e); buf = io.BytesIO(); Image.fromarray(img, 'RGBA').save(buf, 'PNG')
+                m['extras']['amin'] = int(img[..., 3].min())   # (the texture's least alpha: 255 opaque, 0 a cut-out, between: a soft overlay)
                 images.append({'bufferView': view(buf.getvalue()), 'mimeType': 'image/png'})
                 textures.append({'source': len(images) - 1, 'sampler': 0}); m['pbrMetallicRoughness']['baseColorTexture'] = {'index': len(textures) - 1}
                 if h['blend']: m['alphaMode'] = 'BLEND'; m['extras']['blend'] = h['blend']   # (shadow / cloud-shadow overlays)
@@ -62,12 +63,12 @@ def build(model_path, tex_paths, scale=1.0, only=None, skip_fail=True):
           except Exception as ex: fails.append((bi, sk, str(ex))); continue
           if not tris: continue
           has_n = bool(N); has_c = bool(C); nuv = len(T)
-          vmap, pos, nrm, col, idx = {}, [], [], [], []
+          vmap, pos, nrm, col, idx, src = {}, [], [], [], [], []
           uvs = [[] for _ in range(nuv)]
           for t in tris:
               for v in t:
                   if v not in vmap:
-                      vmap[v] = len(pos); k = 0
+                      vmap[v] = len(pos); k = 0; src.append(v[0])
                       pos.append(P[v[k]]); k += 1
                       if has_n: nrm.append(N[v[k]]); k += 1
                       if has_c: col.append(C[v[k]]); k += 1
@@ -83,18 +84,21 @@ def build(model_path, tex_paths, scale=1.0, only=None, skip_fail=True):
               ca = np.array(col, np.float32) / 255
               if h['lit']: ca[:, :3] = np.minimum(1, ca[:, :3] * 2)
               attrs['COLOR_0'] = acc(ca, 'VEC4')
+          if skin:
+              J, W = skin(bi, sk, d, b, src)
+              attrs['JOINTS_0'] = acc(np.array(J, np.uint16), 'VEC4', 5123); attrs['WEIGHTS_0'] = acc(np.array(W, np.float32), 'VEC4')
           ia = acc(np.array(idx, np.uint32), 'SCALAR', 5125, 34963)
           uvacc = {}
           # one primitive per texture layer, each on its own uv set: the first opaque (or a lone overlay), the rest blended
-          # over it. A layer with flags bit 0x100 (0x181, 0x281, 0x500) is a reflection map: extras.env, drawn sphere-mapped
+          # over it. A layer with flags bits 0x300 (0x181, 0x281, 0x500) is a reflection map: extras.env, drawn sphere-mapped
           # from the normals in the game (MeshMatcapMaterial), its uvs unused.
           for j, l in enumerate(h['layers'] or [None]):
               hl = dict(h)
-              if l: hl.update(tex=l['tex'], bm=l['bm'], overenv=False, layer=j, env=bool(l['flags'] & 0x100), scroll=l.get('scroll'))
+              if l: hl.update(tex=l['tex'], bm=l['bm'], overenv=False, layer=j, env=bool(l['flags'] & 0x300), scroll=l.get('scroll'))
               hl['blend'] = int(hl['bm'][:2], 16) if hl['bm'] else 0
               pa_ = dict(attrs)
               if nuv:
-                  u = min(j, nuv - 1)
+                  u = l['uv'] if l and l['uv'] < nuv else min(j, nuv - 1)   # (the layer's own uv set: material entry +0x19)
                   if u not in uvacc: uvacc[u] = acc(np.array(uvs[u], np.float32), 'VEC2')
                   pa_['TEXCOORD_0'] = uvacc[u]
               prims.append({'attributes': pa_, 'indices': ia, 'material': material(hl)})

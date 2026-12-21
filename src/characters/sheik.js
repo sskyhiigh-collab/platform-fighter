@@ -10,6 +10,7 @@
 //     ride its links; here it is a straight chain (the tether's look) with the hits spread along it.
 //   Vanish: ported from ftseakspecialhi.c (see its section below).
 //   Transform: Zelda isn't in the game, so it plays her transform motion and she stays Sheik.
+import { worldFx } from '../fighter/efspawn.js';
 import { S } from '../state.js';
 import { IN, held, took } from '../core/input.js';
 import { FT, friction, fwdX, fwdZ, setState } from '../fighter/state.js';
@@ -71,6 +72,7 @@ function shootNeedle() {
   _o.set(FT.pos.x + fwdX() * fx, FT.pos.y + fy, FT.pos.z + fwdZ() * fx);
   if (!(S.arena && arenaAimDir(_o, _d))) { const dn = g ? 0 : -0.7071, h = Math.sqrt(1 - dn * dn); _d.set(fwdX() * h, dn, fwdZ() * h); }
   fireItemShot(7, _o, _d.normalize(), 0);
+  worldFx(0x503, _o);   // shootNeedles: 1283 where the needle starts
   FT.skN--; charSfx('270140');
 }
 for (const s of ['', 'Air']) {
@@ -187,5 +189,8 @@ Object.assign(SHEIK_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
+// Release frames: each throw script's release command (PlSk.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 24, bthrow: 20, uthrow: 23, dthrow: 36 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 nameMoves(SHEIK_MOVES);
 export const SHEIK_ROOTV = {};

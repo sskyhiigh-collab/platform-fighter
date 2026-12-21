@@ -114,7 +114,7 @@ export function loadFighterModel(id, path, skin = 0) {
       const tip = new THREE.Object3D(); tip.position.set(9.6, 0, 0); sw.add(tip);
       bone(RG.sword).add(sw); G.bones.tipR = tip;
     }, () => console.info(CHARS[id].swordModel + ' not loaded'));
-    // held props (CHARS[id].props: [{ model, bone, show(FT) }]): each model is authored in its bone's own space;
+    // held props (CHARS[id].props: [{ model, bone, show(FT), look(o, FT) (each frame it shows: Peach's turnip faces) }]): each model is authored in its bone's own space;
     // fighter.js shows or hides them every frame. article: a Melee article held as Melee holds it (it_80274F48 pins its
     // bone_attach_id joint, `attach`, default 1, to the bone: every joint from the root down to it loses its own offset
     // and turn; article = the root's scale relative to the bone)
@@ -126,7 +126,7 @@ export function loadFighterModel(id, path, skin = 0) {
         const r = o.getObjectByName('joint_00'); if (r) r.scale.setScalar(p.article);
       }
       o.traverse(m => { m.userData.glb = true; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; [].concat(m.material).forEach(brighten); } });
-      o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show, anim: p.anim, joints: {} });
+      o.visible = false; bone(p.bone).add(o); G.props.push({ o, show: p.show, anim: p.anim, look: p.look, joints: {} });
     }, () => console.info(p.model + ' not loaded'));
     G.hipScale = G.hipBone.getWorldPosition(new THREE.Vector3()).y / 0.62;   // Feebling's hip height is 0.62 m
     model.scale.setScalar(s); model.position.y = -y0 * s;
@@ -150,7 +150,7 @@ export function loadFighterModel(id, path, skin = 0) {
     shareSkeleton(model);
     cullSphere(model, s);
     addOutline(G);
-    addLod(G, model, path);
+    if (!CHARS[id].noLod) addLod(G, model, path);   // (noLod: no -lo.glb, the full model at any distance: Giga Bowser)
     G.byIdx = []; model.traverse(o => { const mm = /^joint_(\d+)$/.exec(o.name); if (mm && o.isBone) G.byIdx[+mm[1]] = o; });   // hitboxes name bones by index
     const done = () => {
       if (!mine()) return;
@@ -175,7 +175,20 @@ export function loadFighterModel(id, path, skin = 0) {
 // matcap of that texture; all are brightened, and the ones that glow join G.mats (hit flashes)
 function prepMesh(G, o) {
   const x = o.material; if (!Array.isArray(x) && x.userData && x.userData.matcap && x.map) o.material = new THREE.MeshMatcapMaterial({ name: x.name, matcap: x.map, skinning: true, transparent: x.transparent, opacity: x.opacity });
+  // Melee's specular render mode (mrip MSPEC=1: extras.spec, the material's shininess; Giga Bowser's glossy hide): Phong,
+  // white highlights, its bump (normal map) kept
+  if (!Array.isArray(x) && x.userData && x.userData.spec && !x.userData.matcap) o.material = new THREE.MeshPhongMaterial({ name: x.name, map: x.map, normalMap: x.normalMap, color: x.color, skinning: true,
+    shininess: x.userData.spec, specular: new THREE.Color(0x333333), transparent: x.transparent, opacity: x.opacity, alphaTest: x.alphaTest, side: x.side });
+  if (!Array.isArray(x) && x.userData && x.userData.bumpUv && o.material.normalMap && o.geometry.attributes.uv2) o.material.onBeforeCompile = bumpUv2;
   for (const m of [].concat(o.material)) { brighten(m); if (m.emissive && !G.mats.includes(m)) G.mats.push(m); }
+}
+// a bump layer on its own UV set (mrip extras.bumpUv: Giga Bowser's hide, TEXCOORD_1, read by three.js as 'uv2'): r128's
+// normal map only reads the colour map's UVs, so its two chunks are rewritten to read uv2
+function bumpUv2(s) {
+  s.vertexShader = 'attribute vec2 uv2;\nvarying vec2 vUvB;\n' + s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n  vUvB = uv2;');
+  s.fragmentShader = 'varying vec2 vUvB;\n' + s.fragmentShader
+    .replace('#include <normalmap_pars_fragment>', THREE.ShaderChunk.normalmap_pars_fragment.replace(/vUv\b/g, 'vUvB'))
+    .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace(/vUv\b/g, 'vUvB'));
 }
 // ---------- Melee's low-poly model (LOD): <model>-lo.glb (mrip MLOD=1), on the same bones ----------
 // Melee draws distant fighters with a low-poly model kept in each costume file. Its meshes are bound to the fighter's own

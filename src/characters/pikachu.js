@@ -4,6 +4,7 @@
 // Specials follow Melee's code (decomp ft/kinds/ftPikachu) and PlPk.dat (special attributes ftPikachu +0x0-0xDC):
 //   Thunder Jolt, Skull Bash, Quick Attack (and its stretch) and Thunder: ported from the decomp's ftpikachuspecial*.c;
 //     see each one's section below.
+import { quickAttackFx, thunderCloud } from '../fighter/efspawn.js';
 import { S } from '../state.js';
 import { IN, held, took } from '../core/input.js';
 import { FT, friction, fwdX, fwdZ, setState } from '../fighter/state.js';
@@ -196,6 +197,7 @@ for (const s of ['', 'Air']) {
 M.uspecialDash.offEdge = keep('uspecialDashAir'); M.uspecialDashAir.onLand = keep('uspecialDash');
 M.uspecialDashEnd.offEdge = keep('uspecialDashEndAir');
 M.uspecialZip.tick = f => {
+  quickAttackFx(f >= QA.zipF);   // Melee's 1012 along the zip (efspawn.js)
   if (f === 1) {
     const d = qaDir() || { x: 0, y: 1, z: 0, mag: 1, yaw: FT.yaw };
     if (d.x || d.z) FT.yaw = d.yaw;
@@ -246,7 +248,7 @@ for (const s of ['', 'Air']) {
   M['dspecial' + s].then = () => 'dspecialLoop' + s;
   M['dspecialLoop' + s].total = M['dspecialLoop' + s].iasa = 1e9;
   M['dspecialLoop' + s].tick = () => {
-    if (FT.evThrow && !FT.pkBolt) { FT.evThrow = 0; FT.pkBolt = 1; FT.pkStruck = 0; _o.set(FT.pos.x, FT.pos.y + U(TH2.drop), FT.pos.z); fireItemShot(9, _o, _d.set(0, -1, 0)); }
+    if (FT.evThrow && !FT.pkBolt) { FT.evThrow = 0; FT.pkBolt = 1; FT.pkStruck = 0; _o.set(FT.pos.x, FT.pos.y + U(TH2.drop), FT.pos.z); fireItemShot(9, _o, _d.set(0, -1, 0)); thunderCloud(); }
     if (FT.pkBoltHit) { thActionable(); return true; }
     if (cmdVar(0)) { startMove('dspecialEnd' + (FT.grounded ? '' : 'Air')); return true; }
     if (FT.pkStruck) { FT.pkStruck = 0; startMove('dspecialHit' + (FT.grounded ? '' : 'Air')); if (!FT.grounded) FT.vel.y = U(TH.up); return true; }
@@ -282,5 +284,8 @@ Object.assign(PIKACHU_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
+// Release frames: each throw script's release command (PlPk.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 29, bthrow: 30, uthrow: 20, dthrow: 20 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 nameMoves(PIKACHU_MOVES);
 export const PIKACHU_ROOTV = {};

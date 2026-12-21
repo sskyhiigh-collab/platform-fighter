@@ -99,7 +99,7 @@ def tracks(ao):     # AObjDesc -> (end, loop, {type: per-frame values})
     while f is not None:
         ln = a.u32(f + 4); start = struct.unpack_from('>f', a.data, f + 8)[0]; typ, fv, fs = a.data[f + 0xC], a.data[f + 0xD], a.data[f + 0xE]
         d = a.ptr(f + 0x10)
-        if d is not None and ln:
+        if d is not None and ln and typ != 40:   # 40: particle keys (raw words, read below), not values
             v = sample_track(decode_keys(a.data[d:d + ln], fv, fs), max(end, 1))
             if start > 0: k = int(round(start)); v = np.concatenate([np.full(k, v[0]), v])[:len(v)]
             elif start < 0:   # fobj.c: time starts at startframe and nothing applies until it reaches 0: the track waits -start frames
@@ -146,10 +146,15 @@ for gi in GOBJS:
     for i, j in enumerate(JS):
         nodes.append({'name': 'g%d_j%d' % (gi, i), 'translation': [float(x) for x in j['T']], 'rotation': eul2q_arr(np.array(j['R'])).tolist(), 'scale': [float(x) for x in j['S']],
                       'children': [base + k for k in KIDS[i]], 'extras': {'hidden': hidden[i]}})
+        if j['flags'] & 0x20:   # JOBJ_PTCL: no DObjs but an HSD_SList of particle refs (bank | id << 6), spawned the first time
+            sl = j['dobj']; L = []   # the joint is drawn (displayfunc.c HSD_JObjDisp -> sptcl callback: efLib_Cb_SPtcl)
+            while sl is not None: v = a.u32(sl + 4); L.append([v & 0x3F, (v >> 6) & 0xFFFFFF]); sl = a.ptr(sl)
+            nodes[-1]['extras']['ptcl'] = L
+    if EF: nodes[base]['extras']['life'] = float(a.f32(desc - 4))   # EF_EffectDesc lifetime (efLib_Create: frames, +1; 0 = none)
     roots.append(base)
     MESH = {}   # (joint, dobj index) -> node index of its mesh, and its TObj
     for ji, jn in enumerate(JS):
-        for k, d in enumerate(hsdinspect.dobjs(a, jn['dobj'])):
+        for k, d in enumerate(hsdinspect.dobjs(a, None if jn['flags'] & 0x4020 else jn['dobj'])):   # PTCL / SPLINE joints have no DObjs
             m = a.ptr(d + 8)
             if m is None: continue
             t = pick_tex(a.ptr(m + 8)); mat = a.ptr(m + 0xC); refl = False
@@ -223,7 +228,7 @@ for gi in GOBJS:
             if not (P and Tri): continue
             P = np.array(P); N = np.array(N)
             if not SK:   # rigid: back into its joint's space (its node goes under that joint)
-                Mi = np.linalg.inv(W[bind]); P = P @ Mi[:3, :3].T + Mi[:3, 3]; N = N @ Mi[:3, :3].T
+                Mi = np.linalg.pinv(W[bind]); P = P @ Mi[:3, :3].T + Mi[:3, 3]; N = N @ Mi[:3, :3].T
             N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
             col = np.array(C, np.float32); tris = np.array(Tri, np.uint32)[:, ::-1].copy()
             mt = {'pbrMetallicRoughness': {'metallicFactor': 0, 'roughnessFactor': 1, 'baseColorFactor': [1, 1, 1, 1]}, 'doubleSided': True, 'extras': {}}
@@ -283,6 +288,23 @@ for gi in GOBJS:
                         ta = a.ptr(ta)
                     e['_info'] = info; mats.append(e)
                 ma = a.ptr(ma); k += 1
+        PT = []   # HSD_A_J_PTCL (track 40) keys: jobj.c calls the dptcl callback (efLib_Cb_DPtcl) with bank | id << 6 as each key
+        for i, aj in enumerate(ajs[:len(JS)]):   # is reached; the key values are raw little-endian words; [joint, effect frame, bank, id]
+            ao = a.ptr(aj + 8); f = a.ptr(ao + 8) if ao is not None else None
+            while f is not None:
+                if a.data[f + 0xC] == 40:
+                    ln = a.u32(f + 4); b = a.data[a.ptr(f + 0x10):][:ln]; q = 0
+                    t = max(0, int(np.ceil(-struct.unpack_from('>f', a.data, f + 8)[0])) - 1)   # fobj.c: time = startframe, +1 an update, keys run once it is >= 0; update 1 is the spawn frame
+                    while q < len(b):
+                        d0 = b[q]; q += 1; op = d0 & 0xF; cnt = ((d0 >> 4) & 7) + 1; sh = 3
+                        while d0 & 0x80: d0 = b[q]; q += 1; cnt += (d0 & 0x7F) << sh; sh += 7
+                        for _ in range(cnt):
+                            v = struct.unpack_from('<I', b, q)[0]; q += 4; w = 0; sh2 = 0
+                            while True:
+                                d1 = b[q]; q += 1; w |= (d1 & 0x7F) << sh2; sh2 += 7
+                                if not d1 & 0x80: break
+                            PT.append(['g%d_j%d' % (gi, i), t, v & 0x3F, (v >> 6) & 0xFFFFFF]); t += w
+                f = a.ptr(f)
         n = int(np.ceil(max(END, 1))); times = np.arange(n + 1, dtype=np.float32) / 60.0
         ch = []; sm = []; vis = []
         def chan(node, path, vals, typ, tol):
@@ -329,8 +351,8 @@ for gi in GOBJS:
                         e[reg] = keys(np.stack([np.clip(fit(tx[k0 + i]), 0, 1) if k0 + i in tx else np.full(n + 1, TV[reg][i]) for i in range(4)], -1), 0.004)
             if len(e) > 1: e['end'] = n; out.append(e)
         LOOP = bool(a.data[LT + si]) if LT is not None else False
-        if ch or out or vis:
-            g.j['animations'].append({'name': 'g%d_a%d' % (gi, si), 'channels': ch, 'samplers': sm, 'extras': {'end': n, 'loop': LOOP, 'mat': out, 'vis': vis}})
+        if ch or out or vis or PT:
+            g.j['animations'].append({'name': 'g%d_a%d' % (gi, si), 'channels': ch, 'samplers': sm, 'extras': {'end': n, 'loop': LOOP, 'mat': out, 'vis': vis, 'ptcl': PT}})
             print('g%d_a%d' % (gi, si), 'end', n, 'loop', LOOP, len(ch), 'channels', len(out), 'material tracks')
     print('g%d' % gi, len(JS), 'joints', sum(1 for k in MESH), 'meshes', 'hidden at rest', sum(hidden))
 if not g.j['animations']: del g.j['animations']
