@@ -12,10 +12,10 @@ export const BIND_ACTS = [
   ['jump', 'Jump', 'Movement', [' ']], ['crouch', 'Fast fall / crouch', 'Movement', ['c']], ['dodge', 'Dodge', 'Movement', ['shift']],
   ['hopMode', 'Short / full hops (air)', 'Movement', ['z']],
   ['atk', 'Attack / fire / parry', 'Combat', ['mouse0']], ['block', 'Alt fire / shield', 'Combat', ['mouse2']], ['smash', 'Smash / aerial', 'Combat', ['q']],
-  ['grab', 'Grab', 'Combat', ['f']], ['airF', 'Forward air', 'Combat', ['q']], ['airU', 'Up air', 'Combat', ['f']], ['airD', 'Down air', 'Combat', ['mouse2']],
+  ['utilt', 'Up tilt', 'Combat', ['f']], ['grab', 'Grab (also Shield + Attack)', 'Combat', ['']], ['airF', 'Forward air', 'Combat', ['q']], ['airU', 'Up air', 'Combat', ['f']], ['airD', 'Down air', 'Combat', ['mouse2']],
   ['ab1', 'Neutral special', 'Abilities', ['e']], ['ab2', 'Side special', 'Abilities', ['r']], ['ab3', 'Up special', 'Abilities', ['x']], ['ab4', 'Down special', 'Abilities', ['v']],
   ['wpn0', 'Melee', 'Weapons', ['1']], ['wpn1', 'Secondary', 'Weapons', ['2']], ['wpn2', 'Pickup', 'Weapons', ['3']], ['reload', 'Reload', 'Weapons', ['t']],
-  ['use', 'Vehicle in / out', 'Weapons', ['g']],
+  ['use', 'Use (vehicles; horde: buy, rebuild, revive)', 'Weapons', ['g']],
   ['board', 'Scoreboard (hold)', 'Other', ['tab']], ['keys', 'Show controls', 'Other', ['o']], ['swap', 'Switch fighter', 'Other', ['k']],
   ['bot', 'Bots', 'Other', ['b']], ['reset', 'Respawn', 'Other', ['enter']], ['hitbox', 'Hitboxes', 'Other', ['h']], ['mute', 'Mute', 'Other', ['m']],
 ];

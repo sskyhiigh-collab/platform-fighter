@@ -9,7 +9,11 @@ for (const id of window.CAP_IDS || ['falcon', 'marth', 'dk']) {   // (set window
   const f = document.getElementById('vF'); f.value = id; f.dispatchEvent(new Event('change')); await sleep(3500);
   const w = document.getElementById('vW'); w.value = '1'; w.dispatchEvent(new Event('change')); await sleep(800);
   const m = S.GLB.model; m.updateMatrixWorld(true);
-  const bones = {}; m.traverse(o => { if (/^joint_/.test(o.name)) bones[o.name] = { q: r6(o.quaternion.toArray()), p: r6(o.position.toArray()), s: r6(o.scale.toArray()) }; });
+  const bones = {}, walk = o => {   // the fighter's own joints only, down joint children from his joint_00: props on his joints (a held item's or the cape's own joint_NN, under their own groups) are skipped
+    if (!/^joint_/.test(o.name)) return;
+    bones[o.name] = { q: r6(o.quaternion.toArray()), p: r6(o.position.toArray()), s: r6(o.scale.toArray()) };
+    o.children.forEach(walk);
+  }; walk(m.getObjectByName('joint_00'));
   const gun = GUNS[id].bone ? S.GLB.heldGun : B.fRoot.userData.guns[id]; gun.updateMatrixWorld(true);   // (bone: a Melee article on a hand joint)
   const inv = new T3.Matrix4().copy(m.matrixWorld).invert(), out = { bones };
   const file = GUNS[id].model;   // a .glb gun: its scene as loaded (procedural guns' meshes carry userData.glb too, so ask GUNS)

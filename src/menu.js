@@ -85,11 +85,22 @@ function pickMap(id) {
   for (const b of mapList.querySelectorAll('[data-map]')) b.setAttribute('aria-pressed', String(b.dataset.map === id));
   setBar(MODES[gameMode].maps[id].text);
   showPrev(id);
-  NET.mode = gameMode; NET.map = gameMode === 'arena' ? id : NET.map || 'foundry';   // a room created now starts in this mode and map (the host can still change them)
+  roomMode();   // a room created now starts in this mode and map (the host can still change them)
   save();
 }
 // Platform and 2D are phased out (2026-12-04): their code and the #mmOther markup stay, but nothing opens them and a
 // saved choice of either goes back to Arena.
+// Primid Horde's difficulty (horde.js DIFFS): Endless, or a round cap
+export let hordeDiff = 'endless';
+const hordeDiffEl = $('hordeDiff');
+// A room created from here: Primid Horde is an Arena room with the horde game mode (online.js GAMEMODES.horde)
+function roomMode() {
+  const h = gameMode === 'horde';
+  NET.mode = h ? 'arena' : gameMode; NET.map = gameMode === 'arena' || h ? gameMap : NET.map || 'foundry';
+  if (h) NET.gm = 'horde'; else if (NET.gm === 'horde') NET.gm = 'ffa';
+  NET.hdiff = hordeDiff;
+}
+for (const b of hordeDiffEl.querySelectorAll('[data-diff]')) b.addEventListener('click', () => { hordeDiff = b.dataset.diff; NET.hdiff = hordeDiff; for (const o of hordeDiffEl.children) o.setAttribute('aria-pressed', String(o === b)); });
 const otherEl = $('mmOther'), otherBtn = $('otherBtn'), OTHER = new Set(['platform', '2d']);
 if (OTHER.has(gameMode)) { gameMode = 'arena'; gameMap = 'foundry'; }
 function showOther(on) {   // "Other": Platform and 2D side view
@@ -104,6 +115,9 @@ function showMaps(on) {   // the second step: this mode's maps, Training / Creat
   modesEl.hidden = on || sub; otherEl.hidden = on || !sub; mapsEl.hidden = !on;
   tabEl.textContent = on ? 'Map' : sub ? 'Other' : 'Game mode';
   otherBtn?.setAttribute('aria-pressed', String(sub));
+  hordeDiffEl.hidden = !on || gameMode !== 'horde';
+  $('soloBtn').hidden = !on || gameMode !== 'horde';
+  $('bossTest').hidden = !on || gameMode !== 'horde';   // (Boss test: straight into the Research Facility's boss fight)   // (Primid Horde played alone, rounds and all; Training is its sandbox)
   if (!on) { setBar(MODES[gameMode].text); showPrev(null); return; }
   // Stage select: an icon per map (its preview still, cropped square), Melee's stages on top and the test maps
   // (Foundry, Red Mesa) on their own row below; the picked map's name and full still show in the side panel
@@ -118,7 +132,7 @@ function pickMode(m) {
 for (const b of modeBtns) b.addEventListener('click', () => pickMode(b.dataset.gm));
 $('mapBack').addEventListener('click', () => showMaps(false));
 for (const b of modeBtns) b.setAttribute('aria-pressed', String(b.dataset.gm === gameMode));
-NET.mode = gameMode; NET.map = gameMode === 'arena' ? gameMap : 'foundry';
+roomMode();
 showMaps(false);
 
 // ---------- Options: volume (master, music, sound effects), the same sliders in the main menu and the pause menu ----------
@@ -133,7 +147,7 @@ for (const box of document.querySelectorAll('[data-vol]'))
     row.append(name, inp, val); box.append(row); volInputs.push(inp);
   }
 // ...and toggles for the hit, kill and hurt sounds
-const OPT_ROWS = [['hit', 'Hit sound'], ['kill', 'Kill sound'], ['hurt', 'Hurt sound']];
+const OPT_ROWS = [['hit', 'Hit sound'], ['kill', 'Kill sound'], ['hurt', 'Hurt sound'], ['subs', 'Voice subtitles']];
 const optInputs = [];
 for (const box of document.querySelectorAll('[data-vol]'))
   for (const [k, label] of OPT_ROWS) {
@@ -301,6 +315,10 @@ function achPanel() {
   b.classList.toggle('locked', !open); b.setAttribute('aria-pressed', String(S.skin === i));
   b.title = open ? 'Use ' + s.name : 'Locked: preview ' + s.name + ' (complete all three achievements to use it)';
 }
+// the ACHIEVEMENTS button drops the list down under it, and hides it again
+$('fbAchBtn').addEventListener('click', () => {
+  const open = fbox.classList.toggle('ach-open'); $('fbAchBtn').setAttribute('aria-expanded', String(open));
+});
 $('fbSkin').addEventListener('click', () => {
   const i = achIx(), s = skinsOf(S.charId)[i]; if (!s) return;
   if (S.skin === i) { const n = savedSkin(S.charId); setCharacter(S.charId, n === i ? 0 : n); }   // (clicked again: back to the saved skin)

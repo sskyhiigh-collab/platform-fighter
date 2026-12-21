@@ -70,8 +70,13 @@ export const MODE_TEXT = {
   get arena() { return arenaFlavor(); },
   platform: 'Melee-style fighting on a floating stage. Training: the dummy. Online: 3 stocks.',
   '2d': 'The same fighters side-on. Online: 3 stocks.',
+  get horde() { return arenaFlavor(); },   // (the main screen shows only the random splash text, as Arena)
 };
 export const MAP_TEXT = {
+  horde: {
+    research: { name: 'The Research Facility', text: 'The Subspace Army\'s Research Facility: a containment lobby, a two-storey main lab, the Cargo Bay and the Reactor, in a loop, and the Exit: open every other door to buy it before the final round. 1-4 players.' },
+    fortress: { name: 'Primid Test Map 1', text: 'The first Primid Horde test map: Battlefield\'s ruins ringed by Final Destination\'s hall, Yoshi\'s Story\'s workshop and Pokémon Stadium\'s concourse. 1-4 players.' },
+  },
   arena: {
     foundry: { name: 'Foundry', text: 'Test map. Get a feel for the movement.' },
     testrange: { name: 'Test Range', text: 'Flat test map: every weapon and power-up, a garage with two of each vehicle, ramps, platforms and a wall-run lane.' },

@@ -15,9 +15,13 @@ for (let i = 4; i < 32; i++) COLORS.push(`hsl(${(i * 137.5 + 20) % 360}, ${i % 2
 // each other; outlines, name tags and the scoreboard take the team's colour.
 export const TEAM_COLORS = ['#ff3b30', '#2f86ff'], TEAM_NAMES = ['Red', 'Blue'];
 export const teamOf = s => NET.on && NET.teams && NET.phase !== 'lobby' && s != null && NET.teams[s] >= 0 ? NET.teams[s] : -1;
-export const allies = (a, b) => a != null && b != null && a !== b && teamOf(a) >= 0 && teamOf(a) === teamOf(b);
-export const colorOf = s => { const t = teamOf(s); return t >= 0 ? TEAM_COLORS[t] : COLORS[s]; };
+// FOE.slot: the Primid Horde's boss fighter (arena/horde-boss.js, Giga Bowser): on nobody's side
+export const FOE = { slot: -1 };
+export const allies = (a, b) => a != null && b != null && a !== b && (S.horde ? a !== FOE.slot && b !== FOE.slot : teamOf(a) >= 0 && teamOf(a) === teamOf(b));   // (Primid Horde: everyone's on one side)
+export const HORDE_PC = '#26282d';   // (Primid Horde: every player near-black grey)
+export const colorOf = s => { if (S.horde) return HORDE_PC; const t = teamOf(s); return t >= 0 ? TEAM_COLORS[t] : COLORS[s]; };
 // The other fighters count unless they're intangible (dodging, respawning) or out; the dummy only offline
+import { hurtGap } from './hurtboxes.js';
 export function targets() {
   const out = NET.on || S.arena ? [] : [DM];
   if (NET.on && NET.phase !== 'match') return out;
@@ -27,7 +31,8 @@ export function targets() {
 // A point (with reach r) against a target's body: an upright capsule from 0.4 m to 1.4 m above its feet
 // The hurtbox: a vertical segment through the body (0.4-1.4 m on a 1.72 m fighter), scaled with the fighter's height
 // and widened in step, so a big fighter is hittable all the way up
-export function touches(T, p, r) {
+export function touches(T, p, r, grab) {
+  if (T.hurt) return hurtGap(T, p, grab) < r - 0.42;   // a fighter with Melee hurtboxes (hurtboxes.js): its bone capsules; r carries the old body radius (0.42) on top of the hitbox's own reach
   const k = T.ft && T.charId && CHARS[T.charId] ? (CHARS[T.charId].height || 1.72) / 1.72 : 1;
   const hy = Math.max(T.pos.y + 0.4 * k, Math.min(T.pos.y + 1.4 * k, p.y));
   const dx = p.x - T.pos.x, dy = p.y - hy, dz = p.z - T.pos.z, rr = r + 0.42 * (k - 1);

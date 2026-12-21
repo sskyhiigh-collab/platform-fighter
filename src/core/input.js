@@ -157,7 +157,7 @@ function arenaKey(k, e) {
     if (!aimedAerials() && A.includes('smash')) { fPress('airF'); A.splice(A.indexOf('smash'), 1); }
   }
   else if (FT.state === 'jumpsquat') for (const a of A) if (AIR.includes(a)) fPress(a);   // pressed in jump squat: buffered into the aerial once airborne
-  for (const a of A) if (BIT[a] && !AIR.includes(a)) { fPress(a); if (a.startsWith('ab')) fPress('spec'); }   // an ability is also a special press (chains, rocket boosts)
+  for (let a of A) { if (a === 'utilt') a = 'upMod'; if (BIT[a] && !AIR.includes(a)) { fPress(a); if (a.startsWith('ab')) fPress('spec'); } }   // an ability is also a special press (chains, rocket boosts); the Up tilt bind rides the upMod bit (the 32-bit frame mask is full)
 }
 export const arenaHooks = {};   // arena/arena.js fills these in (reset, bot, swap)
 const BIT = {}; ACTS.forEach((a, i) => { BIT[a] = 1 << i; });
@@ -184,6 +184,8 @@ function liveHeld(a, mag) {
     case 'spec': return isHeld(keys, 'ab1') || isHeld(keys, 'ab2') || isHeld(keys, 'ab3') || isHeld(keys, 'ab4');
     case 'specUp': return isHeld(keys, 'ab3');
     case 'specDown': return isHeld(keys, 'ab4');
+    case 'upMod': return isHeld(keys, 'utilt');
+    case 'use': return isHeld(keys, 'use') || !!PAD.held.use;   // (held G: the horde's barrier repairs and revives)
     default: return false;
   }
   if (PAD.held[a]) return true;

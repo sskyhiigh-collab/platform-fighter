@@ -11,3 +11,13 @@ def parts(kind):
 if __name__ == '__main__':
     for k, nm in ((1, 'fox'), (2, 'falcon'), (3, 'dk'), (6, 'link'), (13, 'samus'), (15, 'puff'), (17, 'luigi'), (18, 'marth')):
         P = parts(k); print(nm, {x: P[x] for x in ('HipN','WaistN','BustN','HeadN','LShoulderJ','LArmJ','LHandN','RShoulderJ','RArmJ','RHandN','LLegJ','LKneeJ','LFootJ','RLegJ','RKneeJ','RFootJ','ThrowN') if x in P})
+# m-ex custom fighters (the user's REX ports: Snake, Little Mac, Ike) have no PlCo row: their common-bone table is the
+# fighter json's boneDefinitions.lookup (same order as PlCo's table, after trimmedSize / boneCount)
+MEX = {'Snk': '065', 'Lm': '062', 'Ik': '068'}
+def mex_parts(code):
+    import json as _j
+    d = _j.load(open(F.replace('/files/', '/data/fighters/') + MEX[code] + '.json'))['boneDefinitions']['lookup']
+    return {k: v for k, v in list(d.items())[2:]}
+_parts0 = parts
+def parts(kind):
+    return mex_parts(kind) if isinstance(kind, str) else _parts0(kind)

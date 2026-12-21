@@ -23,6 +23,10 @@ fill.position.set(-1, 0.35, -0.8);   // (only its direction counts: target stays
 scene.add(fill);
 sun.castShadow = true;
 sun.shadow.camera.layers.enable(1);   // (rig.js LAYER_SHADOW: fighters' low-poly models cast the shadows)
+// r128's shadow pass picks what to draw by the view camera's layers, not the shadow camera's: so while it draws, the
+// view camera sees LAYER_SHADOW too (the fighters' shadow models), for every shadow-casting light, then not again.
+{ const sm = renderer.shadowMap, draw = sm.render;
+  sm.render = function (lights, scn, cam) { const m = cam.layers.mask; cam.layers.enable(1); try { draw.call(this, lights, scn, cam); } finally { cam.layers.mask = m; } }; }
 sun.shadow.mapSize.set(2048, 2048);
 const sc = sun.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 100;
 scene.add(sun, sun.target);

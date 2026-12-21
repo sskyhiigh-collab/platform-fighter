@@ -1,4 +1,5 @@
 // Fighter state machine: the frame-counted stateLogic() run every tick
+import { CHARS } from './registry.js';
 import { S } from '../state.js';
 import { rnd, v1, v2, wrap } from '../core/util.js';
 import { emit, matSpark } from '../core/particles.js';
@@ -14,7 +15,7 @@ import { ACTIVE, FIGHTERS } from './context.js';
 import { AIM } from '../core/controllers.js';
 import { upbReverse, airActions, airDrift, dashStart, dustRing, gravity, kickDust, startMove, startRoll, tryGroundAttack, tryJump, tryShield, wavedash } from './actions.js';
 import { DM } from './dummy.js';
-import { TECH_IN_T, clipLen, clipStep, rootMotion } from './clips.js';
+import { TECH_IN_T, clipLen, clipStep, djRise, rootMotion } from './clips.js';
 import { climbTick, downTick, ledgeTick, tryLedge } from './recovery.js';
 import { groundAt } from '../world/collision.js';
 const TECH_ROLL_K = 2;   // (arena: TECH_ROLL_K_ARENA, played over TECH_ROLL_T frames, then TECH_AFTER frames still intangible)
@@ -122,8 +123,9 @@ export function stateLogic() {
     case 'air': {
       if (tryLedge()) break;
       if (FT.airAnim === 'tumble' && took('shield')) { FT.techAt = FT.t; airDrift(1); gravity(); break; }   // tumbling: shield is a tech
+      { const oa = CHARS[S.charId].onAir; if (oa && oa()) break; }   // a fighter's own air check (Peach's float)
       if (airActions()) break;
-      airDrift(1); gravity();
+      airDrift(1); if (!djRise()) gravity();   // (djRise: a TransN double jump, Ness's / Peach's)
       break;
     }
     case 'aerial': {
@@ -155,6 +157,7 @@ export function stateLogic() {
     case 'fallspecial': {
       if (FT.grounded) { setState('land'); FT.lag = FT.helpLag || 10; FT.landClip = 'land'; FT.landFit = false; break; }   // a helpless move that ended on the ground
       if (tryLedge()) break;
+      { const fs = CHARS[S.charId].onFallSpecial; if (fs && fs()) break; }   // a fighter's own helpless fall (Peach reopens her parasol)
       airDrift(0.6); gravity();
       break;
     }

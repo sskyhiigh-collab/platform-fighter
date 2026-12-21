@@ -1,0 +1,4 @@
+// Character index 31 (skin31): attributes and grabs/throws, generated from "attributes_skin31.json" and "throws_skin31.json"
+// by tools/gen-data.py (Melee units: see faFromAttr / applyThrows in fighter/framedata.js). Edit the JSON and regenerate.
+export const GIGABOWSER_ATTR = {"weight":140.0,"gravity":0.25,"fallSpeed":2.4000000953674316,"fastFallSpeed":2.4000000953674316,"walkSpeed":0.6000000238418579,"runSpeed":1.5,"initialDash":1.0,"initialDashSpeed":1.0,"dashFrames":13,"traction":0.05999999865889549,"airFriction":0.009999999776482582,"airSpeed":0.800000011920929,"airAccelerationBase":0.029999999329447746,"airAccelerationAdditional":0.019999999552965164,"jumpSquat":6,"jumpHeight":35.27999679565437,"shortHopHeight":5.120000152587892,"doubleJumpHeight":35.27999679565437,"emptyLandingLag":30,"canWallJump":false,"jumpHInitial":1.0,"jumpHMax":1.0,"maxJumps":2,"djumpHMul":0.8999999761581421};
+export const GIGABOWSER_THROWS = {};

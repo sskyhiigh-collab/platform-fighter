@@ -5,7 +5,7 @@ import { camera } from './renderer.js';
 import { FT } from '../fighter/state.js';
 import { ACTIVE, LOCAL } from '../fighter/context.js';
 import { fxIsOn, fxNote } from './particles.js';
-import { decodeHps } from './hps.js';
+import { decodeHps, decodeBrstm } from './hps.js';
 
 // ---------- Audio (synthesized with Web Audio) ----------
 export let ac = null, master = null, noiseBuf = null;
@@ -20,7 +20,7 @@ function applyVol() {
   master.gain.setTargetAtTime(VOL.sfx, t, 0.02); cueBus.gain.setTargetAtTime(VOL.sfx, t, 0.02); musicBus.gain.setTargetAtTime(VOL.music, t, 0.02);
 }
 // Sound options (Options, main menu and pause menu): the hit and kill sounds when you land a hit, and the hurt sound
-export const SND_OPTS = { hit: true, kill: true, hurt: true };
+export const SND_OPTS = { hit: true, kill: true, hurt: true, subs: true };   // (subs: Primid Horde voiceline subtitles)
 try { Object.assign(SND_OPTS, JSON.parse(localStorage.getItem('sndOpts') || '{}')); } catch (e) {}
 export function setSndOpt(k, on) { SND_OPTS[k] = !!on; try { localStorage.setItem('sndOpts', JSON.stringify(SND_OPTS)); } catch (e) {} }
 export function setVolume(k, v) { VOL[k] = Math.max(0, Math.min(1, v)); applyVol(); try { localStorage.setItem('volume', JSON.stringify(VOL)); } catch (e) {} }
@@ -157,16 +157,41 @@ export const SOUNDS_COMMON = {
   aArrowNear: ['arena/arrow_nearmiss', 'arena/arrow_nearmiss2', 'arena/arrow_nearmiss3', 'arena/arrow_nearmiss4'],
   aWhiz: ['arena/bulletltor08', 'arena/bulletltor09', 'arena/bulletltor11', 'arena/bulletltor13', 'arena/bulletltor14'],
   aHitSnd: ['arena/hitsound.mp3'], aKillSnd: ['arena/snd_se_common_stage_fall'], aHurtSnd: ['arena/hurtsound'], aDominate: ['arena/incredible'], aDominated: ['arena/failure'], aRevenge: ['arena/congratulations'], aRevenged: ['arena/complete'],   // (keys that name their extension load as is)
+  // Primid Horde: the user's round / match start stings, and Brawl's (sounds/primidhorde/brawl, from smashbros_sound.brsar:
+  // narration_StageClear, item_box_break, item_assist_vanish, narration_Complete, common_Countdown, ADVstage_28_0_SHATTER_OPEN
+  // (the Research Facility's own shutter), item_Item_Get, common_LifeUp, item_Doseisan_landing, narration_Failure, system_Beep,
+  // system_InfoWindow_Open)
+  hMatchStart: ['primidhorde/match_start.mp3'], hRoundStart: ['primidhorde/round_start.mp3'], hRoundClear: ['primidhorde/brawl/round_clear'],
+  hCrateOpen: ['primidhorde/brawl/crate_open'], hCrateVanish: ['primidhorde/brawl/crate_vanish'], hVictory: ['primidhorde/brawl/victory'], hCountdown: ['primidhorde/brawl/countdown'],
+  hDoor: ['primidhorde/brawl/door_open'], hGet: ['primidhorde/brawl/item_get'], hRevive: ['primidhorde/brawl/revive'], hSaturn: ['primidhorde/brawl/saturn'],
+  hGameOver: ['primidhorde/brawl/game_over'], hSmash: ['primidhorde/brawl/smash_ball'], hAssist: ['primidhorde/brawl/assist_open'],
+  hMetalBox: ['primidhorde/brawl/metal_box'], hDropLand: ['primidhorde/brawl/drop_land'],   // (item_Smashball, item_Assist_open, item_boxfuture_break, item_Futurebox_Landing)
+  hDeny: ['primidhorde/brawl/deny'], hNotice: ['primidhorde/brawl/notice'],
+  // Master Hand (the horde's final boss, horde-boss.js): snd_se_boss_Masterhand_00-44 (sounds/primidhorde/masterhand/NN),
+  // played at the frames his own sound script gives (masterhand-data.js); the portal: the Research Facility's own warp
+  // (ADVstage_28_2_WARP); the stage's structures sinking: ADVstage_22_0_GATE_FALL
+  hWarp: ['primidhorde/brawl/warp'], hStructFall: ['primidhorde/brawl/structures_fall'], hHeart: ['primidhorde/brawl/heart'],   // (hHeart: common_LifeUp, the Heart Container)
+  mh00: ['primidhorde/masterhand/00'], mh01: ['primidhorde/masterhand/01'], mh02: ['primidhorde/masterhand/02'], mh03: ['primidhorde/masterhand/melee-laugh'], mh04: ['primidhorde/masterhand/04'], mh05: ['primidhorde/masterhand/05'], mh06: ['primidhorde/masterhand/06'], mh07: ['primidhorde/masterhand/07'], mh08: ['primidhorde/masterhand/08'], mh09: ['primidhorde/masterhand/09'], mh10: ['primidhorde/masterhand/10'], mh11: ['primidhorde/masterhand/11'], mh12: ['primidhorde/masterhand/12'], mh13: ['primidhorde/masterhand/13'], mh14: ['primidhorde/masterhand/14'], mh15: ['primidhorde/masterhand/15'], mh16: ['primidhorde/masterhand/16'], mh17: ['primidhorde/masterhand/17'], mh18: ['primidhorde/masterhand/18'], mh19: ['primidhorde/masterhand/19'], mh20: ['primidhorde/masterhand/20'], mh21: ['primidhorde/masterhand/21'], mh22: ['primidhorde/masterhand/22'], mh23: ['primidhorde/masterhand/23'], mh24: ['primidhorde/masterhand/24'], mh25: ['primidhorde/masterhand/25'], mh26: ['primidhorde/masterhand/26'], mh27: ['primidhorde/masterhand/27'], mh28: ['primidhorde/masterhand/28'], mh29: ['primidhorde/masterhand/29'], mh30: ['primidhorde/masterhand/30'], mh31: ['primidhorde/masterhand/31'], mh32: ['primidhorde/masterhand/32'], mh33: ['primidhorde/masterhand/33'], mh34: ['primidhorde/masterhand/34'], mh35: ['primidhorde/masterhand/35'], mh36: ['primidhorde/masterhand/36'], mh37: ['primidhorde/masterhand/37'], mh38: ['primidhorde/masterhand/38'], mh39: ['primidhorde/masterhand/39'], mh40: ['primidhorde/masterhand/40'], mh41: ['primidhorde/masterhand/41'], mh42: ['primidhorde/masterhand/42'], mh43: ['primidhorde/masterhand/43'], mh44: ['primidhorde/masterhand/44'],
   aHealth: ['arena/powerup_pickup_health'], aKO: ['arena/powerup_pickup_king'], aPad: ['arena/rocket_ll_shoot'],
   // Dreamland 64's Whispy blowing (pupupu.ssm, sound ids 0x72BF0 / 0x72BF1: one per way he blows; tools/melee-rip/mstagesnd.py)
   wBlow0: ['arena/dreamland/470000'], wBlow1: ['arena/dreamland/470001'],
+  // Primids (sounds/primid: Brawl's snd_se_enemy_Prim* and the Super Scope / Beam Sword items' sounds, from
+  // smashbros_sound.brsar by tools/brawl-rip/brsar.py; C_ = a Primid, B_ = a Big Primid, M_ = a Metal Primid)
+  pPunch: ['primid/PUNCH'], pKick: ['primid/KICK'], pHardPunch: ['primid/HARD_PUNCH'], pRush: ['primid/RUSH_A', 'primid/RUSH_B'],
+  pRun: ['primid/C_RUN_A', 'primid/C_RUN_B'], pJump: ['primid/C_JUMP'], pLand: ['primid/C_LANDING'], pDown: ['primid/C_DOWN'], pBrake: ['primid/C_BRAKE'],
+  pBRun: ['primid/B_RUN_A', 'primid/B_RUN_B'], pBJump: ['primid/B_JUMP'], pBLand: ['primid/B_LANDING'], pBDown: ['primid/B_DOWN'],
+  pMWalk: ['primid/M_WALK'], pMDown: ['primid/M_DOWN'], pFire: ['primid/FIRE'], pPowerFire: ['primid/POWER_FIRE'],
+  pBoomThrow: ['primid/BOOMERANG_THROW'], pBoomCatch: ['primid/BOOMERANG_CATCH'], pSwordS: ['primid/SWORD_SHORT'], pSwordL: ['primid/SWORD_LONG'],
+  pBeamSword: ['primid/BeamSword_s', 'primid/BeamSword_m', 'primid/BeamSword_l'], pScope: ['primid/SuperScope_shot'], pScopeCharge: ['primid/SuperScope_charge'],
+  pScopeBig: ['primid/SuperScope_Chargeshot_l'],
   // Red Mesa: HL2 citizens (sounds/citizen: vo/npc/male01) and effects (sounds/hl2)
   cTalk: ['citizen/abouttime01', 'citizen/answer01', 'citizen/answer05', 'citizen/answer11', 'citizen/answer25', 'citizen/answer30', 'citizen/answer37', 'citizen/doingsomething', 'citizen/excuseme01', 'citizen/finally', 'citizen/goodgod', 'citizen/hi01', 'citizen/hi02', 'citizen/likethat', 'citizen/nice', 'citizen/notthemanithought01', 'citizen/pardonme01', 'citizen/question01', 'citizen/question02', 'citizen/question03', 'citizen/question04', 'citizen/question05', 'citizen/question06', 'citizen/question07', 'citizen/question08', 'citizen/question09', 'citizen/question10', 'citizen/question11', 'citizen/question12', 'citizen/question13', 'citizen/question14', 'citizen/question15', 'citizen/question16', 'citizen/question17', 'citizen/question18', 'citizen/question19', 'citizen/question20', 'citizen/sorry01', 'citizen/whoops01'],
   cPanic: ['citizen/getdown02', 'citizen/gethellout', 'citizen/headsup01', 'citizen/help01', 'citizen/incoming02', 'citizen/lookoutfm01', 'citizen/ohno', 'citizen/runforyourlife01', 'citizen/runforyourlife02', 'citizen/runforyourlife03', 'citizen/startle01', 'citizen/startle02', 'citizen/takecover02', 'citizen/uhoh', 'citizen/watchout'],
   cPain: ['citizen/ow01', 'citizen/ow02', 'citizen/pain01', 'citizen/pain03', 'citizen/pain05', 'citizen/pain07', 'citizen/pain09'],
   // the narrator (sounds/narrator) and the victory fanfares (sounds/victory, .ogg: keys that name their extension)
   nMelee: ['narrator/melee'], nChoose: ['narrator/choose your character'], nReady: ['narrator/ready'], nGo: ['narrator/go'],
-  nWinner: ['narrator/this games winner is'], nSplat: ['narrator/wallsplat kill'],
+  nWinner: ['narrator/this games winner is'], nGame: ['narrator/game'],   // (nGame: Primid Horde's fake-out GAME!, horde-boss.js; narrate only plays what's loaded here)
+  nSplat: ['narrator/wallsplat kill'],
   hExplode: ['hl2/explode3', 'hl2/explode4'], hGauss: ['hl2/gauss_fire'], hGaussCharge: ['hl2/gauss_charge'], hChaingun: ['hl2/chaingun'], hChaingunEnd: ['hl2/chaingun_end'],
   hVehHit: ['hl2/veh_impact'], hVehHitHard: ['hl2/veh_impact_heavy'], hGib: ['hl2/gib_break'], hGibSplat: ['hl2/gib1', 'hl2/gib2', 'hl2/gib3'], hHam: ['hl2/ham_hit'], hRocketFly: ['hl2/rocket_fly'],
 };
@@ -248,7 +273,7 @@ export function menuMusic(on) {
   s2.buffer = b; s2.loop = true; s2.connect(g); s2.start(t + a.duration);
   mus = { g, s: [s1, s2] };
 }
-// Stage music: Melee's own .hps (sounds/music/stages/<name>.hps), decoded once (core/hps.js) and looped from the song's
+// Stage music: Melee's own .hps (sounds/music/stages/<name>.hps) or Brawl's .brstm (<name>.brstm, the name with it), decoded once (core/hps.js) and looped from the song's
 // loop point (its intro plays once). name null stops it. A later call replaces an earlier one still loading.
 const HPS = {}; let bgm = null, bgmWant = null;
 export function stageMusic(name) {
@@ -264,7 +289,8 @@ export function stageMusic(name) {
     s.start(ac.currentTime + 0.05); bgm = { g, s };
   };
   if (HPS[name]) return go(HPS[name]);
-  fetch('sounds/music/stages/' + name + '.hps').then(r => r.arrayBuffer()).then(b => { HPS[name] = decodeHps(b, ac); go(HPS[name]); })
+  const br = name.endsWith('.brstm');   // (Brawl's music: its .brstm, named with the extension)
+  fetch('sounds/music/stages/' + name + (br ? '' : '.hps')).then(r => r.arrayBuffer()).then(b => { HPS[name] = (br ? decodeBrstm : decodeHps)(b, ac); go(HPS[name]); })
     .catch(e => console.info('stage music ' + name + ' not loaded', e));
 }
 export function sfxStop(h) { if (!h) return; try { h.g.gain.setTargetAtTime(0, ac.currentTime, 0.03); h.src.stop(ac.currentTime + 0.15); } catch (e) {} }

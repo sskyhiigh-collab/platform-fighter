@@ -17,12 +17,15 @@
 // Maps carry hills (King of the Hill spots), bases (a team's flag spot) and teamSpawns for the arena gametypes.
 import * as THREE from 'three';
 import { camera, scene } from '../core/renderer.js';
-import { addMeshCollider, addPlatform, buildCollision } from '../world/collision.js';
+import { addMeshCollider, addPlatform, buildCollision, triTotal } from '../world/collision.js';
 import { brighten, loadGlb } from '../fighter/rig.js';
 import { loadBg, battlefieldBg, finalDestinationBg } from './melee-bg.js';
+import { brawlBg } from './brawl-bg.js';
 import { whispy, whispyFrame } from './whispy.js';
 import { randall, randallFrame } from './randall.js';
 import { ammoPack, packY, snapAmmo } from './ammo.js';
+import { BufferGeometryUtils } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { metal, metalEnv, pbrMaps, floorRing, flicker, lightPool, captureEnv, bakeLight } from './research-look.js';
 
 // ---------- materials: a stage texture by name, tinted, tile metres per repeat (mapped in world space) ----------
 const lam = (color, tex, tile = 4) => { const m = new THREE.MeshLambertMaterial({ color }); m.userData.tex = tex; m.userData.tile = tile; return m; };
@@ -31,7 +34,7 @@ const lam = (color, tex, tile = 4) => { const m = new THREE.MeshLambertMaterial(
 const band = (tex, h, top, aspect = 1, color = 0xffffff) => { const m = lam(color, tex, 1); m.userData.rep = [1 / (h * aspect), -1 / h]; m.userData.off = [0, top / h]; return m; };
 const glow = (color, tex, tile = 2) => { const m = new THREE.MeshBasicMaterial({ color }); m.userData.tex = tex; m.userData.tile = tile; return m; };
 // World-space box mapping (as Red Mesa's): each triangle takes the two axes across its facing
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _n = new THREE.Vector3(), _bv = new THREE.Vector3();
 function worldUV(m, tile) {
   let g = m.geometry; if (g.index) { g = g.toNonIndexed(); m.geometry = g; }
   m.updateMatrix(); const S = 1 / tile, p = g.attributes.position, uv = new Float32Array(p.count * 2), w = [], l = [];
@@ -57,15 +60,33 @@ function worldUV(m, tile) {
 function loadTextures(M, file) {
   loadGlb('models/arena/' + file, g => {
     const maps = {}; g.scene.traverse(o => { if (o.isMesh && o.material.map) { const t = o.material.map; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; brighten(o.material); maps[o.name] = t; } });
+    M.tex = Object.assign(M.tex || {}, maps);   // (every texture of the pack, by name: horde.js's doors use one no surface does)
     M.group.traverse(o => { if (!o.isMesh) return; for (const m of [].concat(o.material)) if (m.userData.tex && maps[m.userData.tex] && !m.map) {
       let t = maps[m.userData.tex];
       if (m.userData.rep) { t = t.clone(); t.repeat.set(...m.userData.rep); if (m.userData.off) t.offset.set(...m.userData.off); if (m.userData.mirror) t.wrapS = THREE.MirroredRepeatWrapping; t.needsUpdate = true; }   // its own repeat (a side band fitted to its height; -y: the right way up)
       if (m.userData.wrap) { t = t.clone(); t.wrapS = t.wrapT = m.userData.wrap === 'clamp' ? THREE.ClampToEdgeWrapping : THREE.MirroredRepeatWrapping; t.needsUpdate = true; }   // (Melee's own wrap: mirrored, or clamped to one copy)
       m.map = t; m.needsUpdate = true;
+      if (m.userData.pbr) pbrMaps(m, t);   // (research-look.js: normal and roughness maps from the texture)
     } });
   }, () => console.info(file + ' not loaded'));
 }
 
+// Small detail parts (trims, ribs, beams, LEDs: hundreds of them) batched per material into one mesh each: no
+// colliders, a few draw calls. box() as box(); done() adds the meshes.
+function batcher(M) {
+  const B = new Map();
+  return {
+    box(x, y0, z, w, h, d, mat, ry = 0) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y0 + h / 2, z); m.rotation.y = ry;
+      worldUV(m, mat.userData.tile || 4); m.updateMatrix(); m.geometry.applyMatrix4(m.matrix); m.geometry.clearGroups();
+      if (!B.has(mat)) B.set(mat, []); B.get(mat).push(m.geometry);
+    },
+    done() {
+      for (const [mat, gs] of B) { const m = new THREE.Mesh(BufferGeometryUtils.mergeBufferGeometries(gs), mat); m.castShadow = m.receiveShadow = !mat.isMeshBasicMaterial; M.group.add(m); }
+      B.clear();
+    },
+  };
+}
 // ---------- blockout shapes (local metres; y0 the bottom) ----------
 function add(M, m, col, tile) {
   worldUV(m, tile); m.castShadow = m.receiveShadow = true; m.userData.col = col; M.group.add(m);
@@ -224,6 +245,7 @@ function frame(M, t) {
   if (M.whispy) whispyFrame(M.whispy);
   if (M.skyFrame) M.skyFrame(t);
   if (M.randall) randallFrame(M.randall, t);
+  if (M.tick) M.tick(t);
 }
 // A map: o (world offset); def { stage (file name stem), killY, look, padColor, build(M) (the blockout), parts (from the stage model),
 //   bg (its animated background: k, copies or at, make(bg) -> the frame step; melee-bg.js),
@@ -236,7 +258,7 @@ function meleeMap(id, name, o, def) {
     if (M.built) return M;
     M.built = true; M.group.visible = false; M.group.position.copy(M.o); scene.add(M.group);
     def.build(M); buildCollision(); snapAmmo(M);
-    for (const f of [def.stage, ...(def.moreTex || [])]) loadTextures(M, 'melee-' + f + '-materials.glb');
+    for (const f of def.texFiles || [def.stage, ...(def.moreTex || [])].map(f => 'melee-' + f + '-materials.glb')) loadTextures(M, f);   // (texFiles: other games' packs)
     if (def.parts) {   // (a part with its own file: another stage's model)
       const by = new Map(); for (const s of def.parts) { const f = s.file || 'melee-' + def.stage + '.glb'; if (!by.has(f)) by.set(f, []); by.get(f).push(s); }
       for (const [f, l] of by) loadParts(M, f, l);
@@ -770,4 +792,520 @@ export const POKEMON_STADIUM = meleeMap('stadium', 'Pokémon Stadium', [600, 0, 
   },
 });
 
-export const MELEE_MAPS = { battlefield: BATTLEFIELD, fd: FINAL_DESTINATION, yoshi: YOSHIS_STORY, dreamland: DREAMLAND, stadium: POKEMON_STADIUM };
+// ---------- Subspace Fortress (Primid Horde, 1-4 players): a CoD Zombies-style survival map (horde.js) ----------
+// Hub and spokes that loop: the start room (Battlefield's ruins) opens east and west to Final Destination's hall and
+// Yoshi's Story's papercraft workshop; both of those open north into Pokémon Stadium's concourse, so the three outer
+// rooms and the hub make a ring. Doors cost coins (horde.js). Every barrier is a window in an outside wall with a small
+// Subspace yard behind it, where Primids come out of the Shadow Bugs. Walls are 9 m (no jumping out); no ceilings
+// (the third-person camera). Local metres, floor y 0.
+const HW = 9;   // wall height
+// a wall along x at z (from x0 to x1) or along z at x, with openings [{ c (centre along the wall), w, h }]: a lintel over each
+function wallRun(M, axis, at, a0, a1, holes, mat, th = 0.8) {
+  const hs = [...holes].sort((p, q) => p.c - q.c); let a = a0;
+  const seg = (s0, s1, y0, h) => { if (s1 - s0 < 0.01) return; const c = (s0 + s1) / 2, L = s1 - s0;
+    if (axis === 'x') box(M, c, y0, at, L, h, th, mat); else box(M, at, y0, c, th, h, L, mat); };
+  for (const o of hs) { seg(a, o.c - o.w / 2, 0, HW); seg(o.c - o.w / 2, o.c + o.w / 2, o.h, HW - o.h); a = o.c + o.w / 2; }
+  seg(a, a1, 0, HW);
+}
+export const SUBSPACE_FORTRESS = meleeMap('fortress', 'Primid Test Map 1', [2600, 0, -1400], {
+  stage: 'battlefield', moreTex: ['final-destination', 'yoshis-story', 'pokemon-stadium'], killY: -30, padColor: 0xb060ff,
+  music: { main: 'sp_zako' },
+  look: { bg: 0x120820, fog: 0x1c0e30, near: 40, far: 220, camFar: 600, sun: 0xd8c0ff, sunI: 0.7, hemiSky: 0x9a7cff, hemiGround: 0x2a1040, hemiI: 0.7, fill: 0x8040ff, fillI: 0.35 },
+  build(M) {
+    const T = {
+      bfFloor: lam(0x6a6478, 'GrdBattleWall5', 4), bfWall: lam(0x8a84a0, 'GrdBattleWall4', 4.5), bfBand: lam(0xb4acc8, 'GrdBattleWall0', 2),
+      fdFloor: lam(0x3c3c46, 'GrdLastTile2', 1.4), fdWall: lam(0x4a4a5a, 'GrdLastWall1', 2), fdEdge: glow(0xff3fd2, 'GrdLastLine2', 1.5),
+      ysFloor: lam(0xffffff, 'GrdStoryPE', 3), ysWall: lam(0xffffff, 'GrdStoryPA', 3), ysRim: lam(0xffffff, 'GrdStoryPC', 2),
+      psFloor: lam(0xc8ccd4, 'GrdPStadiumFloorB', 3), psWall: lam(0xe8eaf0, 'GrdPStadiumWallC', 4), psSteel: lam(0xd8dce4, 'GrdPStadiumSteelB', 4),
+      yard: lam(0x3a2a50, 'GrdBattleWall5', 3), yardWall: lam(0x2a2040, 'GrdBattleWall4', 3), bug: glow(0x9040ff),
+    };
+    M.world = true; M.runes = []; M.weapons = []; M.vehicles = [];   // (world.js: pickups held, rockets, the horde's hooks)
+    const H = M.horde = { zones: { hub: 'Battlefield Ruins', west: 'Final Destination Hall', east: "Yoshi's Story Workshop", north: 'Pokémon Stadium Concourse' },
+      doors: [], barriers: [], wallbuys: [], boxSpots: [], spawners: [], start: [] };
+    const ZR = (zone, x, z, w, d) => ({ zone, x0: M.o.x + x - w / 2, x1: M.o.x + x + w / 2, z0: M.o.z + z - d / 2, z1: M.o.z + z + d / 2 });
+    H.rooms = [ZR('hub', 0, 0, 18, 18), ZR('west', -22, 0, 18, 18), ZR('east', 22, 0, 18, 18), ZR('north', 0, 22, 62, 14)];   // (horde.js zoneAt)
+    const WIN = { w: 2.2, h: 2.6 }, DOOR = { w: 4, h: 4 };
+    // floors (rooms and the corridors between them)
+    box(M, 0, -0.5, 0, 18, 0.5, 18, T.bfFloor); box(M, -22, -0.5, 0, 18, 0.5, 18, T.fdFloor); box(M, 22, -0.5, 0, 18, 0.5, 18, T.ysFloor);
+    box(M, 0, -0.5, 22, 62, 0.5, 14, T.psFloor);
+    box(M, -11, -0.5, 0, 4, 0.5, 4, T.bfFloor); box(M, 11, -0.5, 0, 4, 0.5, 4, T.bfFloor);
+    box(M, -22, -0.5, 12, 4, 0.5, 6, T.fdFloor); box(M, 22, -0.5, 12, 4, 0.5, 6, T.ysFloor);
+    // a barrier: a window at (x, z) in a wall whose inside is along n; its yard (6 x 5, walled) out behind it
+    const barrier = (zone, x, z, nx, nz) => {
+      const ox = x - nx * 3.3, oz = z - nz * 3.3;   // the yard's middle
+      box(M, ox, -0.5, oz, nx ? 5.2 : 6, 0.5, nz ? 5.2 : 6, T.yard);
+      box(M, x - nx * 0.6, -0.5, z - nz * 0.6, nx ? 2.8 : WIN.w + 0.4, 0.5, nz ? 2.8 : WIN.w + 0.4, T.yard);   // the sill: floor through the window, from the yard to the room
+      if (nx) { box(M, x - nx * 5.9, 0, z, 0.8, HW, 6, T.yardWall); box(M, ox, 0, z - 3.4, 5.2, HW, 0.8, T.yardWall); box(M, ox, 0, z + 3.4, 5.2, HW, 0.8, T.yardWall); }
+      else { box(M, x, 0, z - nz * 5.9, 6, HW, 0.8, T.yardWall); box(M, x - 3.4, 0, oz, 0.8, HW, 5.2, T.yardWall); box(M, x + 3.4, 0, oz, 0.8, HW, 5.2, T.yardWall); }
+      box(M, ox, 0.01, oz, 2.4, 0.04, 2.4, T.bug, false);   // the Shadow Bug patch they come out of
+      H.barriers.push({ zone, c: V(M, x, 0, z), n: [nx, nz], w: WIN.w, h: WIN.h, spawn: V(M, ox - nx * 0.8, 0, oz - nz * 0.8), out: V(M, x - nx * 0.55, 0, z - nz * 0.55), in: V(M, x + nx * 1.1, 0, z + nz * 1.1) });
+      return { c: nx ? z : x, ...WIN };
+    };
+    // a floor spawner: a Shadow Bug patch in a room that Primids come straight out of (no barrier to board up), as the
+    // ground spawns and open entrances of CoD's maps
+    const spawner = (zone, x, z) => { box(M, x, 0.01, z, 1.8, 0.04, 1.8, T.bug, false); H.spawners.push({ zone, at: V(M, x, 0, z) }); };
+    const door = (id, zones, cost, x, z, axis) => { H.doors.push({ id, zones, cost, c: V(M, x, 0, z), axis, w: DOOR.w, h: DOOR.h }); return { c: axis === 'x' ? x : z, ...DOOR }; };
+    // Hub (Battlefield's ruins): 18 x 18, three windows, doors west and east; the box's first spot and the Blaster
+    wallRun(M, 'x', -9, -9.4, 9.4, [barrier('hub', -4.5, -9.4, 0, 1), barrier('hub', 4.5, -9.4, 0, 1)], T.bfWall);
+    wallRun(M, 'x', 9, -9.4, 9.4, [barrier('hub', 0, 9.4, 0, -1)], T.bfWall);
+    wallRun(M, 'z', -9, -9, 9, [door('hubWest', ['hub', 'west'], 750, -9, 0, 'z')], T.bfWall);
+    wallRun(M, 'z', 9, -9, 9, [door('hubEast', ['hub', 'east'], 750, 9, 0, 'z')], T.bfWall);
+    for (const s of [-1, 1]) { box(M, 0, 2.6, s * 8.55, 18, 0.5, 0.12, T.bfBand, false); box(M, s * 8.55, 2.6, 0, 0.12, 0.5, 18, T.bfBand, false); }
+    box(M, 0, 0, 0, 3, 1.1, 3, T.bfWall);   // a low ruin block in the middle (cover, something to circle)
+    H.boxSpots.push({ at: V(M, -6, 0, -6.6), ry: 0 });
+    H.wallbuys.push({ id: 'sfaBlaster', cost: 500, at: V(M, 4.5, 1.6, 8.55), n: [0, -1] });
+    for (const [x, z] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) H.start.push(V(M, x, 0, z));
+    // corridors west and east (4 m, walled)
+    for (const s of [-1, 1]) { box(M, s * 11, 0, 2.4, 4, HW, 0.8, T.bfWall); box(M, s * 11, 0, -2.4, 4, HW, 0.8, T.bfWall); }
+    // West: Final Destination's hall (18 x 18): windows west and south, a door north; the Machine Gun
+    wallRun(M, 'z', -31, -9, 9, [barrier('west', -31.4, 0, 1, 0)], T.fdWall);
+    wallRun(M, 'x', -9, -31.4, -12.6, [barrier('west', -22, -9.4, 0, 1)], T.fdWall);
+    wallRun(M, 'x', 9, -31.4, -12.6, [door('westNorth', ['west', 'north'], 1000, -22, 9, 'x')], T.fdWall);
+    wallRun(M, 'z', -13, -9, 9, [{ c: 0, w: 4, h: 4 }], T.fdWall);
+    for (const s of [-1, 1]) box(M, -22, 0.02, s * 4, 14, 0.04, 0.12, T.fdEdge, false);
+    box(M, -22, 0, 0, 2, 2.5, 6, T.fdWall);   // a pillar to circle
+    H.boxSpots.push({ at: V(M, -28.2, 0, -6.5), ry: Math.PI / 2 });
+    H.wallbuys.push({ id: 'sfaMachineGun', cost: 1000, at: V(M, -30.55, 1.6, 6), n: [1, 0] });
+    // East: Yoshi's Story's workshop (18 x 18), the mirror of the hall
+    wallRun(M, 'z', 31, -9, 9, [barrier('east', 31.4, 0, -1, 0)], T.ysWall);
+    wallRun(M, 'x', -9, 12.6, 31.4, [barrier('east', 22, -9.4, 0, 1)], T.ysWall);
+    wallRun(M, 'x', 9, 12.6, 31.4, [door('eastNorth', ['east', 'north'], 1000, 22, 9, 'x')], T.ysWall);
+    wallRun(M, 'z', 13, -9, 9, [{ c: 0, w: 4, h: 4 }], T.ysWall);
+    for (const s of [-1, 1]) box(M, 22, 2.6, s * 8.55, 18, 0.5, 0.12, T.ysRim, false);
+    for (const [x, z] of [[18, 4], [26, -4]]) box(M, x, 0, z, 2.2, 2.2, 2.2, T.ysRim);   // cardboard crates
+    H.boxSpots.push({ at: V(M, 28.2, 0, 6.5), ry: -Math.PI / 2 });
+    // the corridors north (4 x 6)
+    for (const s of [-1, 1]) for (const e of [-1, 1]) box(M, s * 22 + e * 2.4, 0, 12, 0.8, HW, 6, s < 0 ? T.fdWall : T.ysWall);
+    // North: Pokémon Stadium's concourse (62 x 14): two windows north, the doors in from the hall and the workshop
+    wallRun(M, 'x', 29.4, -31.4, 31.4, [barrier('north', -15, 29.4, 0, -1), barrier('north', 15, 29.4, 0, -1)], T.psWall);
+    wallRun(M, 'x', 15, -31.4, 31.4, [{ c: -22, w: 4, h: 4 }, { c: 22, w: 4, h: 4 }], T.psWall);
+    wallRun(M, 'z', -31, 15, 29.4, [], T.psWall); wallRun(M, 'z', 31, 15, 29.4, [], T.psWall);
+    for (const x of [-8, 8]) box(M, x, 0, 22, 3, 3, 3, T.psSteel);
+    H.boxSpots.push({ at: V(M, 0, 0, 27.4), ry: Math.PI });
+    spawner('hub', -6.5, 6.5);
+    spawner('west', -17, -6); spawner('west', -27, 3.5);
+    spawner('east', 27, 3.5); spawner('east', 17, -5.5);
+    spawner('north', -27, 22); spawner('north', 27, 22); spawner('north', 0, 19.5);
+    // the roof: one solid slab on the walls' tops over the whole fortress, yards included, so no one flies over a wall
+    // into a room they haven't opened. Invisible (collision only), so the sky and the light stay as they were.
+    const roof = box(M, 0, HW, 10, 77, 1.5, 53, T.yardWall); roof.visible = false; roof.castShadow = roof.receiveShadow = false;
+    for (const p of H.start) M.spawns.push(p);
+  },
+});
+
+// ---------- The Research Facility (Primid Horde, 1-4 players; horde.js) ----------
+// The Subspace Emissary's Research Facility (Parts I and II, Brawl stages 14 and 28) as a CoD Zombies-style survival
+// map: Brawl's own textures (models/arena/brawl-research-materials.glb, ripped by tools/brawl-rip/stagetex.py) on a 3D
+// layout of its places. A loop of five rooms joined by tight corridors, big and small: the Containment Lobby (start),
+// the Main Lab (two storeys: a catwalk round three sides, ramps up, Part I's containment tanks), the Suit Chamber
+// (Part II's room where Samus finds her Power Suit: small, red-lit), the Cargo Bay (Part II's crates and a loading dock)
+// and the Reactor (Part II's ring room: 22 m tall, stepped decks). The lobby opens to the lab and the bay (750 each),
+// the lab to the Exit (the old suit chamber: 3000, once every other door is open; horde.js), and the reactor is reached from either the lab or the bay (1250): a loop once
+// both are open. Every room is roofed (no flying over a wall); windows are boarded barriers onto Subspace yards.
+// the glow rising off a Shadow Bug pad: purple, brightest low and in the middle, fading up and out (additive)
+let padGlowMat = null;
+function padGlow() {
+  if (padGlowMat) return padGlowMat;
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d');
+  const v = g.createLinearGradient(0, 128, 0, 0); v.addColorStop(0, 'rgba(170,90,255,0.75)'); v.addColorStop(0.35, 'rgba(140,60,255,0.3)'); v.addColorStop(1, 'rgba(120,40,255,0)');
+  g.fillStyle = v; g.fillRect(0, 0, 64, 128);
+  g.globalCompositeOperation = 'destination-in'; const h = g.createLinearGradient(0, 0, 64, 0);
+  h.addColorStop(0, 'rgba(0,0,0,0)'); h.addColorStop(0.5, 'rgba(0,0,0,1)'); h.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = h; g.fillRect(0, 0, 64, 128);
+  return padGlowMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+}
+const RF_WIN = { w: 2.2, h: 2.6 }, RF_DOOR = { w: 4, h: 4.2 }, RF_YH = 4, RF_TH = 0.6, RF_ENV = 0.25;   // (RF_ENV: the captured environment light's strength)
+// a wall along axis ('x': it runs along x at z = at; 'z': along z at x = at) from a0 to a1, H tall, with openings
+// (holes: { c, w, h }: from the floor to h, the wall above it closed to the top)
+function wallH(M, axis, at, a0, a1, H, holes, mat, th = RF_TH) {
+  const hs = [...holes].sort((p, q) => p.c - q.c); let a = a0;
+  const seg = (s0, s1, y0, h) => { if (s1 - s0 < 0.01 || h < 0.01) return; const c = (s0 + s1) / 2, L = s1 - s0;
+    if (axis === 'x') box(M, c, y0, at, L, h, th, mat); else box(M, at, y0, c, th, h, L, mat); };
+  for (const o of hs) { seg(a, o.c - o.w / 2, 0, H); seg(o.c - o.w / 2, o.c + o.w / 2, o.h, H - o.h); a = o.c + o.w / 2; }
+  seg(a, a1, 0, H);
+}
+export const RESEARCH_FACILITY = meleeMap('research', 'The Research Facility', [-2600, 0, 2600], {
+  texFiles: ['brawl-research-materials.glb', 'brawl-fd-materials.glb'], killY: -30, padColor: 0x40d0ff,   // (the FD pack: the boss stage)
+  music: { main: 'step-subspace.brstm' },   // (Brawl's Step: Subspace, the medley: sounds/music/stages, its own loop point)
+  // very dark, high contrast (as Brawl's Part II, picture of the suit room): hard pools of light from the lamps
+  // (spotlights down), cyan wall strips, blue floor lights along the walls, rows of small red LEDs, purple
+  // light at every place Primids come in, the pod's green glow, flickering corridor lamps; strong bloom. All of them
+  // share a fixed pool of real lights (research-look.js lightPool), and each room's ambient light is captured from the
+  // room itself (captureEnv)
+  look: { bg: 0x010205, fog: 0x020409, near: 12, far: 72, camFar: 400, sun: 0x7a96d0, sunI: 0, hemiSky: 0x22324e, hemiGround: 0x020306, hemiI: 0.07, fill: 0x2a56d8, fillI: 0.04,
+    bloom: { strength: 0.85, radius: 0.42, threshold: 0.7 } },
+  build(M) {
+    // One family of textures (Part II's grey steel: 280im / 2801kd / 2802), all PBR metal (research-look.js metal: normal
+    // and roughness maps from each texture), tinted dark; the floors darkest
+    const mt = metal;
+    const T = {
+      floor: mt(0x5a606c, '2801kd_yuka08', 3, { metal: 0.5 }), wall: mt(0x8a90a0, '280im_wall04', 4), ceil: mt(0x4a5060, '2802kd_tenjou01', 4),
+      cFloor: mt(0x50565f, '2802st_f02', 3), cWall: mt(0x7c8494, '2802tn_inwallA', 3),
+      labFloor: mt(0x565c68, '2801kd_yuka07', 3, { metal: 0.5 }), labWall: mt(0x8a90a0, '280im_wall01', 5), labDeck: mt(0x6a7080, '2802st_f01', 2.5), labCeil: mt(0x40454f, '2802kd_tenjou01', 5),
+      tank: mt(0xa0a8b8, 'kt_tank1b', 4, { rough: 0.5 }), tankTop: mt(0x8a90a0, 'kt_tank5', 3), handrail: mt(0xa8b0c0, 'Factry01handrail01', 2, { rough: 0.4 }),
+      suitFloor: mt(0x6a6064, '2801kd_yuka01', 2.5), suitWall: mt(0x8a8288, '2801kd_kabe01', 3), suitCeil: mt(0x4a4448, '2802kd_tenjou01', 3), suitObj: mt(0x9a9aa4, '2801kd_obj05', 1.5),
+      bayFloor: mt(0x4e545e, '2802tn_floor', 3, { metal: 0.45 }), bayWall: mt(0x7a8090, '2802tn_wall', 4), bayCeil: mt(0x40454f, '2802kd_tenjou01', 4), crate: mt(0x9a9080, 'Factry01Box01', 2.4, { metal: 0.35 }), dock: mt(0x5a606c, '2802st_yuka01', 3),
+      reFloor: mt(0x4a505a, '2802st_yuka01', 3), reWall: mt(0x7a8090, '2802st_wall01', 4), reCeil: mt(0x3a3f48, '2802st_kabe01', 4), reDeck: mt(0x6a7080, '2802st_f02', 3),
+      base: mt(0x5a606c, '280im_wallbase', 2, { rough: 0.85 }), rib: mt(0x7c8494, '280im_hasira', 2.2, { rough: 0.55 }), frame: mt(0x6a7080, '280im_hasira', 1.5),
+      groove: new THREE.MeshStandardMaterial({ color: 0x07080b, metalness: 0.2, roughness: 0.95 }),
+      strip: glow(0x7adcff), blue: glow(0x4a90ff), led: glow(0x66d4ff), red: glow(0xffffff, '2802tn_red_light', 1.5), redLed: glow(0xff3020),
+      yard: mt(0x5a5068, 'Factry01Floar04', 3, { metal: 0.45 }), yardWall: mt(0x4c4458, 'Factry01Wall08', 3),   // (baked, as the rooms: lit by the yard's purple)
+    };
+    const D = batcher(M), walls = [], rooms = [], flick = [], zones = [], pool = lightPool(M.group, zones);
+    // (the baked light: the rooms' and corridors' insides and the solid things in them; research-look.js bakeLight)
+    const aoZones = [], occs = [], solid = (x, y0, z, w, h, d, mat) => { occs.push([x, y0, z, w, h, d]); return box(M, x, y0, z, w, h, d, mat); };
+    // a wall's detail (added at the end, once the wall-buys are known): see the detail pass below
+    // (f: its inside face's side, +1 or -1: only that face gets detail; ri: its room, for the detail's materials; trim:
+    // how far its ends stop short, so the detail of walls that run on into the next wall stays out of it)
+    const detail = (axis, at, a0, a1, h, holes, f, ri, trim = RF_TH / 2) => walls.push({ axis, at, a0: a0 + trim, a1: a1 - trim, h, holes, f, ri });
+    const wallR = (axis, at, a0, a1, h, holes, mat) => {
+      wallH(M, axis, at, a0, a1, h, holes, mat);
+      const ri = rooms.length - 1, r = rooms[ri], mid = axis === 'x' ? (r.z0 + r.z1) / 2 : (r.x0 + r.x1) / 2;
+      detail(axis, at, a0, a1, h, holes, Math.sign(mid - at), ri);
+    };
+    M.world = true; M.runes = []; M.weapons = []; M.vehicles = [];   // (world.js: pickups held, rockets, the horde's hooks)
+    const H = M.horde = {
+      zones: { hub: 'Containment Lobby', hall: 'Main Lab', suit: 'Exit', cargo: 'Cargo Bay', reactor: 'Reactor' },
+      doors: [], barriers: [], wallbuys: [], boxSpots: [], spawners: [], start: [], machines: [] };
+    // each room's floor plan with its zone, in world coordinates (horde.js zoneAt: which room a point is in; a corridor counts as the nearest room)
+    const ZR = (zone, x0, x1, z0, z1) => ({ zone, x0: M.o.x + x0, x1: M.o.x + x1, z0: M.o.z + z0, z1: M.o.z + z1 });
+    H.rooms = [ZR('hub', -10, 10, -10, 10), ZR('hall', -22, 22, 14, 44), ZR('suit', -40, -26, 22, 36), ZR('cargo', 14, 50, -13, 13), ZR('reactor', 28, 52, 20, 44)];
+    // a room: floor, ceiling (over its walls too); the walls come separately (their openings)
+    const room = (x0, x1, z0, z1, h, fl, ce) => { rooms.push({ x0, x1, z0, z1, h }); zones.push({ x0, x1, z0, z1 }); aoZones.push({ x0: x0 + RF_TH / 2, x1: x1 - RF_TH / 2, y0: 0, y1: h, z0: z0 + RF_TH / 2, z1: z1 - RF_TH / 2 }); box(M, (x0 + x1) / 2, -0.5, (z0 + z1) / 2, x1 - x0 + RF_TH, 0.5, z1 - z0 + RF_TH, fl); box(M, (x0 + x1) / 2, h, (z0 + z1) / 2, x1 - x0 + RF_TH, 0.6, z1 - z0 + RF_TH, ce); };
+    // a corridor between two rooms' walls, along x (at z, x0..x1) or z (at x, z0..z1): 4 m wide, roofed at the doors' height
+    // (a0, a1: the two rooms' wall lines; the corridor's floor, roof and walls run between the walls' outer faces only:
+    // inside the doorways the rooms' own walls, floors and the door frames are the surfaces, nothing laid over them)
+    const corridor = (axis, at, a0, a1, fl = false) => {   // (fl: its lamp flickers)
+      const c = (a0 + a1) / 2, L = a1 - a0 - RF_TH, hw = RF_DOOR.w / 2 + RF_TH / 2;
+      zones.push(axis === 'x' ? { x0: a0 + RF_TH / 2, x1: a1 - RF_TH / 2, z0: at - 2, z1: at + 2 } : { x0: at - 2, x1: at + 2, z0: a0 + RF_TH / 2, z1: a1 - RF_TH / 2 });
+      aoZones.push({ ...zones[zones.length - 1], y0: 0, y1: RF_DOOR.h });
+      if (axis === 'x') { box(M, c, -0.5, at, L, 0.5, RF_DOOR.w, T.cFloor); box(M, c, RF_DOOR.h, at, L, 0.6, RF_DOOR.w + 2 * RF_TH, T.ceil); for (const s of [-1, 1]) box(M, c, 0, at + s * hw, L, RF_DOOR.h, RF_TH, T.cWall); }
+      else { box(M, at, -0.5, c, RF_DOOR.w, 0.5, L, T.cFloor); box(M, at, RF_DOOR.h, c, RF_DOOR.w + 2 * RF_TH, 0.6, L, T.ceil); for (const s of [-1, 1]) box(M, at + s * hw, 0, c, RF_TH, RF_DOOR.h, L, T.cWall); }
+      const led = fl ? T.led.clone() : T.led;
+      if (axis === 'x') box(M, c, RF_DOOR.h - 0.08, at, L, 0.06, 0.3, led, false); else box(M, at, RF_DOOR.h - 0.08, c, 0.3, 0.06, L, led, false);
+      const v = pool.add({ p: [axis === 'x' ? c : at, RF_DOOR.h - 0.6, axis === 'x' ? at : c], color: 0x3fbcff, I: 1.5, dist: 8 });
+      if (fl) { v.live = true; flick.push({ v, mat: led }); }   // (a flickering lamp stays a live light: not baked)
+      for (const s of [-1, 1]) detail(axis, at + s * hw, a0 + RF_TH / 2, a1 - RF_TH / 2, RF_DOOR.h, [], -s, 0, 0);
+    };
+    const hole = c => ({ c, w: RF_DOOR.w, h: RF_DOOR.h });
+    // a barrier: a window in the wall on line (x, z) whose inside is along n; its Subspace yard (6 x 5, walled and
+    // roofed) out behind it, where Primids come out of the Shadow Bugs
+    const barrier = (zone, x, z, nx, nz) => {
+      const cx = x - nx * RF_TH / 2, cz = z - nz * RF_TH / 2, ox = cx - nx * 2.9, oz = cz - nz * 2.9;   // (the wall's outer face; the yard's middle)
+      const wx = nx ? 5 : 6, wz = nz ? 5 : 6;
+      box(M, ox, -0.5, oz, wx, 0.5, wz, T.yard); box(M, ox, RF_YH, oz, wx + 1, 0.6, wz + 1, T.yardWall);
+      box(M, cx - nx * 0.2, -0.5, cz - nz * 0.2, nx ? 0.4 : RF_WIN.w + 0.4, 0.5, nz ? 0.4 : RF_WIN.w + 0.4, T.yard);   // (the sill: just the gap between the room's floor and the yard's)
+      if (nx) { box(M, cx - nx * 5.7, 0, cz, RF_TH, RF_YH, 6.6, T.yardWall); for (const s of [-1, 1]) box(M, ox, 0, cz + s * 3.3, 5, RF_YH, RF_TH, T.yardWall); }
+      else { box(M, cx, 0, cz - nz * 5.7, 6.6, RF_YH, RF_TH, T.yardWall); for (const s of [-1, 1]) box(M, cx + s * 3.3, 0, oz, RF_TH, RF_YH, 5, T.yardWall); }
+      aoZones.push({ x0: ox - wx / 2, x1: ox + wx / 2, y0: 0, y1: RF_YH, z0: oz - wz / 2, z1: oz + wz / 2 });   // (the yard's surfaces get the bake)
+      spawnPad(ox, oz);
+      pool.add({ p: [ox, 2.6, oz], color: 0xa040ff, I: 5, dist: 11 });   // (Subspace's purple, out through the window: where they come in)
+      H.barriers.push({ zone, c: V(M, cx, 0, cz), n: [nx, nz], w: RF_WIN.w, h: RF_WIN.h, spawn: V(M, ox - nx * 0.8, 0, oz - nz * 0.8), out: V(M, cx - nx * 0.55, 0, cz - nz * 0.55), in: V(M, cx + nx * 1.1, 0, cz + nz * 1.1) });
+      return { c: nx ? z : x, ...RF_WIN };
+    };
+    // the Shadow Bug pad in a yard: a raised steel plinth with a glowing purple ring set in it, and a soft purple glow
+    // rising off it (Subspace's colour, seen through the window)
+    const spawnPad = (x, z) => {
+      box(M, x, 0, z, 2.4, 0.1, 2.4, T.base, false); box(M, x, 0.1, z, 1.9, 0.06, 1.9, T.rib, false);
+      floorRing(M.group, x, z, 0.45, 0.95, 0x9a40ff, 0.17); floorRing(M.group, x, z, 0.0, 0.5, 0x4a1890, 0.165);
+      for (const r of [0, Math.PI / 2]) { const c = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.2), padGlow()); c.position.set(x, 1.75, z); c.rotation.y = r; c.renderOrder = 1; M.group.add(c); }
+    };
+    const door = (id, zones, cost, x, z, axis) => H.doors.push({ id, zones, cost, c: V(M, x, 0, z), axis, w: RF_DOOR.w, h: RF_DOOR.h });
+    // a perk station (horde.js PERKS) or the Upgrade Station ('pap', wider): a round glass case on a pedestal, just off the
+    // wall on line (x, z), facing n. Here only its collider (a hidden cylinder); horde.js builds the look and puts the
+    // Brawl item turning inside. c: its middle on the floor; at: where a player stands to use it
+    const machine = (id, x, z, nx, nz) => {
+      const pap = id === 'pap', r = pap ? 0.9 : 0.6, h = pap ? 2.1 : 2.25, fx = x + nx * RF_TH / 2, fz = z + nz * RF_TH / 2, cx = fx + nx * (r + 0.25), cz = fz + nz * (r + 0.25);
+      cyl(M, cx, 0, cz, r, h, 16, T.base).visible = false; occs.push([cx, 0, cz, 2 * r, h, 2 * r]);
+      H.machines.push({ id, c: V(M, cx, 0, cz), face: V(M, cx, 0, cz), at: V(M, cx + nx * (r + 0.7), 0, cz + nz * (r + 0.7)), n: [nx, nz], r, h });
+    };
+    const spawner = (zone, x, y, z) => {   // (Primids come up out of the floor here: a purple ring and light mark it)
+      H.spawners.push({ zone, at: V(M, x, y, z) });
+      floorRing(M.group, x, z, 0.7, 1.5, 0x9a40ff, y); pool.add({ p: [x, y + 0.8, z], color: 0xa040ff, I: 2.5, dist: 7 });
+    };
+    // a lamp: a spotlight down (a hard pool of light; o.at: aimed there instead) and, unless o.panel is false, its LED
+    // panel; o.shadow: it casts shadows (a few only: each is another render of the map)
+    const lamp = (x, y, z, color, I, dist, o = {}) => {
+      pool.add({ p: [x, y, z], at: o.at || [x, 0, z], color, I, dist, angle: o.angle ?? 0.95, shadow: !!o.shadow });
+      if (o.panel !== false) box(M, x, y + 0.12, z, 1.6, 0.06, 0.4, T.led, false);
+    };
+    // a floor light: a glowing bar on the floor along the wall (at the wall's face x, z; n: into the room), lighting
+    // the wall up from below and the floor round it
+    const floorLight = (x, z, nx, nz, c = 0x52c8ff, mat = T.strip) => {   // (the ceiling strips' own glow and light colour)
+      D.box(x + nx * 0.25, 0, z + nz * 0.25, nx ? 0.18 : 2.6, 0.07, nx ? 2.6 : 0.18, mat);
+      pool.add({ p: [x + nx * 0.7, 0.45, z + nz * 0.7], color: c, I: 3, dist: 7 });
+    };
+    // the light strips: cool white, each a light (one every ~14 m of strip, half a metre out from the wall)
+    const strip = (axis, at, a0, a1, y, c = 0) => {   // (c: the room's middle across the wall, to know which way is in)
+      if (axis === 'x') box(M, (a0 + a1) / 2, y, at, a1 - a0, 0.25, 0.08, T.strip, false); else box(M, at, y, (a0 + a1) / 2, 0.08, 0.25, a1 - a0, T.strip, false);
+      const n = Math.max(1, Math.round((a1 - a0) / 14)), out = -Math.sign(at - c) * 0.5;
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (a1 - a0) * (i + 0.5) / n;
+        pool.add({ p: axis === 'x' ? [a, y - 0.3, at + out] : [at + out, y - 0.3, a], color: 0x52c8ff, I: 1.6, dist: 16 });
+      }
+    };
+
+    // Containment Lobby (start): 20 x 20, 7 m; three windows; the lab north, the bay east; the Blaster
+    room(-10, 10, -10, 10, 7, T.floor, T.ceil);
+    wallR('x', -10, -10.3, 10.3, 7, [barrier('hub', -5, -10, 0, 1), barrier('hub', 5, -10, 0, 1)], T.wall);
+    wallR('z', -10, -10, 10, 7, [barrier('hub', -10, 3, 1, 0)], T.wall);
+    wallR('x', 10, -10.3, 10.3, 7, [hole(0)], T.wall);
+    wallR('z', 10, -10, 10, 7, [hole(0)], T.wall);
+    for (const s of [-1, 1]) { strip('x', s * 9.65, -9, 9, 5.6); strip('z', s * 9.65, -9, 9, 5.6); }
+    solid(-4, 0, 4, 2.4, 1.2, 2.4, T.crate); solid(4.5, 0, -2.5, 1.2, 1.2, 4, T.crate);   // a little cover
+    H.boxSpots.push({ at: V(M, 6.5, 0, -6.5), ry: 0 });
+    H.wallbuys.push({ id: 'sfaBlaster', cost: 500, at: V(M, 5, 1.6, 9.65), n: [0, -1] });
+    for (const [x, z] of [[-3, -3], [3, -3], [-3, 0.5], [2, 3]]) H.start.push(V(M, x, 0, z));
+    machine('healer', -10, -6, 1, 0);
+    spawner('hub', -6.5, 0, 7);
+    corridor('z', 0, 10, 14); door('lobbyLab', ['hub', 'hall'], 750, 0, 12, 'x');
+    corridor('x', 0, 10, 14, true); door('lobbyBay', ['hub', 'cargo'], 750, 12, 0, 'z');
+
+    // Main Lab: 44 x 30, 16 m; a 6 m catwalk round the north, west and east walls (ramps up from the floor); four tanks
+    room(-22, 22, 14, 44, 16, T.labFloor, T.labCeil);
+    wallR('x', 14, -22.3, 22.3, 16, [hole(0)], T.labWall);
+    wallR('x', 44, -22.3, 22.3, 16, [barrier('hall', -10, 44, 0, -1), barrier('hall', 10, 44, 0, -1)], T.labWall);
+    wallR('z', -22, 14, 44, 16, [barrier('hall', -22, 18, 1, 0), hole(29)], T.labWall);
+    wallR('z', 22, 14, 44, 16, [hole(32)], T.labWall);
+    solid(0, 5.6, 41.5, 44, 0.4, 5, T.labDeck); solid(-19.5, 5.6, 28, 5, 0.4, 23, T.labDeck); solid(19.5, 5.6, 28, 5, 0.4, 23, T.labDeck);   // (top at 6)
+    for (const x of [-12, 12]) ramp(M, x, 23.9, x, 39.05, 0, 6, 3, T.labDeck);
+    box(M, 0, 6, 38.95, 20, 1.05, 0.12, T.handrail, false); for (const s of [-1, 1]) box(M, s * 16.95, 6, 28, 0.12, 1.05, 21, T.handrail, false);
+    for (const [x, z] of [[-6, 24], [6, 24], [-6, 32], [6, 32]]) { cyl(M, x, 0, z, 1.6, 9, 16, [T.tank, T.tankTop]); occs.push([x, 0, z, 2.9, 9, 2.9]); box(M, x, 9, z, 0.5, 7, 0.5, T.labWall); }
+    for (const s of [-1, 1]) strip('z', s * 21.65, 16, 42, 12);
+    strip('x', 43.65, -20, 20, 12);
+    H.boxSpots.push({ at: V(M, 15.5, 0, 40.5), ry: Math.PI });
+    machine('mushroom', -12, 14, 0, 1); machine('reload', 22, 20, -1, 0);
+    spawner('hall', 14, 0, 20); spawner('hall', -14, 0, 22); spawner('hall', 0, 6, 41.5);
+    corridor('x', 29, -26, -22, true); door('labSuit', ['hall', 'suit'], 3000, -24, 29, 'z'); H.doors[H.doors.length - 1].exit = true;   // (the Exit: horde.js)
+    corridor('x', 32, 22, 28); door('labReactor', ['hall', 'reactor'], 1250, 25, 32, 'z');
+
+    // the Exit (was the Suit Chamber): 14 x 14, 6 m: tight and red-lit; the pedestal; the Machine Gun
+    room(-40, -26, 22, 36, 6, T.suitFloor, T.suitCeil);
+    wallR('z', -40, 22, 36, 6, [barrier('suit', -40, 29, 1, 0)], T.suitWall);
+    wallR('x', 36, -40.3, -25.7, 6, [barrier('suit', -33, 36, 0, -1)], T.suitWall);
+    wallR('x', 22, -40.3, -25.7, 6, [], T.suitWall);
+    wallR('z', -26, 22, 36, 6, [hole(29)], T.suitWall);
+    cyl(M, -33, 0, 29, 1.3, 0.9, 12, T.suitObj); occs.push([-33, 0, 29, 2.4, 0.9, 2.4]);   // (an empty pedestal: the suit itself is in the Main Lab's tank)
+    for (const [x, z] of [[-39.6, 25], [-39.6, 33], [-26.4, 25], [-26.4, 33]]) box(M, x, 4.2, z, 0.1, 0.8, 1.2, T.red, false);
+    H.wallbuys.push({ id: 'sfaMachineGun', cost: 1000, at: V(M, -33, 1.6, 22.35), n: [0, 1] });
+    H.boxSpots.push({ at: V(M, -37, 0, 25.2), ry: 0 });
+    spawner('suit', -36.5, 0, 33);
+
+    // Cargo Bay: 36 x 26, 12 m; crate stacks (cover and footholds) and a loading dock
+    room(14, 50, -13, 13, 12, T.bayFloor, T.bayCeil);
+    wallR('z', 14, -13, 13, 12, [hole(0)], T.bayWall);
+    wallR('x', -13, 13.7, 50.3, 12, [barrier('cargo', 24, -13, 0, 1), barrier('cargo', 40, -13, 0, 1)], T.bayWall);
+    wallR('z', 50, -13, 13, 12, [barrier('cargo', 50, 0, -1, 0)], T.bayWall);
+    wallR('x', 13, 13.7, 50.3, 12, [hole(40)], T.bayWall);
+    for (const [x, z, y] of [[22, 5, 0], [24.4, 5, 0], [23.2, 5, 2.4], [32, -4, 0], [32, -6.4, 0], [34.4, -4, 0], [32, -4, 2.4], [44, 6.5, 0], [21, -7, 0]]) solid(x, y, z, 2.4, 2.4, 2.4, T.crate);
+    solid(47, 0, -8.5, 6, 1.6, 9, T.dock); ramp(M, 41.9, -10, 44.05, -10, 0, 1.6, 3, T.dock);   // (the dock, a ramp up its west end)
+    for (const s of [-1, 1]) strip('z', 14.35 + (s > 0 ? 35.3 : 0), -12, 12, 9, 32);
+    H.boxSpots.push({ at: V(M, 30, 0, 10.5), ry: Math.PI });
+    machine('bunny', 24, 13, 0, -1); machine('badge', 14, -8, 1, 0);
+    spawner('cargo', 19, 0, 9.5); spawner('cargo', 40, 0, -8);
+    corridor('z', 40, 13, 20, true); door('bayReactor', ['cargo', 'reactor'], 1250, 40, 16.5, 'x');
+
+    // Reactor: 24 x 24, 22 m; the core; stepped decks in two corners (2 m, then 4 m)
+    room(28, 52, 20, 44, 22, T.reFloor, T.reCeil);
+    wallR('z', 28, 20, 44, 22, [hole(32)], T.reWall);
+    wallR('x', 20, 27.7, 52.3, 22, [hole(40)], T.reWall);
+    wallR('x', 44, 27.7, 52.3, 22, [barrier('reactor', 44, 44, 0, -1)], T.reWall);
+    wallR('z', 52, 20, 44, 22, [barrier('reactor', 52, 32, -1, 0)], T.reWall);
+    // the centre: Brawl's own containment pod (Part II's suit room, 280101.pac 281vAdvFactory01MS: the tower, its glass
+    // and glow; Samus' Power Suit, gr_Samus00, inside it; tools/brawl-rip/stage2glb.py), 0.105 m a unit: 22 m, floor to
+    // ceiling. A hidden cylinder is its collider; a green ring glows on the floor round it
+    cyl(M, 40, 0, 32, 1.8, 22, 16, T.reDeck).visible = false; occs.push([40, 0, 32, 3.4, 22, 3.4]);
+    floorRing(M.group, 40, 32, 2.0, 4.4, 0x30ffd0); M.podMats = [];
+    for (const f of ['brawl-research-pod.glb', 'brawl-research-suit.glb']) loadGlb('models/arena/' + f, g => {
+      const p = g.scene; p.scale.setScalar(0.105); p.rotation.y = Math.PI; p.position.set(40, 0, 32 - 65 * 0.105);   // (it stands at z -65 in Brawl's room, facing +z: turned to face the south door)
+      p.traverse(o => { if (!o.isMesh) return; o.castShadow = o.receiveShadow = true;
+        for (const m of [].concat(o.material)) {
+          if (m.isMeshStandardMaterial) { m.metalness = 0.3; m.roughness = 0.45; m.envMap = M.envs ? M.envs[4] : metalEnv(); m.envMapIntensity = 1; M.podMats.push(m); }
+          if (/kasan|light/i.test(m.name)) { m.blending = THREE.AdditiveBlending; m.transparent = true; m.depthWrite = false; o.castShadow = false; }   // (the glow billboard)
+          if (/window/i.test(o.name)) { m.transparent = true; m.opacity = 1; m.depthWrite = false; o.castShadow = false;   // (the glass: its texture is ~12% alpha; full opacity, both
+            m.side = THREE.DoubleSide; m.color.set(0xc0fff0); m.emissive.set(0x2a9a80); o.renderOrder = 1; }              //  sides and a faint green-cyan self-tint, so it reads as a pane all round)
+        } });
+      // the glass's glow (billboard_Plane01) only wraps the front half: in Brawl a billboard, turned to the camera. Here it
+      // turns about the pod's axis (x 0, z -65 in the model) to face the camera, so the glass reads from every side
+      const bills = []; p.traverse(o => { if (o.isMesh && /^billboard/i.test(o.name)) bills.push(o); });
+      for (const o of bills) {
+        const piv = new THREE.Group(); piv.position.set(0, 0, -65); o.parent.add(piv); piv.add(o); o.position.z += 65;
+        o.onBeforeRender = (r, sc, cam) => {   // (r128 sets the model-view matrix after this: the turn lands this frame)
+          _bv.setFromMatrixPosition(cam.matrixWorld); p.worldToLocal(_bv);
+          piv.rotation.y = Math.atan2(_bv.x, _bv.z + 65); piv.updateMatrixWorld(true);
+        };
+      }
+      M.group.add(p);
+    });
+    solid(32, 0, 40, 8, 2, 8, T.reDeck); solid(30, 2, 42, 4, 2, 4, T.reDeck);
+    solid(49, 0, 24, 6, 2, 8, T.reDeck); solid(50, 2, 22, 4, 2, 4, T.reDeck);
+    for (const y of [6, 12, 18]) { strip('z', 28.35, 21, 43, y, 40); strip('z', 51.65, 21, 43, y, 40); }
+    H.boxSpots.push({ at: V(M, 46, 0, 40.5), ry: Math.PI });
+    machine('pap', 36, 20, 0, 1);
+    spawner('reactor', 34, 0, 29); spawner('reactor', 46, 0, 36); spawner('reactor', 30, 4, 42);
+
+    // the lamps: cyan in the lobby, lab and bay; red in the suit chamber; the reactor lit green-cyan by its core
+    lamp(0, 6.6, 0, 0x5cc8ff, 4, 16, { shadow: true });
+    lamp(0, 14.5, 22, 0x4fc0ff, 5, 26, { shadow: true, angle: 0.7 }); lamp(0, 14.5, 35, 0x4fc0ff, 4, 26, { angle: 0.7 });
+    lamp(0, 5.2, 41.5, 0x3fa8ff, 2, 9, { panel: false, angle: 1.1 });   // (under the catwalk's ceiling: its own light)
+    lamp(-33, 5.6, 29, 0xff3a2a, 3.5, 12, { shadow: true, angle: 1.1 });
+    lamp(24, 11.5, 0, 0x58c6ff, 4.5, 20, { shadow: true, angle: 0.8 }); lamp(41, 11.5, 0, 0x58c6ff, 4, 20, { angle: 0.8 });
+    lamp(34, 21, 26, 0x5ee0ff, 4, 34, { shadow: true, angle: 0.6, at: [40, 2, 32] });   // (the reactor: one hard light on the pod)
+    for (const [z, I] of [[32, 3.2], [29, 2.2]]) pool.add({ p: [40, 3.8, z], color: 0x30ffd0, I, dist: 14 });   // (its glass glows green, inside and out front)
+    // blue floor lights along the walls (where nothing stands in front); red ones in the suit chamber
+    for (const s of [-1, 1]) { floorLight(s * 6, 9.7, 0, -1); floorLight(9.7, s * 6, -1, 0); }
+    for (const x of [-16, -8, 8, 16]) floorLight(x, 14.3, 0, 1);
+    for (const x of [20, 28, 34]) floorLight(x, 12.7, 0, -1); for (const x of [18, 32]) floorLight(x, -12.7, 0, 1);
+    floorLight(28.3, 24, 1, 0); floorLight(51.7, 40, -1, 0); floorLight(32, 20.3, 0, 1); floorLight(40, 43.7, 0, -1);
+    floorLight(-39.7, 24.5, 1, 0, 0xff2a1a, T.redLed); floorLight(-39.7, 33.5, 1, 0, 0xff2a1a, T.redLed);
+
+    // ---------- the detail: wall ribs, baseboards, etched seams, red LEDs, door frames; ceiling beams; floor seams ----------
+    // (each room its own copies of the detail materials, so each takes its own room's captured light; the lobby and
+    // the corridors share the originals. Nothing lies flush on another surface: the frames stand 4 cm into their
+    // openings and 13 cm off the wall, past the baseboards)
+    const nearBuy = (x, z, r) => H.wallbuys.some(w => Math.hypot(w.at.x - M.o.x - x, w.at.z - M.o.z - z) < r) || H.machines.some(w => Math.hypot(w.face.x - M.o.x - x, w.face.z - M.o.z - z) < r);
+    const dms = [], dm = ri => dms[ri] || (dms[ri] = ri <= 0 ? { base: T.base, rib: T.rib, frame: T.frame, groove: T.groove } : { base: T.base.clone(), rib: T.rib.clone(), frame: T.frame.clone(), groove: T.groove.clone() });
+    for (const w of walls) {
+      const { axis, at, a0, a1, h, holes, f, ri } = w, hs = [...holes].sort((p, q) => p.c - q.c), spans = []; let a = a0;
+      const { base, rib, frame, groove } = dm(ri);
+      for (const o of hs) { spans.push([a, o.c - o.w / 2]); a = o.c + o.w / 2; } spans.push([a, a1]);
+      const put = (c, off, y0, L, hh, dd, mat) => axis === 'x' ? D.box(c, y0, off, L, hh, dd, mat) : D.box(off, y0, c, dd, hh, L, mat);
+      for (const o of hs) {   // a frame round each opening: posts and a lintel, through the wall
+        for (const sd of [-1, 1]) put(o.c + sd * (o.w / 2 + 0.1), at, 0, 0.28, o.h + 0.26, RF_TH + 0.26, frame);
+        put(o.c, at, o.h - 0.04, o.w + 0.48, 0.3, RF_TH + 0.26, frame);
+      }
+      for (const [s0, s1] of spans) {
+        const L = s1 - s0; if (L < 0.4) continue;
+        const face = at + f * RF_TH / 2, c = (s0 + s1) / 2;
+        put(c, face + f * 0.05, 0, L, 0.35, 0.1, base);   // baseboard
+        put(c, face + f * 0.012, 2.7, L, 0.05, 0.024, groove);   // an etched seam
+        if (h > 5) { put(c, face + f * 0.06, h - 0.55, L, 0.3, 0.12, base); put(c, face + f * 0.012, h * 0.55, L, 0.05, 0.024, groove); }
+        const n = Math.floor(L / 3.2);
+        for (let k = 0; k < n; k++) {   // ribs, every other one with red LEDs
+          const rc = s0 + (k + 0.5) * L / n;
+          if (nearBuy(axis === 'x' ? rc : face, axis === 'x' ? face : rc, 1.3)) continue;
+          put(rc, face + f * 0.07, 0, 0.34, h, 0.14, rib);
+          if (k % 2 === 0) for (const y of h > 5 ? [1.1, 1.3, h - 1.2] : [1.1, 1.3]) put(rc, face + f * 0.145, y, 0.07, 0.07, 0.02, T.redLed);
+        }
+      }
+    }
+    rooms.forEach((r, ri) => {
+      const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2, { rib, groove } = dm(ri);
+      if (r.x1 - r.x0 >= r.z1 - r.z0) for (let x = r.x0 + 4; x < r.x1 - 1; x += 4) D.box(x, r.h - 0.6, cz, 0.45, 0.6, r.z1 - r.z0, rib);   // ceiling beams the short way
+      else for (let z = r.z0 + 4; z < r.z1 - 1; z += 4) D.box(cx, r.h - 0.6, z, r.x1 - r.x0, 0.6, 0.45, rib);
+      for (let x = r.x0 + 4; x < r.x1 - 0.5; x += 4) D.box(x, 0, cz, 0.06, 0.012, r.z1 - r.z0, groove);   // floor seams
+      for (let z = r.z0 + 4; z < r.z1 - 0.5; z += 4) D.box(cx, 0, z, r.x1 - r.x0, 0.012, 0.06, groove);
+    });
+    D.done();
+    // each room's environment light (research-look.js captureEnv), once its textures are in (or after 20 s regardless)
+    const envList = [
+      { p: [0, 3.5, 0], mats: [T.floor, T.wall, T.ceil, T.cFloor, T.cWall, T.yard, T.yardWall, ...Object.values(dm(0))] },
+      { p: [0, 8, 30], mats: [T.labFloor, T.labWall, T.labDeck, T.labCeil, T.tank, T.tankTop, T.handrail, ...Object.values(dm(1))] },
+      { p: [-33, 3, 26], mats: [T.suitFloor, T.suitWall, T.suitCeil, T.suitObj, ...Object.values(dm(2))] },
+      { p: [32, 5, 2], mats: [T.bayFloor, T.bayWall, T.bayCeil, T.crate, T.dock, ...Object.values(dm(3))] },
+      { p: [34, 8, 38], mats: [T.reFloor, T.reWall, T.reCeil, T.reDeck, ...Object.values(dm(4))] },
+    ];
+    H.lamps = pool.lamps.map(v => V(M, v.p[0], v.p[1], v.p[2]));   // (world places of the lamps: horde.js casts the Mystery Crate's shadow from the nearest)
+    M.lightmap = bakeLight(M.group, [...new Set(envList.flatMap(r => r.mats))], aoZones, occs, M.o, pool);   // (the lamps, prop shadows and AO, baked)
+    const fl = flicker(flick); let waited = 0;
+    M.tick = t => {
+      fl(t);
+      if (!M.envs && (++waited > 1200 || envList.every(r => r.mats.every(m => !m.userData.tex || m.normalMap)))) {
+        envList[4].mats.push(...M.podMats);
+        M.envs = captureEnv(M.group, pool, envList, RF_ENV);
+      }
+      pool.update(camera.position);
+    };
+    for (const p of H.start) M.spawns.push(p);
+    M.boss = bossStage(M);   // (the final boss's floating stage, far off: horde-boss.js; not in the light bake)
+  },
+});
+
+// ---------- the Research Facility's final boss stage (horde-boss.js: Master Hand) ----------
+// A floating platform far from the facility (local BOSS_AT), blocked out as the Melee maps were and dressed in Brawl's
+// Final Destination: its textures (models/arena/brawl-fd-materials.glb: base06's circuit panels on the floors, scaled up
+// so they repeat little; base04 bands on the platform's sides, base10 / base09 panels and base03 caps on the structures,
+// a glass01 circle,
+// the pink line04 and blue line02 glow trims), the real stage's underside hung beneath (brawl-final-destination.glb,
+// its top layers left out: the panels, props, sankaku and crystal) and its space backdrop, animated as Brawl's
+// (brawl-fd-bg.glb, tools/brawl-rip/anim2glb.py; played by brawl-bg.js; it replaced the static brawl-fd-space.glb).
+// No walls or ceiling: one platform, 84 x 64 m, chamfered. For phase 1 it carries structures: a dais in the middle, a
+// tall plateau at each end with a long slope up, a ridge each side with slopes at both ends, cover blocks with a ramp.
+// For Master Hand they sink away (horde-boss.js: their colliders taken out with hideTris) and the stage is flat.
+const BOSS_AT = [0, 0, -300], BOSS_HX = 42, BOSS_HZ = 32;
+// a prism: the outline (local [x, z] corners, in order round) from y0 up h; mat [top / bottom, sides]
+function prism(M, pts, y0, h, mat, col = true) {
+  const sh = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false }); g.rotateX(-Math.PI / 2); g.translate(0, y0, 0);
+  return add(M, new THREE.Mesh(g, mat), col, [].concat(mat)[0].userData.tile || 4);   // (the top's tile size: the sides are bands)
+}
+const chamfer = (hx, hz, c) => [[-hx + c, -hz], [hx - c, -hz], [hx, -hz + c], [hx, hz - c], [hx - c, hz], [-hx + c, hz], [-hx, hz - c], [-hx, -hz + c]];
+function bossStage(M) {
+  const G = new THREE.Group(); G.position.set(...BOSS_AT); M.group.add(G); M.group.updateMatrixWorld(true);
+  const o = M.o.clone().add(new THREE.Vector3(...BOSS_AT)), B = Object.create(M); B.group = G; B.o = o;   // (the helpers, building into G)
+  const T = { floor: lam(0x9aa4c0, 'base06', 16), floor2: lam(0x7a84a6, 'base06', 8),   // (base06 large: a 16 m / 8 m grid, few repeats)
+    side: band('base04', 1.5, 0, 2, 0xc8d0ff), wall: lam(0xa8b0d0, 'base10', 3), wall2: lam(0x9aa0c8, 'base09', 4),
+    cap: lam(0xb0b8d8, 'base03', 2), glass: glow(0xb890ff, 'glass01', 6), pink: glow(0xff4fd8, 'line04', 2), blue: glow(0x6fd0ff, 'line02', 2) };
+  // the platform: 1.5 m thick, its top y 0, pink-rimmed, a glass circle in the middle and blue lines quartering it
+  prism(B, chamfer(BOSS_HX, BOSS_HZ, 9), -1.5, 1.5, [T.floor, T.side]);
+  prism(B, chamfer(BOSS_HX + 0.08, BOSS_HZ + 0.08, 9.03), -0.3, 0.2, T.pink, false);
+  cyl(B, 0, 0, 0, 10.5, 0.02, 32, T.glass, false);
+  for (const [w, d] of [[80, 0.16], [0.16, 60]]) box(B, 0, 0, 0, w, 0.03, d, T.blue, false);
+  // the structures (phase 1), and their triangles, so horde-boss.js can take them out
+  const S = new THREE.Group(); G.add(S); const SB = Object.create(B); SB.group = S; const t0 = triTotal();
+  const rim = (x, y, z, w, d) => trim(SB, x, y, z, w, d, T.pink);
+  const HD = 1.4, HP = 3.5, HR = 2, HC = 2.2;   // heights (m): the dais, the plateaus, the ridges, the cover blocks
+  box(SB, 0, 0, 0, 14, HD, 14, [T.wall2, T.floor2]); rim(0, HD, 0, 14.1, 14.1);                                     // the dais
+  for (const s of [-1, 1]) {
+    ramp(SB, s * 13, 0, s * 7, 0, 0, HD, 4, T.floor2);                                                              // up onto it
+    box(SB, s * 32, 0, 0, 12, HP, 20, [T.wall, T.floor2]); rim(s * 32, HP, 0, 12.1, 20.1);                           // the plateaus
+    ramp(SB, s * 18, 0, s * 26, 0, 0, HP, 5, T.floor2);                                                             // their long slopes
+    box(SB, 0, 0, s * 22, 24, HR, 5, [T.wall2, T.floor2]); rim(0, HR, s * 22, 24.1, 5.1);                            // the ridges
+    for (const e of [-1, 1]) {
+      ramp(SB, e * 19, s * 22, e * 12, s * 22, 0, HR, 5, T.floor2);                                                 // slopes at both ends
+      box(SB, e * 20, 0, s * 10, 4, HC, 4, [T.wall, T.cap]); rim(e * 20, HC, s * 10, 4.1, 4.1);                     // cover blocks
+      ramp(SB, e * 20, s * 15.5, e * 20, s * 12, 0, HC, 3.4, T.floor2);                                              // ...a ramp up the outer side
+    }
+  }
+  M.group.updateMatrixWorld(true);
+  const tris = [t0, triTotal()];
+  // decoration: the real Final Destination's underside, scaled to the platform (Brawl's baked vertex colours, unlit)
+  const UNDER = /^StgFinal00stage\|(base5|base6|base9|base10|base62|base11|komono\d|sankaku1|line2)\||^crystal1\|/;
+  loadGlb('models/arena/brawl-final-destination.glb', g => {
+    const u = new THREE.Group(); u.scale.setScalar(0.477); u.position.y = -0.5;
+    g.scene.traverse(c => { if (!c.isMesh || !UNDER.test(c.name)) return; const m = c.clone(); m.material = unlitOf(c.material); u.add(m); });
+    G.add(u);
+  }, () => console.info('brawl-final-destination.glb not loaded'));
+  // and its space backdrop, animated (brawl-bg.js): on the camera while it's on the stage; cut at Brawl's camera plane, a
+  // copy mirrored front to back fills the half behind (as the Melee backdrops are)
+  const sky = [];
+  for (const back of [false, true]) loadGlb('models/arena/brawl-fd-bg.glb', async g => {
+    const P = await brawlBg(g, back, back ? -20000 : -10000), h = new THREE.Group(); h.add(P.root); if (back) h.scale.z = -1; h.visible = false;
+    scene.add(h); sky.push({ P, h });
+  }, () => console.info('brawl-fd-bg.glb not loaded'));
+  let skyF = 0, skyAcc = 0, skyLast = 0;
+  M.sky = { list: sky, get f() { return skyF; }, set f(v) { skyF = v; } };   // (the console: M.sky.f = a frame of its 9600-frame loop)
+  const prev = M.bgFrame;
+  M.bgFrame = t => {
+    if (prev) prev(t);
+    let on = Math.hypot(camera.position.x - o.x, camera.position.z - o.z) < 260; for (let q = G; q && on; q = q.parent) on = q.visible;
+    if (!skyLast) skyLast = t; skyAcc = Math.min(skyAcc + t - skyLast, 0.25); skyLast = t;
+    let n = 0; while (skyAcc >= 1 / 60) { skyAcc -= 1 / 60; skyF++; n++; }
+    for (const { P, h } of sky) { h.visible = on; if (!on) continue; h.position.copy(camera.position); h.updateMatrixWorld(); P.uZ.value.setFromMatrixColumn(h.matrixWorld, 2).normalize(); if (n) P.step(skyF); }
+  };
+  const P = (x, y, z) => new THREE.Vector3(o.x + x, o.y + y, o.z + z);
+  return {
+    group: G, structs: S, tris, o, hx: BOSS_HX, hz: BOSS_HZ,
+    spawns: [[0, 15], [0, -15], [9, 10], [-9, 10], [9, -10], [-9, -10], [16, 16], [-16, -16]].map(([x, z]) => P(x, 0, z)),
+    pspawns: [[36, 24], [-36, 24], [36, -24], [-36, -24], [14, 29], [-14, 29], [14, -29], [-14, -29], [15, 7], [-15, -7]].map(([x, z]) => P(x, 0, z)),
+    portal: V(M, -33, 0.9, 29),   // (the Exit's pedestal)
+    look: { bg: 0x000000, fog: 0x06040e, near: 200, far: 1400, camFar: 7000, sun: 0xeae6ff, sunI: 1.05, hemiSky: 0xbab4ff, hemiGround: 0x2a1c44, hemiI: 0.78,
+      bloom: { strength: 0.55, radius: 0.4, threshold: 0.8 } },
+  };
+}
+// a ripped stage part's material as Brawl draws it: unlit (its own baked vertex colours); for the backdrop, no fog
+function unlitOf(m, bg) {
+  const u = new THREE.MeshBasicMaterial({ map: m.map, color: 0xffffff, vertexColors: m.vertexColors, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side, depthWrite: bg ? false : m.depthWrite, blending: m.blending });
+  if (bg) u.fog = false; return u;
+}
+
+export const MELEE_MAPS = { battlefield: BATTLEFIELD, fd: FINAL_DESTINATION, yoshi: YOSHIS_STORY, dreamland: DREAMLAND, stadium: POKEMON_STADIUM, fortress: SUBSPACE_FORTRESS, research: RESEARCH_FACILITY };

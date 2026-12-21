@@ -137,7 +137,7 @@ function clipRoll(base, suf = '', back = false) {
 export function hitGround(vy) {
   FT.kbN = 0; FT.jumps = S.FA.maxJumps; FT.ledgeFresh = true;
   const q = FT.techQ; FT.techQ = false;
-  if (teched() || S.arena && (held('dodge') || q)) {   // (arena: holding dodge as you land is a tech too, or a dodge pressed in the hitlag, FT.techQ)
+  if (!FT.hDown && (teched() || S.arena && (held('dodge') || q))) {   // (downed in Primid Horde: no tech) (arena: holding dodge as you land is a tech too, or a dodge pressed in the hitlag, FT.techQ)
     FT.grounded = true; FT.vel.set(0, 0, 0); FT.techAt = -999; say('Tech!');
     voice('tech', 0.5);
     if (S.arena) {   // arena: only four tech rolls, in / out / left / right of the camera; no dodge lock after; in place: intangible
@@ -170,6 +170,7 @@ export function wallTech(ceiling) {
 // jump or up stands; left alone, the fighter stands up after two seconds
 export function downTick(f) {
   friction(S.FA.friction * 2);
+  if (FT.hDown) return;   // (Primid Horde, downed: stays lying until revived; horde.js)
   if (IN.mag < 0.3) FT.downStick = true;
   if (f < 26) return;
   const u = FT.downU ? '_up' : '_down';

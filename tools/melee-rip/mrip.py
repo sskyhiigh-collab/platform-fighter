@@ -135,10 +135,10 @@ for i, j in enumerate(JS):
     L = srt(j['S'], j['R'], j['T']); W[i] = W[PARENT[i]] @ L if PARENT[i] >= 0 else L
 def read_inv(o):
     M = np.eye(4); M[:3] = np.array(struct.unpack_from('>12f', NR.data, o)).reshape(3, 4); return M
-# the bind pose skinning is relative to: the rest pose, or (USE_INV, set by mitem.py) each joint's stored inverse bind
+# the bind pose skinning is relative to: the rest pose, or (USE_INV, set by mitem.py, or env MINV=1: Giga Bowser, whose hair joint 49 rests flipped but is bound and animated unflipped) each joint's stored inverse bind
 # matrix (JObj +0x38) where it has one. Mario's cape rests at scale 0.04 but is bound open at scale 1: against the rest
 # pose its envelope vertices blew up when the animation scaled it open
-BIND = [np.linalg.inv(read_inv(j['inv'])) if globals().get('USE_INV') and j.get('inv') else W[i] for i, j in enumerate(JS)]
+BIND = [np.linalg.inv(read_inv(j['inv'])) if (globals().get('USE_INV') or os.environ.get('MINV') == '1') and j.get('inv') else W[i] for i, j in enumerate(JS)]
 
 # ---------- meshes (envelope skinning, like the game) ----------
 a = NR
@@ -146,6 +146,8 @@ prims = []; texcache = {}
 _HS = _jh.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mspec.json'))).get(ID, {})
 # mspec 'hat_tint' [costumes]: a hat's untextured parts (only reflection layers, which the glb can't draw) take the colour of
 # its own texture (the Green bandana's tails and their shell over the band were plain grey)
+SPEC_ON = os.environ.get('MSPEC') == '1'   # export specular materials' shininess (extras.spec); off by default (fighters ripped before stay as they are)
+BUMP_K = float(os.environ.get('MBUMP', '1.0'))   # bump strength (normal-map slope scale)
 SPEC_TINT = COST in _HS.get('hat_tint', []); HATCOL = []
 HAT = {}   # a costume hat's joints: offset -> (its matrix, its inverse bind matrix's offset)
 def dobjs():
@@ -189,6 +191,13 @@ for di, owner, d in dobjs():
     if t is not None:
         if t not in texcache: texcache[t] = decode_tex(a, t)
         tex = t
+    bump = None   # a bump layer (TObj flag BUMP, 1<<24: Giga Bowser's scales and hide): baked into a normal map (model)
+    if t is not None and not refl:
+        r = a.ptr(m + 8)
+        while r is not None and not a.u32(r + 0x40) & 0x01000000: r = a.ptr(r + 4)
+        if r is not None:
+            if r not in texcache: texcache[r] = decode_tex(a, r)
+            bump = r
     if SPEC_TINT and not isinstance(owner, int):
         if tex is not None and not HATCOL: HATCOL.append(texcache[t][..., :3].reshape(-1, 3).mean(0) / 255.0)
         elif tex is None and HATCOL: dif[:3] = HATCOL[0]
@@ -237,8 +246,9 @@ for di, owner, d in dobjs():
                     else:
                         idx = a.data[pos] if typ == 2 else struct.unpack_from('>H', a.data, pos)[0]
                         pos += 1 if typ == 2 else 2
-                        if name in (11, 12) or name > 13: continue
-                        ncomp = {9: 3 if cnt else 2, 10: 3, 13: 2 if cnt else 1}.get(name, 0)
+                        if name in (11, 12) or name > 14 and name != 25: continue
+                        # (14: GX_VA_TEX1, a second UV set; 25: GX_VA_NBT, normal + binormal + tangent: Giga Bowser's bump-mapped meshes)
+                        ncomp = {9: 3 if cnt else 2, 10: 3, 13: 2 if cnt else 1, 14: 2 if cnt else 1, 25: 9}.get(name, 0)
                         fmt, sz = CT[ctype]
                         vals = struct.unpack_from('>%d%s' % (ncomp, fmt), a.data, buf + idx * stride)
                         v[name] = np.array(vals, float) / (1 << frac if ctype != 4 else 1)
@@ -251,10 +261,10 @@ for di, owner, d in dobjs():
                     else: M = np.eye(4)   # several: already in the bind pose
                 else:
                     ws = [(rig, 1.0)]; M = BIND[rig] if RM is None else RM
-                pp = (M @ np.append(v[9], 1))[:3]; nn = M[:3, :3] @ v.get(10, np.array([0, 1, 0.]))
+                pp = (M @ np.append(v[9], 1))[:3]; nn = M[:3, :3] @ (v[10] if 10 in v else v[25][:3] if 25 in v else np.array([0, 1, 0.]))
                 ws = sorted(ws, key=lambda x: -x[1])[:4]; tot = sum(w for _, w in ws)
                 jj = [x[0] for x in ws] + [0] * (4 - len(ws)); ww = [x[1] / tot for x in ws] + [0] * (4 - len(ws))
-                vs.append((pp, nn, v.get(13, np.zeros(2)), jj, ww))
+                vs.append((pp, nn, (v.get(13, np.zeros(2)), v.get(14, v.get(13, np.zeros(2)))), jj, ww))
             base = len(P)
             for pp, nn, uu, jj, ww in vs: P.append(pp); N.append(nn); U.append(uu); J4.append(jj); W4.append(ww)
             if prim == 0x90: T += [(base + k, base + k + 1, base + k + 2) for k in range(0, n - 2, 3)]
@@ -264,15 +274,31 @@ for di, owner, d in dobjs():
         p = a.ptr(p + 4)
     if P:
         N = np.array(N); N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
-        # the texture's repeat (TObj repeat / scale, as mstage.py) and wrap modes: Dedede's belly stripe tiles 16 times,
-        # mirrored; clamped at one repeat it smeared across him
-        rep, wrap = (1.0, 1.0), (33071, 33071)
+        # the texture transform, as HSD tobj.c MakeTextureMtx: uv' = (uv - T) * repeat / scale, T.y gaining scale / repeat
+        # when wrap_t is mirror. Repeat tiles (Dedede's belly stripe, 16 times, mirrored); scale and translate stretch part of
+        # the mesh's UVs over the whole image (Giga Bowser's body: scale 0.3-0.8). Each layer reads its own UV set (TObj +0xC).
+        def texmtx(o):
+            sx, sy = struct.unpack_from('>2f', a.data, o + 0x1C)[:2]; rs, rt = a.data[o + 0x3C], a.data[o + 0x3D]
+            tx, ty = struct.unpack_from('>2f', a.data, o + 0x28)
+            if a.u32(o + 0x38) == 2 and rt: ty += sy / rt
+            return (rs / sx if abs(sx) > 1e-7 else 0.0, rt / sy if abs(sy) > 1e-7 else 0.0), (tx, ty), 0.0
+        def apply(uv, M):
+            (sx, sy), (tx, ty), _ = M
+            return np.stack([(uv[:, 0] - tx) * sx, (uv[:, 1] - ty) * sy], 1).astype(np.float32)
+        UVS = (np.array([u[0] for u in U], np.float32), np.array([u[1] for u in U], np.float32))
+        uvset = lambda o: UVS[1] if a.u32(o + 0xC) == 5 else UVS[0]   # (TObj +0xC, its GXTexGenSrc: GX_TG_TEX0 4 / TEX1 5)
+        RAW = uvset(t) if tex is not None and not refl else UVS[0]
+        UV = RAW.copy(); wrap = (33071, 33071)
         if tex is not None and not refl:
-            sx, sy = struct.unpack_from('>2f', a.data, t + 0x1C)[:2]; rs, rt = a.data[t + 0x3C], a.data[t + 0x3D]
-            rep = (rs / sx if abs(sx) > 1e-6 else rs, rt / sy if abs(sy) > 1e-6 else rt)
+            UV = apply(RAW, texmtx(t))
             wrap = tuple({0: 33071, 1: 10497, 2: 33648}.get(a.u32(t + o), 33071) for o in (0x34, 0x38))
-        prims.append(dict(pos=np.array(P, np.float32), nrm=N.astype(np.float32), uv=np.array(U, np.float32) * np.array(rep, np.float32), wrap=wrap, j=np.array(J4, np.uint8), w=np.array(W4, np.float32),
-                          tris=np.array(T, np.uint32)[:, ::-1].copy(), tex=tex, dif=dif, dobj=di, two=two, refl=refl))   # GX winding is clockwise: flip for glTF
+        UV2 = None; bwrap = None
+        if bump is not None and tex is not None and not refl:   # the bump layer: its own UV set and transform (TEXCOORD_1)
+            UV2 = apply(uvset(bump), texmtx(bump))
+            bwrap = tuple({0: 33071, 1: 10497, 2: 33648}.get(a.u32(bump + o), 33071) for o in (0x34, 0x38))
+        prims.append(dict(pos=np.array(P, np.float32), nrm=N.astype(np.float32), uv=UV, wrap=wrap, j=np.array(J4, np.uint8), w=np.array(W4, np.float32),
+                          tris=np.array(T, np.uint32)[:, ::-1].copy(), tex=tex, dif=dif, dobj=di, two=two, refl=refl, bump=bump, uv2=UV2, bwrap=bwrap,
+                          spec=struct.unpack_from('>f', a.data, mat + 0x10)[0] if SPEC_ON and a.u32(m + 4) & 0x8 else None))   # GX winding is clockwise: flip for glTF
 allp = np.concatenate([q['pos'] for q in prims]); print('mesh bounds', allp.min(0).round(2), allp.max(0).round(2), sum(len(q['tris']) for q in prims), 'tris')
 
 # ---------- glTF writer ----------
@@ -317,6 +343,17 @@ def model(path):
         g.j['images'].append({'mimeType': 'image/png', 'bufferView': g.view(b.getvalue())})
         imgs[t] = len(g.j['images']) - 1
     texs = {}
+    nimg = {}
+    def bumpimg(q):   # the bump layer as a tangent-space normal map (GX's bump: its height's slope), on its own UVs
+        key = q['bump']
+        if key not in nimg:
+            hb = texcache[key][..., :3].astype(float).mean(-1) / 255.0; bh, bw = hb.shape
+            sx = (np.roll(hb, -1, 1) - np.roll(hb, 1, 1)) * 0.5 * bw / 64.0; sy = (np.roll(hb, -1, 0) - np.roll(hb, 1, 0)) * 0.5 * bh / 64.0
+            N = np.stack([-sx * BUMP_K, sy * BUMP_K, np.ones_like(sx)], -1); N /= np.linalg.norm(N, axis=-1, keepdims=True)
+            im = ((N * 0.5 + 0.5) * 255).round().astype(np.uint8)
+            b = io.BytesIO(); Image.fromarray(im).save(b, 'PNG')
+            g.j['images'].append({'mimeType': 'image/png', 'bufferView': g.view(b.getvalue())}); nimg[key] = len(g.j['images']) - 1
+        return nimg[key]
     def texidx(t, wrap):   # one glTF texture per (image, wrap modes)
         if (t, wrap) not in texs:
             if wrap == (33071, 33071): smp = 0
@@ -328,14 +365,23 @@ def model(path):
         alpha = q['tex'] is not None and (texcache[q['tex']][..., 3] < 250).any()
         mt = {'name': 'dobj_%d' % q['dobj'], 'pbrMetallicRoughness': {'metallicFactor': 0, 'roughnessFactor': 1, 'baseColorFactor': [1, 1, 1, 1]}}
         if q['tex'] is not None: mt['pbrMetallicRoughness']['baseColorTexture'] = {'index': texidx(q['tex'], q.get('wrap', (33071, 33071)))}
+        if q['tex'] is not None and q.get('uv2') is not None:
+            img = bumpimg(q); wr = q.get('bwrap') or (33071, 33071); texs.setdefault(('n', img, wr), None)
+            if texs[('n', img, wr)] is None:
+                smp = 0 if wr == (33071, 33071) else len(g.j['samplers'])
+                if smp: g.j['samplers'].append({'magFilter': 9729, 'minFilter': 9987, 'wrapS': wr[0], 'wrapT': wr[1]})
+                g.j['textures'].append({'sampler': smp, 'source': img}); texs[('n', img, wr)] = len(g.j['textures']) - 1
+            mt['normalTexture'] = {'index': texs[('n', img, wr)], 'texCoord': 1}
         else: mt['pbrMetallicRoughness']['baseColorFactor'] = [float(x) for x in q['dif'][:3]] + [float(min(1, max(0, q['dif'][3])))]
         if q['tex'] is None and q['dif'][3] < 0.99: mt['alphaMode'] = 'BLEND'
         if alpha: mt['alphaMode'] = 'MASK'; mt['alphaCutoff'] = 0.5
         if q.get('two'): mt['doubleSided'] = True
+        if q.get('spec'): mt['extras'] = {'spec': float(q['spec'])}   # MSPEC=1: Melee's specular render mode (MObj RENDER_SPECULAR), its shininess: rig.js draws it Phong
+        if q.get('uv2') is not None: mt.setdefault('extras', {})['bumpUv'] = 1   # rig.js points the normal map at TEXCOORD_1
         if q.get('refl'): mt['extras'] = {'matcap': True}   # rig.js draws it with a skinned MeshMatcapMaterial
         g.j['materials'].append(mt)
         attrs = {'POSITION': g.acc(q['pos'], 'VEC3', target=34962, minmax=True), 'NORMAL': g.acc(q['nrm'], 'VEC3', target=34962),
-                 'TEXCOORD_0': g.acc(q['uv'], 'VEC2', target=34962), 'JOINTS_0': g.acc(q['j'], 'VEC4', 5121, 34962), 'WEIGHTS_0': g.acc(q['w'], 'VEC4', target=34962)}
+                 'TEXCOORD_0': g.acc(q['uv'], 'VEC2', target=34962), **({'TEXCOORD_1': g.acc(q['uv2'], 'VEC2', target=34962)} if q.get('uv2') is not None else {}), 'JOINTS_0': g.acc(q['j'], 'VEC4', 5121, 34962), 'WEIGHTS_0': g.acc(q['w'], 'VEC4', target=34962)}
         ps.append({'attributes': attrs, 'indices': g.acc(q['tris'].reshape(-1), 'SCALAR', 5125, 34963), 'material': len(g.j['materials']) - 1})
     g.j['meshes'] = [{'name': 'mesh_00', 'primitives': ps}]
     ibm = np.array([np.linalg.inv(BIND[i]).T.reshape(-1) for i in range(NJ)], np.float32)
@@ -346,6 +392,21 @@ def model(path):
     g.save(path)
 
 # ---------- animations ----------
+# MDYN=1: Melee's dynamics bones (ftData +0x2C: {count, [bone_id, {params, chain count, pos}] x 0x18}; decomp ftdynamics.c)
+# are driven by physics in game, which overrides their animation tracks: Giga Bowser's hair (joint 49, chain of 2) is keyed
+# flipped up over his face in every clip. Those chains keep their rest pose here instead
+DYN = set()
+if os.environ.get('MDYN') == '1':
+    _dy = PL.ptr(FT + 0x2C)
+    if _dy is not None:
+        _arr = PL.ptr(_dy + 4)
+        for _i in range(PL.u32(_dy)):
+            _b, _c = PL.u32(_arr + 0x18 * _i), PL.u32(_arr + 0x18 * _i + 8); _j = _b
+            for _k in range(_c):   # the chain: the bone, then its first child down
+                DYN.add(_j); _kids = [k for k in range(NJ) if PARENT[k] == _j]
+                if not _kids: break
+                _j = _kids[0]
+    print('dynamics bones (rest pose)', sorted(DYN))
 def reduce_keys(vals, tol):
     """greedy: keep frames so linear interpolation stays within tol on every component"""
     n = len(vals)
@@ -364,6 +425,7 @@ def reduce_keys(vals, tol):
 def clip(g, name, ft, strip_xz, mod=None):
     n, R, T, S = sample(ft)
     if mod: n, R, T, S = mod(n, R, T, S)
+    for ji in DYN: R[:, ji] = JS[ji]['R']; T[:, ji] = JS[ji]['T']   # (MDYN: physics bones keep their rest pose)
     T = T.copy()
     T[:, 2] += T[:, 1]; T[:, 1] = 0          # TransN's translation folded into XRotN (the hips bone)
     if strip_xz: T[:, 2, 0] = T[0, 2, 0]; T[:, 2, 2] = T[0, 2, 2]

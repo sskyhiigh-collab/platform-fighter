@@ -38,6 +38,15 @@ export function addMeshCollider(mesh) {
 export let TA = null, triCount = 0, stamp = null;
 
 export function buildCollision() { TA = new Float32Array(T); triCount = TA.length / 12; stamp = new Uint32Array(triCount); }
+// The triangles added so far (mark a range before adding a mesh's), and taking a range out of the world for good (moved
+// far below everything, so no query meets them again: horde-boss.js clears its stage's structures)
+export const triTotal = () => T.length / 12;
+export function hideTris(a, b) {   // (returns what restoreTris needs to put them back)
+  const keep = T.slice(a * 12, b * 12);
+  for (let t = a; t < b; t++) for (let k = 0; k < 3; k++) T[t * 12 + k * 3 + 1] = -1e5 - k;   // (each vertex a metre apart: no flat, degenerate triangles)
+  buildCollision(); return keep;
+}
+export function restoreTris(a, keep) { for (let i = 0; i < keep.length; i++) T[a * 12 + i] = keep[i]; buildCollision(); }
 
 // Closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5); o is the triangle's offset into TA
 export const cp = { x: 0, y: 0, z: 0 };

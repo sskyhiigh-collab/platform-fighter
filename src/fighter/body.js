@@ -10,6 +10,37 @@ export function part(geo, mat, parent, x, y, z) { const m = new THREE.Mesh(geo, 
 export function joint(parent, x, y, z, order) { const g = new THREE.Group(); g.position.set(x, y, z); if (order) g.rotation.order = order; parent.add(g); return g; }
 const cyl = (r0, r1, h) => new THREE.CylinderGeometry(r0, r1, h, 6);
 export const ico = (r, d = 1) => new THREE.IcosahedronGeometry(r, d);
+// The shield bubble, as Smash draws it: a smooth glowing sphere in the player's colour, nearly clear in the middle and
+// bright at its edge (a fresnel rim going white at the very edge), with a slow shimmer drifting over it. Alpha
+// blended, not additive: added light vanished against bright skies (the Test Range). Uniforms: col (fighter.js: the player's colour), t (seconds), hp (0-1,
+// the shield left: a weaker shield is a little dimmer and flickers faster), a (overall strength).
+const SHIELD_GEO = new THREE.SphereGeometry(0.85, 48, 32);
+export function shieldMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { col: { value: new THREE.Color(0x8fe3ff) }, t: { value: 0 }, hp: { value: 1 }, a: { value: 1 } },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vV; varying vec3 vP;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - wp.xyz); vP = position;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `
+      uniform vec3 col; uniform float t; uniform float hp; uniform float a;
+      varying vec3 vN; varying vec3 vV; varying vec3 vP;
+      void main() {
+        float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+        float rim = pow(f, 2.6), edge = pow(f, 7.0);
+        vec3 p = normalize(vP);
+        float sh = 0.5 + 0.5 * sin(p.x * 5.0 + p.y * 3.0 + t * (1.6 + (1.0 - hp) * 4.0)) * sin(p.z * 4.0 - p.y * 5.0 - t * 1.3);
+        float s = a * (0.75 + 0.25 * hp);
+        vec3 c = mix(col * (1.15 + 0.25 * sh), vec3(1.0), clamp(edge * 1.2 + 0.15 * sh * rim, 0.0, 1.0));
+        float al = (0.16 + 0.07 * sh) + rim * 0.62 + edge * 0.3;
+        gl_FragColor = vec4(c, clamp(al * s, 0.0, 0.95));
+      }`,
+    transparent: true, depthWrite: false, side: THREE.FrontSide,
+  });
+}
 // Each simulated fighter gets its own copy of the body (its root, joints, shield and field shells, tint materials).
 // The fighter code works on the bound one: fighter/context.js calls bindBody() to switch.
 export const FIELD_UD = {};   // shared userData of every Static Field shell (fox.js tags its tick here)
@@ -50,8 +81,8 @@ export function makeBody() {
     part(new THREE.BoxGeometry(0.11, 0.11, 0.14), M_GEAR, J['foot' + k], 0, 0.04, 0);        // boot shaft
     part(new THREE.BoxGeometry(0.12, 0.06, 0.24), M_GEAR, J['foot' + k], 0, -0.01, 0.05);
   }
-  const shieldMesh = new THREE.Mesh(ico(0.85, 2), new THREE.MeshBasicMaterial({ color: 0x8fe3ff, transparent: true, opacity: 0.32, depthWrite: false }));
-  shieldMesh.position.y = 0.85; shieldMesh.visible = false; fRoot.add(shieldMesh);
+  const shieldMesh = new THREE.Mesh(SHIELD_GEO, shieldMaterial());
+  shieldMesh.position.y = 0.85; shieldMesh.visible = false; shieldMesh.renderOrder = 5; fRoot.add(shieldMesh);
 
   // Static Field shell
   const fieldMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 0), new THREE.MeshBasicMaterial({ color: 0x8fe3ff, transparent: true, opacity: 0.45, depthWrite: false }));

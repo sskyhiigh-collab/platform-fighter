@@ -138,8 +138,10 @@ function nearest(nav, x, y, z, r = 3, avoid = 0) {
   return best;
 }
 
+export const NAV_ZONE = { A: null };   // (set: every navFor(ARENA) gets this area's grid instead)
 export function navFor(A) {
   if (!TA) return null;
+  if (NAV_ZONE.A) A = NAV_ZONE.A;
   let nav = cache.get(A.id);
   if (!nav) { nav = build(A); cache.set(A.id, nav); }
   return nav;
@@ -150,7 +152,7 @@ export const navPad = (nav, a) => (nav.FL[a] & F_PAD) !== 0;
 export const NAV_LIP = F_LIP, NAV_PAD = F_PAD;
 
 // A* from one world point to another: [{x, y, z, t (how it's reached)}...], or null
-export function navPath(nav, fx, fy, fz, tx, ty, tz, maxN = 6000) {
+export function navPath(nav, fx, fy, fz, tx, ty, tz, maxN = 6000, blocked = null, noJump = false) {   // noJump: no jump links (horde.js: Primids before they learn to jump)   // blocked: a Uint8Array over the nodes it may not use (horde.js: closed doors)
   const s = nearest(nav, fx, fy, fz, 3), e = nearest(nav, tx, ty, tz, 4);
   if (s < 0 || e < 0) return null;
   const { X, Y, Z, adj, g, came, ct, seen, closed } = nav, run = ++nav.run;
@@ -171,7 +173,7 @@ export function navPath(nav, fx, fy, fz, tx, ty, tz, maxN = 6000) {
     const L = adj[a];
     for (let k = 0; k < L.length; k += 3) {
       const b = L[k], gb = g[a] + L[k + 1];
-      if (closed[b] === run) continue;
+      if (closed[b] === run || blocked && blocked[b] || noJump && L[k + 2] === T_JUMP) continue;
       if (seen[b] !== run || gb < g[b]) { seen[b] = run; g[b] = gb; came[b] = a; ct[b] = L[k + 2]; push(b, gb + H(b)); }
     }
   }

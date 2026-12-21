@@ -6,6 +6,12 @@ NONE = (540000, 540001)   # 0x83D60 / 0x83D61: no sound / stop the slot
 # Jigglypuff's Rollout start (ftpurinspecialn.c), Samus's charge hum
 EXTRA = {'fox': {'bolt': '110103'}, 'falco': {'bolt': '100099'},   # (Falco's blaster shot: ftfoxspecialn.c falcoSFX)
          'jigglypuff': {'moves': {'nspecialRoll': [[1, ['250070'], 0]]}},
+         # Ness: the yo-yo smashes' sounds from ftnessattackhi4.c (also run by the down smash): its spin at the yo-yo's
+         # rotate frame (yoyo attrs +0x40 up 4 / +0x48 down 5: 210099 / 210093), the charge's start (YoyoApplySmash 210087)
+         # and its release (YoyoSetChargeDamage 210090; the game's release starts on frame 13)
+         'ness': {'moves': {'usmash': [[4, ['210099'], 0]], 'dsmash': [[5, ['210093'], 0]],
+                            'usmashCharge': [[1, ['210087'], 0]], 'dsmashCharge': [[1, ['210087'], 0]],
+                            'usmashRelease': [[13, ['210090'], 0]], 'dsmashRelease': [[13, ['210090'], 0]]}},
          'samus': {'charge': ['260006', '260009', '260012', '260015', '260018']}}   # Samus: the Charge Shot hum by level (ftsamusspecialn.c)
 out = {}
 for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', '*-sounds.json'))):

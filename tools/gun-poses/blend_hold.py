@@ -6,6 +6,8 @@
 # the head or shoulders, or the waist without the chest; Bone > Relations > Inherit Rotation turns it back on per bone).
 # A capture with no gun (no gunM: just { bones }, e.g. a clip frame from clip_pose.py) builds the arms' IK alone, gun_ctrl
 # between the hands (Marth's shield: add_shield.py puts it on his forearm afterwards).
+# gunbone=<joint>: the gun on that hand bone instead of gun_ctrl (Ike's axe: joint_60); hidej=<joint,...>: the fighter's own
+# weapon skinned to those joints hidden (Ike's sword: joint_63). Both in gun_on_bone.py, which also fixes an existing file.
 import bpy, json, sys, struct, base64, os, math
 from mathutils import Matrix, Quaternion, Vector
 
@@ -174,6 +176,7 @@ for side, CH, fi, tgt, pole in LIMBS:
 
 # (no action: the pose stays on the bones, so edits save as they are)
 bpy.ops.object.mode_set(mode='OBJECT')
+import os as _os; sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); from gun_on_bone import apply as _fix; _fix(OPT)   # gunbone= / hidej= (gun_on_bone.py)
 import os as _os; sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); from wire_bones import wire_bones; wire_bones()   # joints see-through (wire_bones.py)
 bpy.ops.wm.save_as_mainfile(filepath=out_p)
 print('saved', out_p)

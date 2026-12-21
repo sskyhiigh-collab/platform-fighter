@@ -17,6 +17,7 @@ import { FT, friction, fwdX, fwdZ } from '../fighter/state.js';
 import { RIGS, jointWorld } from '../fighter/rig.js';
 import { fRoot } from '../fighter/body.js';
 import { fxLoad, spawnFx } from '../fighter/meleefx.js';
+import { missilePuff, efItem, grandchild } from '../fighter/efspawn.js';
 import * as THREE from 'three';
 import { grabSet } from '../fighter/grabs.js';
 import { startMove } from '../fighter/actions.js';
@@ -96,7 +97,10 @@ export function chargeBall(on, k = (FT.ssC || 0) / 7, at, flash = on) {
   let b = fRoot.userData.ssBall;
   if (on && !b && (b = gearModel('cshot'))) { fRoot.add(b); fRoot.userData.ssBall = b; }
   if (!b) return;
-  b.visible = on; if (!on) return;
+  b.visible = on; if (!on) { b.userData.efFull = false; return; }
+  // Melee's effects on the shot (itsamuschargeshot.c): 0x47F while it charges, 0x480 / 0x481 once it's full
+  if (!b.userData.efLive) efItem(0x47F, b, grandchild(b));
+  if (k >= 1 && !b.userData.efFull) { b.userData.efFull = true; efItem(0x480, b); efItem(0x481, b); }
   // (at: the arena cannon's muzzle; else her cannon's tip, joint_51: her rig's fistR is the elbow)
   fRoot.updateMatrixWorld(true); const tip = !at && S.GLB.model && S.GLB.model.getObjectByName('joint_51');
   b.position.copy(fRoot.worldToLocal(at ? _bp.copy(at) : tip ? tip.getWorldPosition(_bp) : jointWorld('fistR', _bp)));
@@ -137,7 +141,7 @@ for (const n of ['sspecialHoming', 'sspecialSmash', 'sspecialHomingAir', 'sspeci
   const sup = /Smash/.test(n), inAir = /Air$/.test(n), at = !inAir ? 22 : sup ? 15 : 24;
   M[n].arenaMob = true;   // arena: fired on the run, and in the air without the stall
   M[n].tick = f => {
-    if (f === at) fireMissile(sup);
+    if (f === at) { fireMissile(sup); missilePuff(); }
     if (S.arena) return false;
     if (f === 1 && inAir) { FT.vel.y = 0; FT.vel.x *= 0.5; FT.vel.z *= 0.5; }
     if (inAir && f < at) { FT.vel.y = Math.max(FT.vel.y - U(0.0025), -U(0.6)); return true; }   // the stall
@@ -150,9 +154,8 @@ const screwUp = () => {
   FT.grounded = false; FT.vel.y = U(2.5);
   const h = Math.hypot(FT.vel.x, FT.vel.z), mx = U(0.57); if (h > mx) { FT.vel.x *= mx / h; FT.vel.z *= mx / h; }
 };
-const screwFx = () => spawnFx(FX, 0, { parent: fRoot, s: mScale() / fRoot.scale.x });
-M.uspecial.tick = f => { if (f === 1) screwFx(); if (f === 4) { screwUp(); keep('uspecialAir')(); } else friction(S.FA.friction); return true; };
-M.uspecialAir.tick = f => { if (f === 1) { screwFx(); screwUp(); } return false; };   // (from the ground it carries on at frame 4)
+M.uspecial.tick = f => { if (f === 4) { screwUp(); keep('uspecialAir')(); } else friction(S.FA.friction); return true; };
+M.uspecialAir.tick = f => { if (f === 1) screwUp(); return false; };   // (Screw Attack's effect: efspawn.js stateFx)   // (from the ground it carries on at frame 4)
 
 // ---------- Bomb ----------
 // The morph ball: her SpecialLw scripts (all four, and the Bomb Jump's) switch model part group 0 by subroutine:
@@ -183,7 +186,9 @@ Object.assign(SAMUS_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
-M.fthrow.throw.f = 16; M.bthrow.throw.f = 12; M.uthrow.throw.f = 32; M.dthrow.throw.f = 22;
+// Release frames: each throw script's release command (PlSs.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 15, bthrow: 11, uthrow: 31, dthrow: 21 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 // Arena: the only grab she can move in. She keeps running (arenaMob, at GRAB_MOB of her speed; the beam and its grab box
 // are placed from her position and facing every frame, so they go with her) and the beam turns toward the crosshair
 // by at most GRAB_TURN a frame while it's out. Its end lag is cut (arenaIasa): she can act GRAB_LAG frames after the

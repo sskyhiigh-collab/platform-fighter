@@ -131,11 +131,11 @@ Object.assign(GANONDORF_MOVES, grabSet({
   fthrow: fromFD('fthrow', { grip: 'fistR' }), bthrow: fromFD('bthrow', { grip: 'fistR' }),
   uthrow: fromFD('uthrow', { grip: 'fistR' }), dthrow: fromFD('dthrow', { grip: 'fistR', slam: true }),
 }));
-// Release frames (grabs.js launches on throw.f; without them nothing was thrown): PlGn.dat's four throw scripts are
-// Captain Falcon's command for command and frame for frame (hitboxes 11 / 12 / 11, dthrow's slam effects 14), so his
-// release frames and his dthrow's knockdown bounce (falcon.js)
+// PlGn.dat's four throw scripts are Captain Falcon's command for command, so his dthrow's knockdown bounce (falcon.js)
 M.dthrow.throw.bounce = true;
-M.fthrow.throw.f = 11; M.bthrow.throw.f = 12; M.uthrow.throw.f = 11; M.dthrow.throw.f = 29;
+// Release frames: each throw script's release command (PlGn.dat; ftcmd's "Reverse Direction", index 0: ftAction_800718A4
+// sets the throw flag and the throw code lets go). grabs.js lets go before a move's last frame, so at most total - 1
+for (const [n, f] of Object.entries({ fthrow: 18, bthrow: 20, uthrow: 15, dthrow: 20 })) M[n].throw.f = Math.min(f, M[n].total - 1);
 // ---------- Sword of Power (arena secondary, arena.js GUNS.ganondorf.sword) ----------
 // His own sword (model set 1, on joint_78; blade along its +y, 3.6 to 15.3 units), swung with Melee's beam sword
 // motions from PlGnAJ.dat (mspec.json: sword_jab = Swing1, sword_ftilt = Swing3, sword_fsmash = Swing41; sword_jab_air:

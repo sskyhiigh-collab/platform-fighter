@@ -22,8 +22,7 @@ export const WEAPON_TEXT = {
 };
 
 // Achievement skins with their own text (achievements-data.js ACH_SKINS), by "<fighter id>:<skin code>". Either line
-// can be left out to keep the fighter's own. Skin codes: dk:Funky, falcon:Shirtless, ganondorf:Phantom, luigi:RapMonster.
+// can be left out to keep the fighter's own. Skin codes: dk:Funky, falcon:Shirtless, ganondorf:Phantom, luigi:MrL.
 export const SKIN_WEAPON_TEXT = {
   "dk:Funky": { melee: "Remember, Funky's the Monkey." },
-  "luigi:RapMonster": { melee: "Has no losing matchups.", secondary: "Trash ass bitch." },
 };

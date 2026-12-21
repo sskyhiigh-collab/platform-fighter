@@ -206,7 +206,7 @@ function legPose(G) {
   if (!n) return;
   // the spine: A = its pose on the upper body's hips, B = on the blended hips; bone k ends (k+1)/n of the way to A
   let aim = 0;
-  if ((S.arena || S.wpnPreview) && FT.wpn === 1 && FT.upC && G.model) {           // aiming: lean the upper body by the crosshair's pitch
+  if ((S.arena || S.wpnPreview) && (FT.wpn === 1 || FT.wpn === 2 && /^sfa_/.test(FT.upC || '')) && FT.upC && G.model) {   // (2: an SFA pickup in its retargeted hold)           // aiming: lean the upper body by the crosshair's pitch
     aim = Math.max(-1, Math.min(1, IN.ap || 0)) * 0.85 + ((CHARS[S.charId] || {}).aimUp || 0);   // aimUp: a fighter's pose trim (radians, up)
     _ax.set(-Math.cos(FT.yaw), 0, Math.sin(FT.yaw));            // the fighter's right, in world space
     LS.top.updateWorldMatrix(true, false); LS.top.getWorldQuaternion(_qp).invert(); _ax.applyQuaternion(_qp).normalize();
@@ -226,7 +226,9 @@ function locoClip() {
   if (!FT.grounded) return airClip();
   const s = hsp();
   if (s < 0.01) return { c: 'idle', t: loopT('idle', FT.t) };
-  const w = s / S.FA.walkMax, c = w > 1.05 ? 'run' : w < 0.45 ? 'walk_slow' : w < 0.8 ? 'walk_middle' : 'walk_fast';
+  const w = s / S.FA.walkMax, run = w > 1.05;
+  const ar = run && (S.arena || S.wpnPreview) && FT.wpn === 1 && (CHARS[S.charId] || {}).armedRun;   // (armedRun: the clip his run plays with the secondary out: Little Mac's walk_fast)
+  const c = ar && has(ar) ? ar : run ? 'run' : w < 0.45 ? 'walk_slow' : w < 0.8 ? 'walk_middle' : 'walk_fast';
   return { c, t: strideT(c) };
 }
 // A stride clip's time from the stride phase; the run plays at the fighter's runAnimK (index.js: Ganondorf's slower run),
@@ -241,7 +243,9 @@ function arenaSel(sel) {
   const st = FT.state, loco = !!LOCO_ST[st], moving = FT.grounded && hsp() > 0.02;
   let legs = null;
   if (loco && FT.upC && has(FT.upC)) { legs = locoClip(); sel = { c: FT.upC, t: Math.max(0, Math.min(L(FT.upC) - 1, FT.upT)), blend: 3 }; }
-  else if (st === 'attack' && moving && (/^(jab|ftilt|utilt|rapid)/.test(FT.moveName || '') || /^(dash)?grab$/.test(FT.moveName || '') || FT.move && FT.move.arenaMob)) legs = locoClip();
+  // (only the moves that keep running, arena.js arenaMobile: a lone tilt stands, and anything riding a wavedash slide,
+  // FT.wdVx / wdVz, plays its own clip whole, as Melee's: the slide is just a standing fighter carried along)
+  else if (st === 'attack' && moving && !(FT.wdVx || FT.wdVz) && (/^(jab|rapid)/.test(FT.moveName || '') || FT.jabOn && /^(ftilt|utilt)/.test(FT.moveName || '') || /^(dash)?grab$/.test(FT.moveName || '') || FT.move && FT.move.arenaMob)) legs = locoClip();
   else if (loco && FT.grounded) legs = sel;
   if (legs && !has(legs.c)) legs = null;
   FT.legW = (FT.legW || 0) + ((legs ? 1 : 0) - (FT.legW || 0)) * 0.3;
@@ -258,8 +262,8 @@ export function rootMotion(m, f) {
   const C = G.clips[m.clip]; if (!C || !(C.rh || C.rv === 'apply')) return 0;
   const moved = FT.rmF !== f; FT.rmF = f;
   let dx = 0, dy = 0, dz = 0;
-  if (moved && !FT.hold && f >= 2) {
-    hipAt(C, f - 2, _h); hipAt(C, f - 1, _h2);
+  if (moved && !FT.hold && f >= 1) {   // (the motion's travel from frame f - 1 to f: the frame drawn now, moveClip)
+    hipAt(C, f - 1, _h); hipAt(C, f, _h2);
     const s = G.model.scale.x, c = Math.cos(FT.yaw), n = Math.sin(FT.yaw), x = (_h2[0] - _h[0]) * s, z = (_h2[2] - _h[2]) * s;
     dx = x * c + z * n; dz = -x * n + z * c; dy = (_h2[1] - _h[1]) * s;
   }
@@ -267,6 +271,21 @@ export function rootMotion(m, f) {
   if (C.rh) { const k = S.arena && m.arenaK || 1; FT.vel.x = dx * k; FT.vel.z = dz * k; r |= 1; }   // arenaK: travels further in arena mode
   if (C.rv === 'apply') { FT.vel.y = dy; r |= 2; }
   return r;
+}
+
+// A double jump that rises by its clip's TransN (CHARS[id].tnJump: Melee's Ness, Peach; ftCo_JumpAerial.c
+// ftNs_JumpAerial_Enter / ftNs_JumpAerial_Phys_Cb): the jump starts at no vertical speed and each frame the clip's
+// TransN rise is the fighter's vertical speed (ft_800851D0), its hips held at the first frame's height in the drawn pose
+// (rootV 'apply'). An aerial, dodge or special out of it stops the rise there (Melee's double-jump cancel). Returns true
+// while it set FT.vel.y (the caller skips gravity).
+export function djRise() {
+  const G = S.GLB; if (FT.airAnim !== 'djump' || !CHARS[S.charId].tnJump || !G.ready || !G.clips) return false;
+  const C = G.clips[FT.jb ? 'double_jump_back' : 'double_jump_forward'] || G.clips.double_jump_forward;
+  if (!C || !C.hip || FT.airF >= C.len) return false;
+  if (FT.airF < 1) { FT.vel.y = 0; return true; }
+  hipAt(C, FT.airF - 1, _h); hipAt(C, FT.airF, _h2);
+  FT.vel.y = (_h2[1] - _h[1]) * G.model.scale.x;
+  return true;
 }
 
 // ---------- Which clip plays ----------
@@ -331,7 +350,7 @@ function moveClip() {
   const m = FT.move, c = m && (has(m.clip) ? m.clip : m.clipAlt && has(m.clipAlt) ? m.clipAlt : m.clip);   // clipAlt: a stand-in clip
   if (!c || !has(c)) return { c: 'idle', t: 0 };
   if (FT.hold && m.chargeClip && has(m.chargeClip)) return { c: m.chargeClip, t: 0, blend: 5 };
-  return { c, t: m.clipHold ?? (m.clipT ? m.clipT(FT.f - 1) : m.clipLoop ? (FT.f - 1) % L(c) : Math.max(0, FT.f - 1 + (m.clipFrom || 0))), blend: m.blendIn ?? 0 };   // clipHold: a motion held on one frame (Melee's anim rate 0); clipLoop: a motion that loops while its script runs on   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
+  return { c, t: m.clipHold ?? (m.clipT ? m.clipT(FT.f - 1) : m.clipLoop ? FT.f % L(c) : Math.min(L(c) - 1, Math.max(0, FT.f + (m.clipFrom || 0)))), blend: m.blendIn ?? 0 };   // (frame f shows the motion's frame f, as Melee's: the action starts its motion at 0 and steps it once before the first frame is drawn)   // clipHold: a motion held on one frame (Melee's anim rate 0); clipLoop: a motion that loops while its script runs on   // clipFrom: starts partway into the clip   // attacks cut straight in: a blend would eat their first frames
 }
 function hitClip() {
   if (!FT.tumble) return { c: FT.hitClip || 'hitstun_mid1', t: FT.f, blend: 1 };
