@@ -50,6 +50,18 @@ export function fromFD(FD, n, o = {}) {
   return Object.assign(m, o);
 }
 // The pummel: its damage, length and hit frame (3 damage on frame 4 if the data has no hit window)
+// Ultimate's hit records: re-issued hitboxes (ATTACK again, no AttackModule::clear_all) keep the targets already hit, so
+// windows that follow on with no gap are one hit (boxes() starts a new hit at an identical window, Melee's rule). For the
+// Ultimate ports' moves: regroups m.hb by gaps only.
+export function ultGroups(moves) {
+  for (const m of Object.values(moves)) {
+    if (!m || !m.hb || !m.hb.length) continue;
+    const ws = [...new Set(m.hb.map(h => h.f[0] + ':' + h.f[1]))].map(k => k.split(':').map(Number)).sort((a, b) => a[0] - b[0]);
+    let g = -1, last = -9; const G = {};
+    for (const [a, b] of ws) { if (a > last + 1) g++; G[a + ':' + b] = g; last = Math.max(last, b); }
+    for (const h of m.hb) h.g = G[h.f[0] + ':' + h.f[1]];
+  }
+}
 export function pummelFD(FD) {
   const p = FD.pummel, w = p && p.hitFrames[0];
   return { dmg: w ? w.hitboxes[0].damage : 3, total: p ? p.totalFrames : 14, hitF: w ? w.start : 4 };

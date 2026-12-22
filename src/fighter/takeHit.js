@@ -109,6 +109,14 @@ export function applyHit(m) {
     if (m.hx || m.hz) FT.yaw = Math.atan2(-m.hx, -m.hz);   // turn on the attacker
     mv.onCounter(m); return 'counter';
   }
+  // Armor (Ultimate's no-reaction modes): mv.armor(f) -> Infinity (super armor) or n (heavy armor: hits under n %).
+  // The damage lands and both sides get the hit's hitlag, but there's no knockback or flinch and the move goes on
+  const arm = (FT.state === 'attack' || FT.state === 'aerial') && mv && mv.armor ? mv.armor(FT.f) : 0;
+  if (arm && m.dmg < arm) {
+    if (S.arena) arenaDamage(m.dmg, m.from, m.hs, m.how); else FT.pct += m.dmg;
+    S.hitstop = Math.max(S.hitstop || 0, mel ? meleeHitlag(m.dmg, mel.el) : 4); sfxHit(0.2);
+    return 'damage';
+  }
   if ((FT.state === 'attack' || FT.state === 'aerial') && mv && mv.onHurt) mv.onHurt();   // Melee's take_dmg_cb (Sheik loses her stored needles)
   if (FT.state === 'grabbed') escapeHolder();
   if (GRIP.P) grabRelease();

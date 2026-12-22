@@ -208,7 +208,7 @@ export function wavedash() {
   if (!sfx(SOUNDS_COMMON.land, 0.3)) sfxScuff();
   if (IN.mag > 0.25) say('Wavedash'); else say('Waveland');
 }
-function startAirdodge() {
+export function startAirdodge() {
   setState('airdodge');
   if (S.d2) {   // 2D: straight along the stick, up included (Melee's air dodge)
     const x = IN.x, y = IN.y || 0, m = Math.hypot(x, y);

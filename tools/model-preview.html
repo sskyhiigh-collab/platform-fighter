@@ -36,14 +36,28 @@
     model.position.set(-(box.min.x + box.max.x) / 2 * s, -box.min.y * s, -(box.min.z + box.max.z) / 2 * s);
     model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     scene.add(model);
-    // two views: straight on, and from three-quarters
-    const views = [{ yaw: 0 }, { yaw: 0.7 }];
-    views.forEach((v, i) => {
-      const cam = new THREE.PerspectiveCamera(30, (W / 2) / H, 0.1, 50), d = 6.2;   // far enough that T-posed arms fit
-      cam.position.set(Math.sin(v.yaw) * d, 1.05, Math.cos(v.yaw) * d); cam.lookAt(0, 0.9, 0);
-      renderer.setViewport(i * W / 2, 0, W / 2, H); renderer.setScissor(i * W / 2, 0, W / 2, H);
+    const shoot = (views, yaw) => views.forEach((v, i) => {
+      const n = views.length, cam = new THREE.PerspectiveCamera(30, (W / n) / H, 0.1, 50), d = 6.2;   // far enough that T-posed arms fit
+      const y = v.yaw !== undefined ? v.yaw : yaw;
+      if (v.frame !== undefined) { v.mixer.setTime(v.frame / 60); model.updateMatrixWorld(true); }
+      cam.position.set(Math.sin(y) * d, 1.05, Math.cos(y) * d); cam.lookAt(0, 0.9, 0);
+      renderer.setViewport(i * W / n, 0, W / n, H); renderer.setScissor(i * W / n, 0, W / n, H);
       renderer.render(scene, cam);
     });
+    // &anims=<anims.glb>&clip=<name>&frames=0,10,20[&yaw=0.7]: the clip at those frames (60 a second), side by side
+    if (q.get('anims')) {
+      new THREE.GLTFLoader().load(q.get('anims'), a => {
+        const c = a.animations.find(x => x.name === q.get('clip'));
+        if (!c) { document.title = 'no clip'; return; }
+        const mixer = new THREE.AnimationMixer(model); mixer.clipAction(c).play();
+        const fr = (q.get('frames') || '0').split(',').map(Number);
+        shoot(fr.map(f => ({ frame: f, mixer })), +(q.get('yaw') || 0.7));
+        document.title = 'done';
+      });
+      return;
+    }
+    // two views: straight on, and from three-quarters
+    shoot([{ yaw: 0 }, { yaw: 0.7 }]);
     document.title = 'done';
   }, undefined, e => { document.title = 'error'; document.body.insertAdjacentHTML('beforeend', '<p style="color:#fff;font:16px sans-serif;position:fixed;top:8px;left:8px">Could not load ' + path + '</p>'); });
 })();

@@ -156,7 +156,7 @@ export function hitDummy(hb, at, T = DM) {
   FT.hit.add((hb.g || 0) + (T.k || 0) * 100); FT.lastHitK = T.k || 0; FT.lastHitF = FT.f;   // (who and when: arena.js arenaLunge2)
   if (ACTIVE === LOCAL) S.lastHitT = T === DM ? 1 : T.slot + 2;   // who this player last hit (lock-on: D-pad up)
   const cm = FT.move || {};
-  const dmg = Math.round(hb.dmg * (1 + FT.charge / (cm.chargeMax || 60) * (cm.chargeMul ?? 0.4)) * 10) / 10;   // a full smash charge is 1.4x
+  const dmg = Math.round(hb.dmg * (1 + FT.charge / (cm.chargeMax || 60) * (cm.chargeMul ?? 0.4)) * (FT.dmgMul || 1) * 10) / 10;   // a full smash charge is 1.4x; FT.dmgMul: a fighter's own power-up (Incineroar's Revenge)
   let hx = fwdX(), hz = fwdZ(), buried = false, dmKb = 0;
   if (hb.radial) { const dx = T.pos.x - FT.pos.x, dz = T.pos.z - FT.pos.z, l = Math.hypot(dx, dz); if (l > 0.05) { hx = dx / l; hz = dz / l; } }
   if (hb.dir) { hx = hb.dir[0]; hz = hb.dir[1]; }                   // a shot: pushed the way it was flying

@@ -67,6 +67,24 @@ import { SNAKE_FD } from './snake-frames.js';
 import { LITTLEMAC_FA, LITTLEMAC_MOVES, LITTLEMAC_ROOTV, macTick } from './littlemac.js';
 import { LITTLEMAC_ATTR, LITTLEMAC_THROWS } from './littlemac-attrs.js';
 import { LITTLEMAC_FD } from './littlemac-frames.js';
+import { LITTLEMAC_ULT_FA, LITTLEMAC_ULT_MOVES, LITTLEMAC_ULT_ROOTV, macUltTick, macUltSounds } from './littlemac-ult.js';
+import { LITTLEMAC_ULT_ATTR, LITTLEMAC_ULT_THROWS } from './littlemac-ult-attrs.js';
+import { LITTLEMAC_ULT_FD } from './littlemac-ult-frames.js';
+import { LITTLEMAC_ULT_HURT } from './littlemac-ult-hurt.js';
+import { LITTLEMAC_ULT_SOUNDS } from './littlemac-ult-sounds.js';
+import { HURT } from './hurtboxes.js';
+import { LITTLEMAC_ULT_HOLD } from './littlemac-ult-hold.js';
+import { INCINEROAR_FA, INCINEROAR_MOVES, INCINEROAR_ROOTV, incinTick, ultMoveSounds } from './incineroar.js';
+import { INCINEROAR_ATTR, INCINEROAR_THROWS } from './incineroar-attrs.js';
+import { INCINEROAR_FD } from './incineroar-frames.js';
+import { INCINEROAR_HURT } from './incineroar-hurt.js';
+import { INCINEROAR_SOUNDS } from './incineroar-sounds.js';
+import { MEGAMAN_FA, MEGAMAN_MOVES, MEGAMAN_ROOTV, megaTick, megaSounds } from './megaman.js';
+import { MEGAMAN_ATTR, MEGAMAN_THROWS } from './megaman-attrs.js';
+import { MEGAMAN_FD } from './megaman-frames.js';
+import { MEGAMAN_HURT } from './megaman-hurt.js';
+import { MEGAMAN_SOUNDS } from './megaman-sounds.js';
+import { HOLDS } from '../arena/holds.js';
 import { IKE_FA, IKE_MOVES, IKE_ROOTV } from './ike.js';
 import { IKE_ATTR, IKE_THROWS } from './ike-attrs.js';
 import { IKE_FD } from './ike-frames.js';
@@ -133,6 +151,14 @@ Object.assign(CHARS, {
 Object.assign(CHARS, {
   snake: { name: 'Snake', fa: SNAKE_FA, moves: SNAKE_MOVES, model: 'models/snake.glb', anims: 'models/snake-anims.glb', rootV: SNAKE_ROOTV, props: SNAKE_PROPS, meleeBones: true, height: 2.05, sounds: { step: 'step medium' }, tint: [0x6b6b4a, 0x2f3a2a] },
   littlemac: { name: 'Little Mac', armedRun: 'walk_fast', fa: LITTLEMAC_FA, moves: LITTLEMAC_MOVES, model: 'models/littlemac.glb', anims: 'models/littlemac-anims.glb', rootV: LITTLEMAC_ROOTV, heldTick: macTick, meleeBones: true, height: 1.92, sounds: { step: 'step light' }, tint: [0x37a63a, 0x2a2a2a] },
+  // Little Mac straight from Smash Ultimate (tools/ultimate-rip, littlemac-ult.js), beside the old port until the user
+  // swaps them. Same height as the old port (a decimated copy of the same model: every height 1.27x, so the same scale).
+  // meleeBones: the converter writes hitbox offsets for the engine's bone-axis swap
+  'littlemac-ult': { name: 'Little Mac (Ultimate)', armedRun: 'walk_fast', fa: LITTLEMAC_ULT_FA, moves: LITTLEMAC_ULT_MOVES, model: 'models/littlemac-ult.glb', anims: 'models/littlemac-ult-anims.glb', rootV: LITTLEMAC_ULT_ROOTV, heldTick: macUltTick, meleeBones: true, height: 1.92, sounds: { step: 'step light' }, tint: [0x37a63a, 0x2a2a2a] },
+  // Incineroar and Mega Man straight from Smash Ultimate (tools/ultimate-rip; incineroar.js, megaman.js). Heights at
+  // Little Mac's scale (an Ultimate unit = 0.1144 m: his 16.79-unit model is 1.92 m): Incineroar 20.42 units, Mega Man 15.83
+  incineroar: { name: 'Incineroar', fa: INCINEROAR_FA, moves: INCINEROAR_MOVES, model: 'models/incineroar.glb', anims: 'models/incineroar-anims.glb', rootV: INCINEROAR_ROOTV, heldTick: incinTick, meleeBones: true, height: 2.34, sounds: { step: 'step medium' }, tint: [0xc8302a, 0x2a2a2e] },
+  megaman: { name: 'Mega Man', fa: MEGAMAN_FA, moves: MEGAMAN_MOVES, model: 'models/megaman.glb', anims: 'models/megaman-anims.glb', rootV: MEGAMAN_ROOTV, heldTick: megaTick, meleeBones: true, height: 1.81, sounds: { step: 'step light' }, tint: [0x2f7fe0, 0x5fd0f5] },
   ike: { name: 'Ike', fa: IKE_FA, moves: IKE_MOVES, model: 'models/ike.glb', anims: 'models/ike-anims.glb', rootV: IKE_ROOTV, meleeBones: true, height: 1.98, sounds: { step: 'step medium' }, tint: [0x3463d1, 0xd8382f] },
 });
 // Skins: Melee's own costumes for each fighter (CHARS[id].skins, set below from SKINS; entry 0 is the default). A skin can
@@ -164,13 +190,19 @@ const SKINS = {
 const STOCK = (id, c) => 'textures/stock-' + id + '-' + c + '.png';
 for (const [id, codes] of Object.entries(SKINS))
   CHARS[id].skins = [{ name: 'Default', code: 'Nr', model: CHARS[id].model, color: CHARS[id].tint[0], icon: STOCK(id, 'Nr') }, ...codes.map(c => ({ code: c, name: COSTUME[c][0], model: 'models/' + id + '-' + c + '.glb', color: COSTUME[c][1], icon: STOCK(id, c) }))];
+CHARS['littlemac-ult'].skins = [{ name: 'Default', code: 'Nr', model: CHARS['littlemac-ult'].model, color: 0x37a63a, icon: STOCK('littlemac', 'Nr') }];   // (his other costumes: later)
+CHARS.incineroar.skins = [{ name: 'Default', code: 'Nr', model: CHARS.incineroar.model, color: 0xc8302a, icon: null }];   // (his other costumes: later)
+CHARS.megaman.skins = [{ name: 'Default', code: 'Nr', model: CHARS.megaman.model, color: 0x2f7fe0, icon: null }];
+HURT.incineroar = INCINEROAR_HURT; HURT.megaman = MEGAMAN_HURT;   // Ultimate's own hurtboxes (u_hurt.py)
+HURT['littlemac-ult'] = LITTLEMAC_ULT_HURT;   // Ultimate's own hurtboxes (vl.prc hit_data, tools/ultimate-rip/u_hurt.py)
+HOLDS['littlemac-ult'] = { ...LITTLEMAC_ULT_HOLD, follow: { shoulders: 0.25, arms: ['ArmL', 'ArmR'], neck: 'Neck' } };   // the old port's dodgeball hold, retargeted to Ultimate's skeleton (tools/ultimate-rip/u_hold.py); follow: the chest rides on the idle's sway (arena.js posedHold)
 // Achievement skins (achievements-data.js): after the costumes, picked only once the fighter's achievements are all done (ach: its fighter)
 for (const [id, a] of Object.entries(ACH_SKINS)) if (CHARS[id] && CHARS[id].skins) CHARS[id].skins.push({ code: a.code, name: a.name, model: 'models/' + id + '-' + a.code + '.glb', color: a.color, icon: STOCK(id, a.code), ach: id });
 // Each fighter's series emblem (Melee's HUD emblems, textures/emblem-*.png, tools/melee-rip/memblem.py): the domination icon
-const EMBLEM = { falcon: 'fzero', dk: 'dk', fox: 'starfox', falco: 'starfox', luigi: 'mario', marth: 'fireemblem', pikachu: 'pokemon', jigglypuff: 'pokemon', mario: 'mario', peach: 'mario', ganondorf: 'zelda', ness: 'mother', samus: 'metroid', link: 'zelda', sheik: 'zelda', pluto: 'zelda', ike: 'fireemblem' };
+const EMBLEM = { incineroar: 'pokemon', falcon: 'fzero', dk: 'dk', fox: 'starfox', falco: 'starfox', luigi: 'mario', marth: 'fireemblem', pikachu: 'pokemon', jigglypuff: 'pokemon', mario: 'mario', peach: 'mario', ganondorf: 'zelda', ness: 'mother', samus: 'metroid', link: 'zelda', sheik: 'zelda', pluto: 'zelda', ike: 'fireemblem' };
 for (const id in CHARS) if (EMBLEM[id]) CHARS[id].emblem = 'textures/emblem-' + EMBLEM[id] + '.png';
 // Each fighter's victory fanfare (sounds/victory) and the narrator's line for its name (sounds/narrator)
-for (const [id, v, n] of [['falcon', 'CptFalcon', 'falcon'], ['fox', 'StarFox', 'fox'], ['marth', 'FireEmblem', 'marth'], ['dk', 'DK', 'dk'], ['luigi', 'MushroomKingdom', 'luigi'], ['pluto', 'Zelda', 'link'], ['jigglypuff', 'Pokemon', 'jigglypuff'], ['samus', 'Samus', 'samus'], ['falco', 'StarFox', 'falco'], ['sheik', 'Zelda', 'sheik'], ['pikachu', 'Pokemon', 'pikachu'], ['mario', 'MushroomKingdom', 'mario'], ['ganondorf', 'Zelda', 'ganondorf'], ['peach', 'MushroomKingdom', 'peach'], ['ness', null, 'ness'], ['snake', null, null], ['littlemac', null, null], ['ike', 'FireEmblem', null]])
+for (const [id, v, n] of [['falcon', 'CptFalcon', 'falcon'], ['fox', 'StarFox', 'fox'], ['marth', 'FireEmblem', 'marth'], ['dk', 'DK', 'dk'], ['luigi', 'MushroomKingdom', 'luigi'], ['pluto', 'Zelda', 'link'], ['jigglypuff', 'Pokemon', 'jigglypuff'], ['samus', 'Samus', 'samus'], ['falco', 'StarFox', 'falco'], ['sheik', 'Zelda', 'sheik'], ['pikachu', 'Pokemon', 'pikachu'], ['mario', 'MushroomKingdom', 'mario'], ['ganondorf', 'Zelda', 'ganondorf'], ['peach', 'MushroomKingdom', 'peach'], ['ness', null, 'ness'], ['snake', null, null], ['littlemac', null, null], ['littlemac-ult', null, null], ['incineroar', 'Pokemon', null], ['megaman', null, null], ['ike', 'FireEmblem', null]])
   Object.assign(CHARS[id], { victory: v ? 'victory/' + v + 'ThemeMelee.ogg' : null, announce: n });   // (Ness: no EarthBound fanfare file yet)
 // Giga Bowser (2026-12-20): the Primid Horde's fake-out boss only (arena/horde-boss.js), kept out of CHAR_IDS (no menu
 // button, no bot rotation, no V cycling). Height: his mesh x model scale (37 x 1.5 = 55.5 units) against Fox's 16.5 = 1.56 m.
@@ -180,12 +212,15 @@ CHARS.gigabowser = { name: 'Giga Bowser', fa: GIGABOWSER_FA, moves: GIGABOWSER_M
 CHARS.gigabowser.skins = [{ name: 'Default', code: 'Nr', model: CHARS.gigabowser.model, color: 0x5a3a7a, icon: null }];
 // Melee's own voice and move sounds (melee-sounds.js) replace the older sound sets; footsteps stay
 for (const [id, t] of Object.entries(MELEE_SOUNDS)) CHARS[id].sounds = { step: (CHARS[id].sounds || {}).step, extra: CHARS[id].sfx, ...t };
+CHARS['littlemac-ult'].sounds = { step: CHARS['littlemac-ult'].sounds.step, ...macUltSounds(LITTLEMAC_ULT_SOUNDS) };
+CHARS.incineroar.sounds = { step: CHARS.incineroar.sounds.step, ...ultMoveSounds(INCINEROAR_SOUNDS, INCINEROAR_MOVES) };
+CHARS.megaman.sounds = { step: CHARS.megaman.sounds.step, ...megaSounds(MEGAMAN_SOUNDS) };   // Ultimate's own sounds (tools/ultimate-rip/u_sounds.py)
 CHARS.ganondorf.sounds.grunt = CHARS.ganondorf.sounds.smash;   // his attack grunts: Melee's own attack voices (the smash set), on moves whose script has none (sounds.js)
 CHAR_IDS.push(...Object.keys(CHARS).filter(id => id !== 'gigabowser'));
 for (const id of CHAR_IDS) CHARS[id].win = WINS[id];
 // Character index (the files' skin numbers): 1 Captain Falcon, 2 Fox, 3 Marth, 4 Luigi, 5 Donkey Kong, 6 Link, 7 Jigglypuff, 8 Samus, 9 Falco, 10 Sheik, 11 Pikachu, 12 Mario, 13 Ganondorf, 14 Ness, 15 Peach. Each one's attributes file sets
 // its movement, and its throws file its grabs and throws (fighter/framedata.js).
-for (const [id, A, T, FD] of [['falcon', FALCON_ATTR, FALCON_THROWS, FALCON_FD], ['fox', FOX_ATTR, FOX_THROWS, FOX_FD], ['marth', MARTH_ATTR, MARTH_THROWS, MARTH_FD], ['luigi', LUIGI_ATTR, LUIGI_THROWS, LUIGI_FD], ['dk', DK_ATTR, DK_THROWS, DK_FD], ['pluto', PLUTO_ATTR, PLUTO_THROWS, PLUTO_FD], ['jigglypuff', JIGGLYPUFF_ATTR, JIGGLYPUFF_THROWS, JIGGLYPUFF_FD], ['samus', SAMUS_ATTR, SAMUS_THROWS, SAMUS_FD], ['falco', FALCO_ATTR, FALCO_THROWS, FALCO_FD], ['sheik', SHEIK_ATTR, SHEIK_THROWS, SHEIK_FD], ['pikachu', PIKACHU_ATTR, PIKACHU_THROWS, PIKACHU_FD], ['mario', MARIO_ATTR, MARIO_THROWS, MARIO_FD], ['ganondorf', GANONDORF_ATTR, GANONDORF_THROWS, GANONDORF_FD], ['ness', NESS_ATTR, NESS_THROWS, NESS_FD], ['peach', PEACH_ATTR, PEACH_THROWS, PEACH_FD], ['snake', SNAKE_ATTR, SNAKE_THROWS, SNAKE_FD], ['littlemac', LITTLEMAC_ATTR, LITTLEMAC_THROWS, LITTLEMAC_FD], ['ike', IKE_ATTR, IKE_THROWS, IKE_FD]]) {
+for (const [id, A, T, FD] of [['falcon', FALCON_ATTR, FALCON_THROWS, FALCON_FD], ['fox', FOX_ATTR, FOX_THROWS, FOX_FD], ['marth', MARTH_ATTR, MARTH_THROWS, MARTH_FD], ['luigi', LUIGI_ATTR, LUIGI_THROWS, LUIGI_FD], ['dk', DK_ATTR, DK_THROWS, DK_FD], ['pluto', PLUTO_ATTR, PLUTO_THROWS, PLUTO_FD], ['jigglypuff', JIGGLYPUFF_ATTR, JIGGLYPUFF_THROWS, JIGGLYPUFF_FD], ['samus', SAMUS_ATTR, SAMUS_THROWS, SAMUS_FD], ['falco', FALCO_ATTR, FALCO_THROWS, FALCO_FD], ['sheik', SHEIK_ATTR, SHEIK_THROWS, SHEIK_FD], ['pikachu', PIKACHU_ATTR, PIKACHU_THROWS, PIKACHU_FD], ['mario', MARIO_ATTR, MARIO_THROWS, MARIO_FD], ['ganondorf', GANONDORF_ATTR, GANONDORF_THROWS, GANONDORF_FD], ['ness', NESS_ATTR, NESS_THROWS, NESS_FD], ['peach', PEACH_ATTR, PEACH_THROWS, PEACH_FD], ['snake', SNAKE_ATTR, SNAKE_THROWS, SNAKE_FD], ['littlemac', LITTLEMAC_ATTR, LITTLEMAC_THROWS, LITTLEMAC_FD], ['littlemac-ult', LITTLEMAC_ULT_ATTR, LITTLEMAC_ULT_THROWS, LITTLEMAC_ULT_FD], ['incineroar', INCINEROAR_ATTR, INCINEROAR_THROWS, INCINEROAR_FD], ['megaman', MEGAMAN_ATTR, MEGAMAN_THROWS, MEGAMAN_FD], ['ike', IKE_ATTR, IKE_THROWS, IKE_FD]]) {
   CHARS[id].fa = faFromAttr(A, CHARS[id].fa); applyThrows(CHARS[id].moves, T);
   for (const [n, m] of Object.entries(recoveryMoves(FD))) CHARS[id].moves[n] = Object.assign(m, { name: n });   // get-up and ledge attacks
 }

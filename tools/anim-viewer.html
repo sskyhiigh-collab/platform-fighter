@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Animation viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #20242c; overflow: hidden; font: 14px system-ui, sans-serif; color: #e6e9ef; }
+  canvas { display: block; }
+  #ui { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: rgba(16, 18, 24, 0.85); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  select, button, input { font: inherit; }
+  select { min-width: 220px; }
+  #scrub { flex: 1; min-width: 200px; }
+  #info { font-variant-numeric: tabular-nums; min-width: 120px; }
+  #help { position: fixed; top: 8px; left: 12px; opacity: 0.6; }
+</style>
+</head>
+<body>
+<!-- Plays a fighter's clips on its model, in motion.
+     Usage: serve the game folder, open tools/anim-viewer.html?model=../models/littlemac-ult.glb&anims=../models/littlemac-ult-anims.glb
+     Drag to orbit, wheel to zoom. Keys: space play/pause, , and . step a frame, up/down change clip. -->
+<div id="help">Drag: orbit · Wheel: zoom · Space: play/pause · , . : step frame · ↑ ↓ : clip</div>
+<div id="ui">
+  <select id="clip"></select>
+  <button id="play">Pause</button>
+  <label>Speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+  <label><input type="checkbox" id="loop" checked> Loop</label>
+  <label><input type="checkbox" id="root" checked> Root motion</label>
+  <input type="range" id="scrub" min="0" max="1" step="1" value="0">
+  <span id="info"></span>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const modelPath = q.get('model') || '../models/littlemac-ult.glb', animPath = q.get('anims') || modelPath.replace(/\.glb$/, '-anims.glb');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(devicePixelRatio); renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.shadowMap.enabled = true; renderer.setClearColor(0x20242c);
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 0.9); key.position.set(3, 6, 5); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4 }); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x9fc4ff, 0.45); rim.position.set(-4, 3, -4); scene.add(rim);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.ShadowMaterial({ opacity: 0.35 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const grid = new THREE.GridHelper(12, 24, 0x445066, 0x2c3340); scene.add(grid);
+  const cam = new THREE.PerspectiveCamera(35, 1, 0.05, 100); cam.position.set(4.2, 1.6, 4.2);
+  const controls = new THREE.OrbitControls(cam, renderer.domElement); controls.target.set(0, 0.9, 0); controls.update();
+  const resize = () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
+  addEventListener('resize', resize); resize();
+
+  const $ = id => document.getElementById(id);
+  const loader = new THREE.GLTFLoader();
+  loader.load(modelPath, g => loader.load(animPath, a => start(g.scene, a.animations)));
+
+  function start(model, clips) {
+    model.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(model), s = 1.8 / (box.max.y - box.min.y);
+    const holder = new THREE.Group(); holder.scale.setScalar(s); holder.add(model); scene.add(holder);
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    const rootBone = model.getObjectByName('Rot') || model.getObjectByName('TransN');
+    const mixer = new THREE.AnimationMixer(model);
+    clips.forEach(c => $('clip').add(new Option(c.name + '  (' + Math.round(c.duration * 60) + ')', c.name)));
+    let action = null, clip = null, playing = true;
+    const pick = name => {
+      clip = clips.find(c => c.name === name); mixer.stopAllAction();
+      action = mixer.clipAction(clip); action.play(); action.time = 0;
+      $('scrub').max = Math.round(clip.duration * 60);
+      history.replaceState(null, '', '?' + new URLSearchParams({ model: modelPath, anims: animPath, clip: name }));
+    };
+    $('clip').onchange = () => pick($('clip').value);
+    const setPlay = p => { playing = p; $('play').textContent = p ? 'Pause' : 'Play'; };
+    $('play').onclick = () => setPlay(!playing);
+    $('scrub').oninput = () => { setPlay(false); action.time = $('scrub').value / 60; };
+    const step = d => { setPlay(false); action.time = Math.min(clip.duration, Math.max(0, Math.round(action.time * 60) + d) / 60); };
+    addEventListener('keydown', e => {
+      if (e.target.tagName === 'SELECT' && e.key.startsWith('Arrow')) return;
+      if (e.key === ' ') { e.preventDefault(); setPlay(!playing); }
+      else if (e.key === ',') step(-1); else if (e.key === '.') step(1);
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const sel = $('clip'), i = Math.min(sel.options.length - 1, Math.max(0, sel.selectedIndex + (e.key === 'ArrowDown' ? 1 : -1)));
+        sel.selectedIndex = i; pick(sel.value); e.preventDefault();
+      }
+    });
+    const first = q.get('clip') && clips.find(c => c.name === q.get('clip')) ? q.get('clip') : clips[0].name;
+    $('clip').value = first; pick(first);
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const dt = clock.getDelta();
+      if (playing) {
+        let t = action.time + dt * +$('speed').value;
+        if (t > clip.duration) t = $('loop').checked ? t % clip.duration : clip.duration;
+        action.time = t;
+      }
+      mixer.update(0);
+      // root motion off: hold the root bone's x/z at the clip's start
+      if (!$('root').checked && rootBone) { const t0 = action.time; action.time = 0; mixer.update(0);
+        const x = rootBone.position.x, z = rootBone.position.z; action.time = t0; mixer.update(0); rootBone.position.x = x; rootBone.position.z = z; }
+      const f = Math.round(action.time * 60);
+      $('scrub').value = f; $('info').textContent = 'frame ' + f + ' / ' + Math.round(clip.duration * 60);
+      renderer.render(scene, cam);
+    });
+  }
+})();
+</script>
+</body>
+</html>

@@ -158,6 +158,7 @@ export const GUNS = {
   littlemac: { name: 'Dodgeball', kind: 'proj', hand: 'fistR', mag: 4, res: 48, cd: 30, reload: 70, delay: 3, speed: 0.85, life: 150, shot: 51, dmg: 9.6, head: 1, snd: 'aWhiz', rate: 1.3, rsnd: 'aReload', hold: { posed: true, pitch: 1, muzzle: [0, 0, 0] }, fire: 'jab2',   // the user's pose (littlemac_dodgeball_hold.blend); fire: each throw plays his jab2 as it is (aimPose), the pose off meanwhile
     bone: 'joint_32', xf: { q: [0, 0, 0, 1], p: [0, 0, 0], s: 1 } },
 };
+GUNS['littlemac-ult'] = { ...GUNS.littlemac, bone: 'HandR', grow: -0.1 };   // the Ultimate port: the same dodgeball, held on his right hand as the retargeted pose places it, 10 cm in toward the glove (grow) (HOLDS gun; throws.js gives it the ball)
 const LOCO = new Set(['idle', 'walk', 'run', 'dash', 'turn', 'skid', 'crouch', 'air']);
 const BIT = a => 1 << ACTS.indexOf(a);
 
@@ -393,7 +394,7 @@ function withLaunch(fn) {
 }
 // ---------- Movement ----------
 const GUN_SLOW = 0.7;   // with the ranged weapon out, everyone moves slower (switching back to melee is faster)...
-const NO_GUN_SLOW = new Set(['luigi', 'mario', 'samus', 'marth', 'ganondorf', 'snake', 'ike', 'littlemac']);   // ...but these, already slow, and Snake, Ike and Little Mac (the user's call) (Marth: his shield speeds him up instead, guardSpeed)
+const NO_GUN_SLOW = new Set(['luigi', 'mario', 'samus', 'marth', 'ganondorf', 'snake', 'ike', 'littlemac', 'littlemac-ult']);   // ...but these, already slow, and Snake, Ike and Little Mac (the user's call) (Marth: his shield speeds him up instead, guardSpeed)
 const GUN_SLOW_K = { falco: 0.85 };   // per fighter: a lighter slow with the gun out (Falco: 8.3 -> 11.3 m/s)
 const SPEED_K = { pluto: 1.4, falco: 1.12 };   // per fighter: Link's own run is the game's slowest; Falco's (Melee run 1.5) felt sluggish
 const runMax = () => S.FA.runMax * RUN * (ctfCarrying(ACTIVE.slot) ? CTF_SLOW : 1) * (FT.hSlow > 0 ? SLOW_K : 1) * (PR.perk && PR.perk(ACTIVE, 'bunny') ? 1.15 : 1) * (SPEED_K[S.charId] || 1) * (FT.wpn === 1 && !NO_GUN_SLOW.has(S.charId) ? GUN_SLOW_K[S.charId] || GUN_SLOW : 1) * (FT.wpn === 1 && GUNS[S.charId] && GUNS[S.charId].speedK || 1) * (runeHas(FT, 'agility') ? AGILITY_MUL : 1) * guardSpeed();
@@ -1233,7 +1234,7 @@ export function arenaHoldGun() {
   const MH = HOLDS[S.charId], GL = S.GLB;
   heldReset(GL);
   if (G.fire && FT.t - FT.shotT >= 0 && FT.t - FT.shotT < clipLen(G.fire)) return;   // (its fire clip plays as it is: no pose over it)
-  if (G.hold.posed && MH) { posedHold(G, MH); return; }
+  if (G.hold.posed) { if (MH) posedHold(G, MH); return; }   // (a posed hold without its HOLDS pose: nothing to pose; the grip code below needs hold.at, which posed holds lack, and threw every frame)
   if (G.hold.stance) {   // the upper body's stance, from the bind pose (the hips and legs keep their clip, so it bobs as one piece)
     for (const a of upperOf(S.GLB)) { a.b.quaternion.copy(a.rq); a.b.position.copy(a.rp); }
     const aim = Math.max(-0.6, Math.min(0.6, IN.ap || 0)) + gunKick;
@@ -1270,16 +1271,44 @@ function heldBones(GL, MH) {
 // gun was drawn in the hand of whichever posed fighter was simulated last: Donkey Kong showing Falcon's gun)
 const mhsOf = GL => GL.mhs || (GL.mhs = { p: 0, m: new THREE.Matrix4() });
 const _mq = new THREE.Quaternion(), _me = new THREE.Euler(), _mv = new THREE.Vector3(), _mm = new THREE.Matrix4();
+const _fq = new THREE.Quaternion(), _fq2 = new THREE.Quaternion();
 function posedHold(G, MH) {
   const GL = S.GLB, T = GL.bones.torso, P = T.parent, MHS = mhsOf(GL);
+  // follow (Ultimate's idles, which sway and swivel the whole upper body): the idle's chest turn this tick (the clip
+  // is posed before this), relative to the model, against a slow average of it; that sway goes on top of the hold's
+  // chest, so he keeps the pose but moves with the idle, and a clip change (idle, walk) only shifts the average
+  if (MH.follow) {
+    GL.model.updateMatrixWorld(true); GL.model.getWorldQuaternion(_fq).invert().multiply(T.getWorldQuaternion(_fq2));
+    MHS.ref = MHS.ref ? MHS.ref.slerp(_fq, 0.04) : _fq.clone();
+    _fq.multiply(_fq2.copy(MHS.ref).invert());   // the sway, in model space
+  }
   for (const a of upperOf(GL)) { a.b.quaternion.copy(a.rq); a.b.position.copy(a.rp); }
   for (const [b, q, p] of heldBones(GL, MH)) { b.quaternion.fromArray(q); if (p) b.position.fromArray(p); }
   MHS.p = Math.max(-0.6, Math.min(0.6, (IN.ap || 0) * G.hold.pitch)) + gunKick;
   fRoot.updateMatrixWorld(); GL.model.updateMatrixWorld(true);
   fRoot.getWorldQuaternion(_sq1);   // the aim's pitch, about the fighter's own side axis
   _sq2.copy(_sq1).multiply(_mq.setFromEuler(_me.set(-MHS.p, 0, 0))).multiply(_sq1.invert());
-  _sq2.multiply(GL.model.getWorldQuaternion(_sq1)).multiply(_mq.fromArray(MH.chest));
+  _sq2.multiply(GL.model.getWorldQuaternion(_sq1));
+  if (MH.follow) _fq2.copy(_sq2).multiply(_mq.fromArray(MH.chest));   // (the chest without the sway)
+  _sq2.multiply(MH.follow ? _mq.fromArray(MH.chest).premultiply(_fq) : _mq.fromArray(MH.chest));
   P.getWorldQuaternion(_mq).invert(); T.quaternion.copy(_mq.multiply(_sq2));
+  // the sway bends the chest alone: its children (neck, clavicles) are turned back by it, so the arms, the ball and
+  // the head keep the hold's aim
+  // follow.shoulders: the clavicles keep that much of the sway (not frozen), and the forearms (follow.arms) are put back
+  // to the turn they'd have without it, so the forearms and hands keep their aim
+  if (MH.follow) {
+    _mq.copy(_sq2).invert().multiply(_fq2);
+    const F = MH.follow, sh = F.shoulders || 0, arms = sh && (GL._fArms || (GL._fArms = (F.arms || []).map(n => GL.model.getObjectByName(n)).filter(Boolean)));
+    for (const c of T.children) if (c.isBone) c.quaternion.premultiply(_mq);
+    if (arms && arms.length) {
+      T.updateMatrixWorld(true);
+      const keep = arms.map(a => a.getWorldQuaternion(new THREE.Quaternion()));
+      _fq.identity().slerp(_mq, 1 - sh);   // the partial counter-turn
+      for (const c of T.children) if (c.isBone && c.name !== F.neck) c.quaternion.premultiply(_mq.clone().invert()).premultiply(_fq);
+      T.updateMatrixWorld(true);
+      arms.forEach((a, i) => { a.parent.getWorldQuaternion(_fq2).invert(); a.quaternion.copy(_fq2.multiply(keep[i])); });
+    }
+  }
   T.updateMatrixWorld(true);
   const H = GL.hand || (GL.hand = GL.model.getObjectByName(MH.hand));
   MHS.m.copy(fRoot.matrixWorld).invert().multiply(_mm.multiplyMatrices(H.matrixWorld, _mm.fromArray(MH.gun)));

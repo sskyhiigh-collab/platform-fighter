@@ -152,6 +152,7 @@ export function loadFighterModel(id, path, skin = 0) {
     addOutline(G);
     if (!CHARS[id].noLod) addLod(G, model, path);   // (noLod: no -lo.glb, the full model at any distance: Giga Bowser)
     G.byIdx = []; model.traverse(o => { const mm = /^joint_(\d+)$/.exec(o.name); if (mm && o.isBone) G.byIdx[+mm[1]] = o; });   // hitboxes name bones by index
+    if (!G.byIdx.length) { let sk = null; model.traverse(o => { if (!sk && o.isSkinnedMesh) sk = o.skeleton; }); if (sk) G.byIdx = sk.bones.slice(); }   // named bones (Ultimate rips): the skin's joint order, which is the game's skeleton order
     const done = () => {
       if (!mine()) return;
       root.add(model);

@@ -43,7 +43,7 @@ export let GRIP = { P: null, gp: new THREE.Vector3() };
 let GP = GRIP.gp;
 export function bindGrip(g) { GRIP = g; GP = g.gp; }
 // GRIP.P: the other fighter I'm holding (null: nobody, or the dummy if DM.held)
-function freeHeld(hx, hz) {
+export function freeHeld(hx, hz) {
   const P = GRIP.P; GRIP.P = null;
   if (!P) { DM.held = false; return; }
   withFighter(P, () => releasedFrom(hx, hz));
@@ -87,6 +87,7 @@ export function grabTick() {
     GP.set(FT.pos.x + fwdX() * (0.75 + r) + sh, FT.pos.y, FT.pos.z + fwdZ() * (0.75 + r) + sh); put();
     return;
   }
+  if (m.gpAt) { m.gpAt(GP); put(); return; }   // the move places the held one itself (Incineroar's Alolan Whip: thrown out and back)
   jointWorld(m.grip || 'fistR', GP); GP.y = FT.grounded ? Math.max(FT.pos.y, GP.y - 0.75) : GP.y - 0.75; put();   // the target's middle sits at the hand
   if (m.throw && FT.f >= m.throw.f) {
     letGo(); FT.hit.clear(); FT.charge = 0; FT.thrownT = T;   // thrownT: what a throw's shots aim at

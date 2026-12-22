@@ -119,4 +119,4 @@ XK[BALL] = {
   },
   render(b) { b.m.geometry = ballGeo; b.m.material = ballMat; b.m.scale.setScalar(1); b.m.rotation.x += 0.3; },
 };
-GUNS.littlemac.make = ballMesh;   // (the held ball, built in code)
+GUNS.littlemac.make = GUNS['littlemac-ult'].make = ballMesh;   // (the held ball, built in code)
